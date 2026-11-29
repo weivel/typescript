@@ -35,3 +35,9 @@ jobs:
       node_test: npm run test:bun
     secrets:
       envPAT: ${{ secrets.PAT }}
+
+  promote:
+    needs: [test, bun]
+    uses: intisy/workflows/.github/workflows/promote.yml@main
+    permissions:
+      contents: write
