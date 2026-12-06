@@ -5,13 +5,36 @@
   "topics": [
     "weivel"
   ],
+  "implements": [
+    {
+      "id": "git:8f2dedf283e6b152c703cce2dff8e6bb30f589ba",
+      "at": [
+        "github:1426141679"
+      ],
+      "version": 1
+    },
+    {
+      "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
+      "at": [
+        "github:1455223370"
+      ],
+      "version": 1
+    },
+    {
+      "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
+      "at": [
+        "github:1456093642"
+      ],
+      "version": 1
+    }
+  ],
   "dependencies": [
     {
       "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
       "at": [
         "github:1455223370"
       ],
-      "commit": "15800809b3ee4fdb7aba4d43fe2e6f3015ab26a6",
+      "commit": "44018c4a76c7d0c980cc9b111f23b4cb41a5c76c",
       "path": "siblings/core"
     },
     {
@@ -19,7 +42,7 @@
       "at": [
         "github:1456093642"
       ],
-      "commit": "e363eec3c63255be293357349a6a15fec9827f1b",
+      "commit": "d607e748dd289571d74e489b621e5110131945dd",
       "path": "siblings/standard"
     },
     {
@@ -27,7 +50,7 @@
       "at": [
         "github:1426141679"
       ],
-      "commit": "438ebc40ad3fdc862baee5856a4f837c2a09107e",
+      "commit": "865531d81cd3abf74357ce55d3cfd6f9bd75dbdd",
       "path": "siblings/conformance"
     }
   ]
