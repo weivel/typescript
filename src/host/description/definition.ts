@@ -297,13 +297,35 @@ class DescribedBinding {
 }
 
 /**
+ * Every binding made for a definition described beside it, by the content of its description.
+ *
+ * @implNote Keyed by what the description says rather than where it lies, since a provider may free a description and
+ * make another at the same address; koffi frees no type it has made, so a binding per read would grow without bound
+ * on a host that opens scopes again and again, where one per distinct description stays as small as they are few.
+ */
+const describedBindings = new Map<string, DescribedBinding>();
+
+/**
  * The binding of a definition described by the DESCRIPTION member beside it, once the standard's check alone passed
- * that description: no function answers a definition made at run time, so `answered_by` is never read.
+ * that description: no function answers a definition made at run time, so `answered_by` is never read. The check
+ * runs on every read; the binding is made once per distinct description.
  *
  * @throws Error for a NULL description, no check, or one the check refuses; OutOfMemoryError for a check answering
  * OUT_OF_MEMORY; DescriptionLayoutError for a description this platform or this binding cannot bind.
  */
 function describedBindingOf(description: object | null, check: DescriptionCheck | undefined): DescribedBinding {
+  const read = readDescription(checkedCarriedDescription(description, check));
+  const key = JSON.stringify(read);
+  let binding = describedBindings.get(key);
+  if (binding === undefined) {
+    binding = new DescribedBinding(read);
+    describedBindings.set(key, binding);
+  }
+  return binding;
+}
+
+/** @throws as describedBindingOf does for a description it cannot pass. */
+function checkedCarriedDescription(description: object | null, check: DescriptionCheck | undefined): object {
   if (description === null) {
     throw new Error("The definition was answered with no description beside it, so it cannot be bound.");
   }
@@ -318,7 +340,7 @@ function describedBindingOf(description: object | null, check: DescriptionCheck 
     const where = checked.refusal === undefined ? "" : ` at ${checked.refusal.path === "" ? "its root" : checked.refusal.path}: ${checked.refusal.detail}`;
     throw new Error(`The description carried beside the definition was refused by the check, status ${checked.status}${where}.`);
   }
-  return new DescribedBinding(readDescription(description));
+  return description;
 }
 
 /**

@@ -69,7 +69,9 @@ beside a count of 0, and beside a count above 0 is the provider's fault and reje
   getter in its place, not enumerable, so a spread or a JSON of the answer reads none, and the DESCRIPTION member
   answers nothing: the first read passes the description to the
   host's `descriptionCheck` with no definition, so `answered_by` is never read, reads it, and binds the definition
-  through it, frozen and the same object at every read after. A NULL definition is left out, its description unread;
+  through it, frozen and the same object at every read after. The check runs at every such read, and the layouts and
+  prototypes are built once per distinct description, kept by what it says rather than where it lies, since koffi
+  frees no type it made and a provider answers a definition of one description again and again. A NULL definition is left out, its description unread;
   a NULL description, one the check refuses, or a binding given no check throws at that read, and a member first read
   once its answer was released throws a `TypeError`. An answer holding such a member is kept until its `release()`,
   as one carrying a definition is, and releasing it ends every definition read from it before the answer is freed.
