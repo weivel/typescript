@@ -461,7 +461,8 @@ export class StructWriter {
   /**
    * Gives `into` the member as a getter binding the definition through the description beside it when it is first
    * read, never while the answer is, so a definition reaching itself through such members never recurses here; a NULL
-   * definition is left out, its description unread.
+   * definition is left out, its description unread. The getter is not enumerable, so a spread, a copy or a JSON of the
+   * answer reads no such member and neither binds nor refuses it.
    */
   #deferDescribedDefinition(read: StructRead, plan: MemberPlan, describedBy: DescribedMember): void {
     const { base, view, offset, into, carried } = read;
@@ -476,7 +477,7 @@ export class StructWriter {
     carried.describedDefinitions += 1;
     let bound: object | undefined;
     Object.defineProperty(into, name, {
-      enumerable: true,
+      enumerable: false,
       get: () => {
         if (bound === undefined) {
           if (carried.released) {

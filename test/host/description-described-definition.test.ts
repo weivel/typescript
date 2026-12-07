@@ -165,11 +165,23 @@ describe("a definition described by the description beside it", () => {
     loan.release();
   });
 
-  it("answers the definition among the answer's names, and never the description beside it", async () => {
+  it("answers the definition by its name, never the description beside it, and lists neither", async () => {
     const { lender } = lenderOf();
     const loan = (await lender.lend!()) as Loan;
 
-    expect(Object.keys(loan)).toEqual(["walker"]);
+    expect("walker" in loan).toBe(true);
+    expect("walker_description" in loan).toBe(false);
+    expect(Object.keys(loan)).toEqual([]);
+    loan.release();
+  });
+
+  it("is neither bound nor refused by a spread or a JSON of its answer", async () => {
+    const { lender, checked } = lenderOf({ description: "malformed" });
+    const loan = (await lender.lend!()) as Loan;
+
+    expect({ ...loan }).toEqual({});
+    expect(JSON.stringify(loan)).toBe("{}");
+    expect(checked).toEqual([]);
     loan.release();
   });
 

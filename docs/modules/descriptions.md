@@ -66,7 +66,8 @@ beside a count of 0, and beside a count above 0 is the provider's fault and reje
   in one record, is the provider's fault and rejects with an `Error`, its answer released all the same.
 - A definition an answer carries beside its description (a DESCRIBED_DEFINITION, its `type` naming the DESCRIPTION
   member of the same struct) is bound only when its member is read, never while the answer is, so the answer holds a
-  getter in its place and the DESCRIPTION member answers nothing: the first read passes the description to the
+  getter in its place, not enumerable, so a spread or a JSON of the answer reads none, and the DESCRIPTION member
+  answers nothing: the first read passes the description to the
   host's `descriptionCheck` with no definition, so `answered_by` is never read, reads it, and binds the definition
   through it, frozen and the same object at every read after. A NULL definition is left out, its description unread;
   a NULL description, one the check refuses, or a binding given no check throws at that read, and a member first read
