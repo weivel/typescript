@@ -79,6 +79,19 @@ describe("a service the host offers one plugin", () => {
     expect(() => world.host.registerHostService({ id }, {})).toThrow(/offered to plugins one by one/);
   });
 
+  it("is refused for an id another plugin has registered", () => {
+    const world = createHostWorld();
+    const provided = "gamma:accounts";
+    const handles = registerDirectory(
+      world,
+      pluginDirectory([plugin({ importName: "gamma", services: { provides: [provided] } }), plugin({ importName: "alpha", services: { consumes: [provided] } })]),
+    ).registered;
+    const gamma = alive(world.host.open(handles.get("gamma")!));
+    gamma.services.register(gamma.service(provided), {});
+
+    expect(() => world.host.registerPluginService(handles.get("alpha")!, { id: provided }, {})).toThrow(/registered for every plugin/);
+  });
+
   it("is refused a second time for the same plugin, and for a plugin the host never registered", () => {
     const { world, handles } = opened("alpha");
     alive(world.host.registerPluginService(handles.get("alpha")!, { id }, {}));
