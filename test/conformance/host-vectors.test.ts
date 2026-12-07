@@ -128,6 +128,10 @@ describe("host/a-scope-service-under-an-id-another-plugin-provides-refuses-its-p
   it("runs as the vector states", () => judge("host/a-scope-service-under-an-id-another-plugin-provides-refuses-its-plugin"), hostTestTimeout);
 });
 
+describe("host/a-scope-service-whose-description-breaks-only-a-convention-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-whose-description-breaks-only-a-convention-refuses-its-plugin"), hostTestTimeout);
+});
+
 describe("host/a-scope-service-whose-description-fails-the-check-refuses-its-plugin", () => {
   it("runs as the vector states", () => judge("host/a-scope-service-whose-description-fails-the-check-refuses-its-plugin"), hostTestTimeout);
 });
