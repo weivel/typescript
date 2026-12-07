@@ -16,12 +16,27 @@ export interface RefusedScope {
 
 const noScope: OpenedScope = { release() {} };
 
+/**
+ * A weivel_standard_scope_service as the bound `open` answers it: a NULL id null, and a NULL definition left out, its
+ * definition bound through its description only when it is read.
+ */
+interface ScopeServiceAnswer {
+  readonly id?: string | null;
+  readonly definition?: BoundDefinition;
+}
+
 /** A weivel_standard_scope as the bound `open` answers it: a NULL definition is left out. */
-type ScopeAnswer = Partial<Record<ScopeMember, BoundDefinition>> & { release?(): void };
+type ScopeAnswer = Partial<Record<ScopeMember, BoundDefinition>> & { readonly services?: readonly ScopeServiceAnswer[]; release?(): void };
 
 type ScopeMember = "config" | "secrets" | "paths" | "log";
 
 const scopeMembers: readonly ScopeMember[] = ["config", "secrets", "paths", "log"];
+
+/** A definition the program offers a plugin, under the id it is offered by. */
+interface ScopeOffer {
+  readonly id: string;
+  readonly definition: BoundDefinition;
+}
 
 /**
  * Runs every withdrawal, then frees the scope, each whatever became of the one before.
@@ -75,9 +90,10 @@ export class PluginScopes {
 
   /**
    * Opens the scope of the plugin whose manifest the plan names `manifest` and offers each definition it answers to
-   * that plugin alone, under the standard's id for it; with no provider, it offers nothing. A scope refused, or one
-   * whose definitions cannot be offered, as when a loaded library declares one of the ids, answers why; one offered in
-   * part has every offer withdrawn and is freed again before it answers.
+   * that plugin alone, under the standard's id for it, and then each further service it lists under that service's
+   * own id, bound through its description once the standard's check alone passed it; with no provider, it offers
+   * nothing. A scope refused, or one whose definitions cannot be offered, answers why; one offered in part has every
+   * offer withdrawn and is freed again before it answers.
    */
   async open(plugin: bigint, manifest: string): Promise<OpenedScope | RefusedScope> {
     if (this.#provider === undefined) {
@@ -103,11 +119,9 @@ export class PluginScopes {
   #offer(plugin: bigint, answer: ScopeAnswer): OpenedScope {
     const withdrawals: (() => void)[] = [];
     try {
-      for (const member of scopeMembers) {
-        const definition = answer[member];
-        if (definition !== undefined) {
-          withdrawals.push(alive(this.#host.registerPluginService(plugin, { id: this.#ids[member] }, definition)));
-        }
+      const further = this.#furtherOffers(answer.services ?? []);
+      for (const offer of [...this.#standardOffers(answer), ...further]) {
+        withdrawals.push(alive(this.#host.registerPluginService(plugin, { id: offer.id }, offer.definition)));
       }
     } catch (error) {
       try {
@@ -118,5 +132,41 @@ export class PluginScopes {
       throw error;
     }
     return { release: () => releaseFully(withdrawals, answer) };
+  }
+
+  #standardOffers(answer: ScopeAnswer): ScopeOffer[] {
+    return scopeMembers.flatMap((member) => {
+      const definition = answer[member];
+      return definition === undefined ? [] : [{ id: this.#ids[member], definition }];
+    });
+  }
+
+  /**
+   * Every further service of the scope, judged and bound before anything is offered.
+   *
+   * @implNote An id given twice, one a loaded library declares and one another plugin has registered are each refused
+   * by the host as it is offered, so none is judged twice here.
+   * @throws Error for a service the program refuses, or whose description is missing or refused by the check.
+   */
+  #furtherOffers(services: readonly ScopeServiceAnswer[]): ScopeOffer[] {
+    return services.map((service) => {
+      const id = this.#offerableId(service.id);
+      const definition = service.definition;
+      if (definition === undefined) {
+        throw new Error(`its further service ${id} has no definition`);
+      }
+      return { id, definition };
+    });
+  }
+
+  /** @throws Error for a NULL or empty id, or one of the standard's own. */
+  #offerableId(id: string | null | undefined): string {
+    if (id === null || id === undefined || id === "") {
+      throw new Error("a further service has no id");
+    }
+    if (Object.values(this.#ids).includes(id)) {
+      throw new Error(`a further service is under ${id}, one of the standard's own ids`);
+    }
+    return id;
   }
 }
