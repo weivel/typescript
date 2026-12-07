@@ -79,7 +79,7 @@ describe("a service the host offers one plugin", () => {
     expect(() => world.host.registerHostService({ id }, {})).toThrow(/offered to plugins one by one/);
   });
 
-  it("is refused for an id another plugin has registered", () => {
+  it("is refused for an id another plugin has registered, naming that plugin", () => {
     const world = createHostWorld();
     const provided = "gamma:accounts";
     const handles = registerDirectory(
@@ -89,14 +89,16 @@ describe("a service the host offers one plugin", () => {
     const gamma = alive(world.host.open(handles.get("gamma")!));
     gamma.services.register(gamma.service(provided), {});
 
-    expect(() => world.host.registerPluginService(handles.get("alpha")!, { id: provided }, {})).toThrow(/registered for every plugin/);
+    expect(() => world.host.registerPluginService(handles.get("alpha")!, { id: provided }, {})).toThrow(
+      "gamma:accounts is registered by the plugin gamma, so it may not be offered to another plugin alone.",
+    );
   });
 
   it("is refused a second time for the same plugin, and for a plugin the host never registered", () => {
     const { world, handles } = opened("alpha");
     alive(world.host.registerPluginService(handles.get("alpha")!, { id }, {}));
 
-    expect(() => world.host.registerPluginService(handles.get("alpha")!, { id }, {})).toThrow(/already offered/);
+    expect(() => world.host.registerPluginService(handles.get("alpha")!, { id }, {})).toThrow("weivel.config is already offered to the plugin alpha.");
     expect(() => world.host.registerPluginService(123456789n, { id }, {})).toThrow(/registered no plugin/);
   });
 });

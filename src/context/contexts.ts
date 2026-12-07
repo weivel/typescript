@@ -13,6 +13,8 @@ export interface PluginContextsOptions {
   readonly clock?: Clock;
   /** Where what goes wrong in an object the host itself offered is logged; the console by default. */
   readonly log?: Logger;
+  /** The import name of a plugin, as a refusal names it; undefined for one the host does not know. */
+  readonly nameOf?: (plugin: bigint) => string | undefined;
 }
 
 /** One id the host offers plugins one by one: the one registration under the host, and each plugin's object. */
@@ -37,12 +39,14 @@ export const consoleLogger: Logger = {
 export class PluginContexts {
   readonly #state: ContextState;
   readonly #pluginOffers = new Map<string, PluginOffers>();
+  readonly #nameOf: (plugin: bigint) => string | undefined;
 
   /** Hand every event the core dispatches to this, in the core's order. */
   readonly receive: EventDispatcher = (event: CoreEvent) => this.#state.receive(event);
 
   constructor(core: Core, options: PluginContextsOptions = {}) {
     const hostLog = options.log ?? consoleLogger;
+    this.#nameOf = options.nameOf ?? (() => undefined);
     this.#state = new ContextState(core, options.clock ?? systemClock, hostLog, (event) => handleEvent(this.#state, event));
     this.#state.plugins.set(HOST, {
       log: hostLog,
@@ -140,7 +144,7 @@ export class PluginContexts {
   registerPluginService<Service>(plugin: bigint, type: ServiceType<Service>, service: Service): () => void {
     const existing = this.#pluginOffers.get(type.id);
     if (existing?.objects.has(plugin) === true) {
-      throw new Error(`${type.id} is already offered to plugin ${plugin}.`);
+      throw new Error(`${type.id} is already offered to ${this.#named(plugin)}.`);
     }
     const offers = existing ?? this.#firstOffer(type.id, plugin, service);
     offers.objects.set(plugin, service);
@@ -155,8 +159,12 @@ export class PluginContexts {
 
   /** @implNote The object is in place before the registration is made, since the core settles a waiting want inside that call. */
   #firstOffer(id: string, plugin: bigint, service: unknown): PluginOffers {
-    if (this.registers(id)) {
+    const registrant = this.#registrant(id);
+    if (registrant === HOST) {
       throw new Error(`${id} is registered for every plugin, so it may not be offered to one plugin alone.`);
+    }
+    if (registrant !== undefined) {
+      throw new Error(`${id} is registered by ${this.#named(registrant)}, so it may not be offered to another plugin alone.`);
     }
     const objects = new Map<bigint, unknown>([[plugin, service]]);
     const offers = { objects, unregister: registerService(this.#state, HOST, id, undefined, { offeredTo: objects }) };
@@ -179,12 +187,22 @@ export class PluginContexts {
 
   /** Whether a registration under `id` that the core has not ended is live, a plugin's or the host's. */
   registers(id: string): boolean {
+    return this.#registrant(id) !== undefined;
+  }
+
+  /** The owner of a registration under `id` that the core has not ended, a plugin or the host; undefined for none. */
+  #registrant(id: string): bigint | undefined {
     for (const [registration, offered] of this.#state.services.entries()) {
       if (offered.id === id && !this.#state.hasEnded(registration)) {
-        return true;
+        return offered.owner;
       }
     }
-    return false;
+    return undefined;
+  }
+
+  #named(plugin: bigint): string {
+    const name = this.#nameOf(plugin);
+    return name === undefined ? `the plugin of handle ${plugin}` : `the plugin ${name}`;
   }
 
   /**

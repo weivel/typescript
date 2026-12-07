@@ -186,7 +186,11 @@ export class Host {
     }
     this.#core = created.value;
     this.#hooks = wrapperHooks(this.#core);
-    this.#contexts = new PluginContexts(this.#core, { clock: options.clock, log: this.#log });
+    this.#contexts = new PluginContexts(this.#core, {
+      clock: options.clock,
+      log: this.#log,
+      nameOf: (plugin) => this.plugin(plugin)?.manifest.importName,
+    });
     this.#timer = new CoreTimer(this.#core, { clock: options.clock, scheduler: options.scheduler, onMove: options.onTimerMove });
   }
 
