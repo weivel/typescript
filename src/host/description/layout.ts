@@ -97,10 +97,12 @@ export const DescribedKind = {
   Context: 14,
   Storage: 15,
   Definition: 16,
+  Description: 17,
+  DescribedDefinition: 18,
 } as const;
 
 /** The highest kind this binding knows; a description naming a later one is refused whole. */
-export const lastKnownKind = DescribedKind.Definition;
+export const lastKnownKind = DescribedKind.DescribedDefinition;
 
 /** weivel_standard_described_role. */
 export const DescribedRole = { None: 0, Input: 1, Answer: 2, Refusal: 3 } as const;

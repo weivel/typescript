@@ -1,6 +1,7 @@
 import koffi from "koffi";
 import { rememberDescribedEnums, type DescribedEnums } from "../../context/described-enums.js";
-import { LibraryUnloadedError, type LibraryDefinition } from "../libraries.js";
+import { Status } from "../../core/constants.js";
+import { LibraryUnloadedError, OutOfMemoryError, type DescriptionCheck, type LibraryDefinition } from "../libraries.js";
 import { enumsByName } from "./enums.js";
 import { HandleHoldings } from "./handles.js";
 import { DescribedKind, DescribedReturn } from "./layout.js";
@@ -43,6 +44,8 @@ export interface DefinitionToBind {
   readonly canRelease?: () => boolean;
   /** Counts the calls running on the worker thread; nothing counts them when absent. */
   readonly calls?: CallTracking;
+  /** The standard's check, run over a description carried beside a definition before it is bound; none when absent. */
+  readonly check?: DescriptionCheck;
 }
 
 /** What one bound definition shares with what it was got from: a library, or the answer that carried it. */
@@ -54,6 +57,7 @@ interface BindingEnvironment {
   readonly isOpen: () => boolean;
   readonly canRelease: () => boolean;
   readonly calls: CallTracking;
+  readonly check: DescriptionCheck | undefined;
 }
 
 /**
@@ -230,6 +234,7 @@ class DescribedBinding {
         }
       },
       bindCarried: (type, carried) => this.#nestedBinding(type).bindCarried(carried, environment),
+      bindDescribedCarried: (carried, description) => describedBindingOf(description, environment.check).bindCarried(carried, environment),
     };
     const offsets = new Map(this.#description.operations.map((operation) => [operation.name, operation.offset] as const));
     return new Map(
@@ -292,6 +297,31 @@ class DescribedBinding {
 }
 
 /**
+ * The binding of a definition described by the DESCRIPTION member beside it, once the standard's check alone passed
+ * that description: no function answers a definition made at run time, so `answered_by` is never read.
+ *
+ * @throws Error for a NULL description, no check, or one the check refuses; OutOfMemoryError for a check answering
+ * OUT_OF_MEMORY; DescriptionLayoutError for a description this platform or this binding cannot bind.
+ */
+function describedBindingOf(description: object | null, check: DescriptionCheck | undefined): DescribedBinding {
+  if (description === null) {
+    throw new Error("The definition was answered with no description beside it, so it cannot be bound.");
+  }
+  if (check === undefined) {
+    throw new Error("The definition carries its description beside it, and the binding was given no descriptionCheck.");
+  }
+  const checked = check(description, null);
+  if (checked.status === Status.OutOfMemory) {
+    throw new OutOfMemoryError("The check of a description carried beside its definition");
+  }
+  if (checked.status !== Status.Ok) {
+    const where = checked.refusal === undefined ? "" : ` at ${checked.refusal.path === "" ? "its root" : checked.refusal.path}: ${checked.refusal.detail}`;
+    throw new Error(`The description carried beside the definition was refused by the check, status ${checked.status}${where}.`);
+  }
+  return new DescribedBinding(readDescription(description));
+}
+
+/**
  * Builds a library definition's bound object from its description: the koffi layout of every struct it names, checked
  * against the description, and one prototype per operation, each built once here and reused by every call.
  *
@@ -305,6 +335,7 @@ export function bindDescribed(bind: DefinitionToBind): BoundDefinition {
     isOpen: bind.isOpen,
     canRelease: bind.canRelease ?? bind.isOpen,
     calls: bind.calls ?? noTracking,
+    check: bind.check,
   };
   return new DescribedBinding(bind.description).bind(bind.definition.pointer, environment);
 }
@@ -319,15 +350,18 @@ export function bindDescribed(bind: DefinitionToBind): BoundDefinition {
  * @param pointer the definition's struct, which must outlive the bound object.
  * @param description a `const weivel_standard_description *` that weivel_standard_description_check has passed; it is
  * read once here and never checked again.
+ * @param check the standard's check, run over a description an answer carries beside a definition before that
+ * definition is bound; without it, such a definition is refused when it is read.
  * @throws DescriptionLayoutError, the caller's mistake, for a description this platform or this binding cannot bind.
  */
-export function bindDefinition(pointer: object, description: object): BoundDefinition {
+export function bindDefinition(pointer: object, description: object, check?: DescriptionCheck): BoundDefinition {
   const environment: BindingEnvironment = {
     library: undefined,
     holdings: new HandleHoldings(),
     isOpen: () => true,
     canRelease: () => true,
     calls: noTracking,
+    check,
   };
   return new DescribedBinding(readDescription(description)).bind(pointer, environment);
 }
