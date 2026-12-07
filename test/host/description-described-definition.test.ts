@@ -71,10 +71,10 @@ function lenderDescription(): Description {
 }
 
 interface Lending {
-  /** The walker's struct, or null to lend none. */
-  readonly definition?: "walker" | null;
-  /** The walker's description, a copy of it the check refuses, or null to lend none. */
-  readonly description?: "walker" | "malformed" | null;
+  /** The walker's struct, the mirror's, or null to lend none. */
+  readonly definition?: "walker" | "mirror" | null;
+  /** The walker's description, the mirror's, a copy of the walker's the check refuses, or null to lend none. */
+  readonly description?: "walker" | "mirror" | "malformed" | null;
 }
 
 interface Lender {
@@ -102,9 +102,13 @@ function lenderOf(lending: Lending = {}, withCheck = true): Lender {
   binaries.push(binary);
   const walker = symbolOf(binary, "described_walker_definition");
   const walkerDescription = symbolOf(binary, "described_walker_description");
-  const lentDefinition = lending.definition === null ? null : walker;
-  const lentDescription =
-    lending.description === null ? null : lending.description === "malformed" ? malformedCopyOf(walkerDescription) : walkerDescription;
+  const lentDefinition = lending.definition === null ? null : lending.definition === "mirror" ? symbolOf(binary, "described_mirror_definition") : walker;
+  const lentDescriptions = {
+    walker: () => walkerDescription,
+    mirror: () => symbolOf(binary, "described_mirror_description"),
+    malformed: () => malformedCopyOf(walkerDescription),
+  };
+  const lentDescription = lending.description === null ? null : lentDescriptions[lending.description ?? "walker"]();
   const events: string[] = [];
   const lend = koffi.register((_context: unknown, loan: object) => {
     koffi.encode(loan, pointerSize, "void *", lentDescription);
@@ -218,6 +222,41 @@ describe("a definition described by the description beside it", () => {
     expect(loan.release).toBeUndefined();
     expect(checked).toEqual([]);
     expect(events).toEqual(["lent", "loan released"]);
+  });
+});
+
+describe("definitions described beside them by one description", () => {
+  it("are bound through one binding, so reading many makes no new koffi type after the first", async () => {
+    const { lender } = lenderOf();
+    const first = (await lender.lend!()) as Loan;
+    void first.walker;
+    first.release();
+    const structs = vi.spyOn(koffi, "struct");
+    const prototypes = vi.spyOn(koffi, "proto");
+
+    for (let read = 0; read < 50; read += 1) {
+      const loan = (await lender.lend!()) as Loan;
+      expect(await loan.walker!.wait!({ ticks: read })).toBe(read);
+      loan.release();
+    }
+
+    expect(structs).not.toHaveBeenCalled();
+    expect(prototypes).not.toHaveBeenCalled();
+    structs.mockRestore();
+    prototypes.mockRestore();
+  });
+});
+
+describe("definitions described beside them by two descriptions", () => {
+  it("are each bound through their own", async () => {
+    const walking = (await lenderOf().lender.lend!()) as Loan;
+    const mirroring = (await lenderOf({ definition: "mirror", description: "mirror" }).lender.lend!()) as Loan;
+
+    expect(Object.getOwnPropertyNames(walking.walker)).toContain("wait");
+    expect(Object.getOwnPropertyNames(mirroring.walker)).toContain("count_releases");
+    expect(Object.getOwnPropertyNames(mirroring.walker)).not.toContain("wait");
+    walking.release();
+    mirroring.release();
   });
 });
 
