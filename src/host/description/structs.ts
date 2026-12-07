@@ -5,6 +5,7 @@ import type { DescribedHandle, HandleHoldings } from "./handles.js";
 import { DescribedKind } from "./layout.js";
 import type { DescribedLayouts, LaidOutType, MemberPlan, ReachPlan } from "./layouts.js";
 import { none } from "./outcome.js";
+import type { DescribedMember } from "./reader.js";
 import { scalarForC, scalarFromC, scalarTypes } from "./scalars.js";
 import { depthLimit, readValue, valueImage, valueKindOffset, writeValue } from "./values.js";
 
@@ -24,13 +25,34 @@ export interface CarriedDefinition {
 /** Binds the definition at `pointer`, of the struct `type` names, which one of the description's `definitions` describes. */
 export type DefinitionBinder = (type: string, pointer: object) => CarriedDefinition;
 
-/** What one answer carries beyond its copy: every handle wrapped and every definition bound while it was read. */
+/**
+ * Binds the definition at `pointer` through `description`, the DESCRIPTION member beside it, once the standard's check
+ * passed that description; `description` is null when the provider answered none.
+ *
+ * @throws Error for no description, or one the check refuses or this binding cannot bind.
+ */
+export type DescribedDefinitionBinder = (pointer: object, description: object | null) => CarriedDefinition;
+
+/**
+ * What one answer carries beyond its copy: every handle wrapped and every definition bound while it was read, and,
+ * bound only when read, every definition described beside it.
+ */
 export class Carried {
   readonly handles: DescribedHandle[] = [];
   readonly definitions: CarriedDefinition[] = [];
+  /** How many definitions described beside them the answer holds, each bound into `definitions` once it is read. */
+  describedDefinitions = 0;
+  /** Set once the answer is released, after which no definition described in it is bound. */
+  released = false;
+
+  /** Whether the answer must be kept until its caller releases it, since a definition it carries lives that long. */
+  get keepsAnswer(): boolean {
+    return this.definitions.length > 0 || this.describedDefinitions > 0;
+  }
 
   /** Releases every handle and ends every definition, as an answer that is never handed to its caller must. */
   releaseAll(): void {
+    this.released = true;
     this.handles.forEach((handle) => handle.release());
     this.definitions.forEach((definition) => definition.end(() => {}));
   }
@@ -42,6 +64,7 @@ export interface StructContext {
   readonly holdings: HandleHoldings;
   readonly freeHandle: HandleRelease;
   readonly bindCarried: DefinitionBinder;
+  readonly bindDescribedCarried: DescribedDefinitionBinder;
 }
 
 const pointerSize = koffi.sizeof("void *");
@@ -380,9 +403,10 @@ export class StructWriter {
   /**
    * Reads a `type` at `offset` of `base`, whose bytes `view` covers from `base` on, as a plain object, leaving out a
    * NULL pointer, a NULL handle and a value of kind NONE; a handle it holds is wrapped and a definition it holds is
-   * bound, `carried` collecting every one.
+   * bound, one described beside it only once it is read, `carried` collecting every one.
    *
-   * @throws Error for structs nested deeper than the standard's limit, as a cycle of pointers is.
+   * @throws Error for structs nested deeper than the standard's limit, as a cycle of pointers is, and for texts, bytes
+   * or an array answered as NULL beside a count above 0.
    */
   readStruct(base: object, view: DataView, offset: number, type: LaidOutType, carried: Carried): Record<string, unknown> {
     return this.#reading(() => this.#startStruct(base, view, offset, type, 0, carried));
@@ -422,12 +446,50 @@ export class StructWriter {
   #readMembers(read: StructRead): void {
     const pushedFrom = this.#reads.length;
     for (const plan of read.type.plans) {
+      if (plan.describedBy !== null) {
+        this.#deferDescribedDefinition(read, plan, plan.describedBy);
+        continue;
+      }
       const value = this.#readMember(read, plan);
       if (value !== undefined) {
         read.into[plan.member.name] = value;
       }
     }
     reverseFrom(this.#reads, pushedFrom);
+  }
+
+  /**
+   * Gives `into` the member as a getter binding the definition through the description beside it when it is first
+   * read, never while the answer is, so a definition reaching itself through such members never recurses here; a NULL
+   * definition is left out, its description unread. The getter is not enumerable, so a spread, a copy or a JSON of the
+   * answer reads no such member and neither binds nor refuses it.
+   */
+  #deferDescribedDefinition(read: StructRead, plan: MemberPlan, describedBy: DescribedMember): void {
+    const { base, view, offset, into, carried } = read;
+    const at = offset + plan.member.offset;
+    if (isNullAt(view, at)) {
+      return;
+    }
+    const pointer = pointerAt(base, at);
+    const descriptionAt = offset + describedBy.offset;
+    const description = isNullAt(view, descriptionAt) ? null : pointerAt(base, descriptionAt);
+    const name = plan.member.name;
+    carried.describedDefinitions += 1;
+    let bound: object | undefined;
+    Object.defineProperty(into, name, {
+      enumerable: false,
+      get: () => {
+        if (bound === undefined) {
+          if (carried.released) {
+            throw new TypeError(`${name} was carried by an answer that has been released, and is bound only while that answer lives.`);
+          }
+          const definition = this.context.bindDescribedCarried(pointer, description);
+          carried.definitions.push(definition);
+          bound = Object.freeze(definition.bound);
+        }
+        return bound;
+      },
+    });
   }
 
   #readMember(read: StructRead, plan: MemberPlan): unknown {
@@ -444,7 +506,11 @@ export class StructWriter {
         return view.getUint32(at + valueKindOffset, littleEndian) === 0 ? undefined : readValue(base, at);
       default: {
         const count = plan.count === null ? 0 : sizeAt(view, offset + plan.count.offset);
-        return this.#readReached(plan, base, at, isNullAt(view, at), count, depth + 1, carried);
+        const isNull = isNullAt(view, at);
+        if (isNull && count > 0) {
+          throw new Error(`The provider answered ${member.name} as NULL beside a count of ${count}.`);
+        }
+        return this.#readReached(plan, base, at, isNull, count, depth + 1, carried);
       }
     }
   }

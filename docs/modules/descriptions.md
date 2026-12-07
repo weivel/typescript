@@ -56,13 +56,25 @@ not offer. The code is in [src/host/description/](../source/src/host/description
 - A method resolves on OK with the answer copied into JavaScript values: a single answer parameter as its value, more
   than one as an object keyed by parameter name, none as `undefined`. A struct answers every member but its leading
   `size`, its counts, its context and storage, a NULL pointer, a NULL handle and a value of kind NONE; an integer of
-  64 bits answers as a number within 2^53 and a bigint beyond; a NULL counted array, texts or bytes answers empty. On
+  64 bits answers as a number within 2^53 and a bigint beyond; a NULL counted array, texts or bytes answers empty
+beside a count of 0, and beside a count above 0 is the provider's fault and rejects with an `Error`. On
   NONE it resolves with `none`, a symbol of the host module. On any other status it rejects with a
   `DescribedCallError` carrying the `operation`, the `status`, and the refusal's `detail` and `fix` for REFUSED, both
   null otherwise. Every answer and the refusal are released in a `finally` through the release the description names
   for them, a struct or a tree through the answer handed in; an answer naming no release, as a text the provider
   keeps, is released by no one. An answer nesting structs deeper than 1000 levels, or a value tree holding a key twice
   in one record, is the provider's fault and rejects with an `Error`, its answer released all the same.
+- A definition an answer carries beside its description (a DESCRIBED_DEFINITION, its `type` naming the DESCRIPTION
+  member of the same struct) is bound only when its member is read, never while the answer is, so the answer holds a
+  getter in its place, not enumerable, so a spread or a JSON of the answer reads none, and the DESCRIPTION member
+  answers nothing: the first read passes the description to the
+  host's `descriptionCheck` with no definition, so `answered_by` is never read, reads it, and binds the definition
+  through it, frozen and the same object at every read after. The check runs at every such read, and the layouts and
+  prototypes are built once per distinct description, kept by what it says rather than where it lies, since koffi
+  frees no type it made and a provider answers a definition of one description again and again. A NULL definition is left out, its description unread;
+  a NULL description, one the check refuses, or a binding given no check throws at that read, and a member first read
+  once its answer was released throws a `TypeError`. An answer holding such a member is kept until its `release()`,
+  as one carrying a definition is, and releasing it ends every definition read from it before the answer is freed.
 - A handle answer becomes a frozen object whose only member is `release()`, handed back as an input of an operation
   taking that handle type. `release()` frees it once through the release its description names; a second call, or one
   after the unload, does nothing, and a released handle handed as an input is refused with a `TypeError`. The unload

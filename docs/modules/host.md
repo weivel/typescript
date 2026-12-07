@@ -45,4 +45,5 @@ settles, since its state cannot be read sooner, so an `async` activate is verifi
   registration once, when the first offer makes it, so a want or a watch of a plugin offered the id later, or never,
   settles or hears `register` with nothing: a plugin whose scope left an id out and that wants or watches it while it
   activates is answered nothing once a later plugin's offer makes the shared registration. An id can be offered one
-  by one or registered for every plugin, never both.
+  by one or registered for every plugin, never both, and an id a plugin has registered is offered to no other plugin;
+  each refusal names the plugin holding the id, or offered it already, by its import name.
