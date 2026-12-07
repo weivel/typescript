@@ -18,7 +18,7 @@ export interface HostVectorPlugin {
 /** The ids a plugin of a `host` vector consumes unless it carries `consumes`. */
 export const consumedServiceIds = ["weivel.config", "weivel.secrets", "weivel.paths", "weivel.log"] as const;
 
-const stepKinds = ["log", "logSetting", "set", "absent", "waitFor", "pause", "throw", "provide"] as const;
+const stepKinds = ["log", "logSetting", "set", "absent", "callScoped", "waitFor", "pause", "throw", "provide"] as const;
 const actionKinds = ["echo", "answer", "throw"] as const;
 const longestPauseMillis = 10_000;
 
@@ -32,8 +32,8 @@ function isStepOfItsKind(step: Readonly<Record<string, unknown>>): boolean {
   if (kind === "waitFor") {
     return typeof step.waitFor === "string" && step.waitFor !== "";
   }
-  if (kind === "provide") {
-    return typeof step.provide === "string" && step.provide !== "";
+  if (kind === "provide" || kind === "callScoped") {
+    return typeof step[kind] === "string" && step[kind] !== "";
   }
   if (kind === "pause") {
     return Number.isInteger(step.pause) && (step.pause as number) >= 1 && (step.pause as number) <= longestPauseMillis;
@@ -133,6 +133,15 @@ async function info(context, message) {
   await service(context, "weivel.log").write({ level: infoLevel, message });
 }
 
+async function callScoped(context, id) {
+  const echo = service(context, id);
+  if (echo === undefined) {
+    await info(context, id + " absent");
+    return;
+  }
+  await info(context, id + " answered " + (await echo.plugin_name()));
+}
+
 async function provide(context, id) {
   try {
     context.provide(context.capability(id), methodsOf(implementations[id] ?? {}));
@@ -155,6 +164,8 @@ async function runStep(context, step) {
     if (service(context, step.absent) !== undefined) {
       throw new Error(step.absent + " answered this plugin something");
     }
+  } else if ("callScoped" in step) {
+    await callScoped(context, step.callScoped);
   } else if ("waitFor" in step) {
     await waitFor(step.waitFor);
   } else if ("pause" in step) {
