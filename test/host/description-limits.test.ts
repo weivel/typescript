@@ -37,7 +37,7 @@ const linkType: DescribedType = {
 function writer(type: LaidOutType): StructWriter {
   const arena = new CallArena();
   arenas.push(arena);
-  return new StructWriter({ layouts: new DescribedLayouts({ definition: type.described.name, types: [type.described], enums: [], operations: [], blocking: [], definitions: [] }), holdings: new HandleHoldings(), freeHandle: () => {}, bindCarried: () => { throw new Error("these structs carry no definition"); } }, arena);
+  return new StructWriter({ layouts: new DescribedLayouts({ definition: type.described.name, types: [type.described], enums: [], operations: [], blocking: [], definitions: [] }), holdings: new HandleHoldings(), freeHandle: () => {}, bindCarried: () => { throw new Error("these structs carry no definition"); }, bindDescribedCarried: () => { throw new Error("these structs carry no definition"); } }, arena);
 }
 
 /** A link with `below` links nested below it, each the one before's `next`. */

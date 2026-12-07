@@ -35,6 +35,8 @@ export interface MemberPlan extends ReachPlan {
   readonly member: DescribedMember;
   /** The member counting this one, or null for a member nothing counts. */
   readonly count: DescribedMember | null;
+  /** The DESCRIPTION member describing a DESCRIBED_DEFINITION, or null for any other member. */
+  readonly describedBy: DescribedMember | null;
 }
 
 /** One described struct with the koffi struct built for it, which the description's offsets were checked against. */
@@ -92,6 +94,8 @@ const pointerSized: readonly number[] = [
   DescribedKind.Context,
   DescribedKind.Storage,
   DescribedKind.Definition,
+  DescribedKind.Description,
+  DescribedKind.DescribedDefinition,
 ];
 
 /** A U32 called `size` at offset 0: the struct's own size, set by the binding and never answered. */
@@ -182,7 +186,7 @@ export class DescribedLayouts {
    * reaches through a pointer or an array holds one, however deep.
    */
   carriesDefinition(reached: Reached, looked: Set<string> = new Set()): boolean {
-    if (reached.kind === DescribedKind.Definition) {
+    if (reached.kind === DescribedKind.Definition || reached.kind === DescribedKind.DescribedDefinition) {
       return true;
     }
     const reachesStruct =
@@ -256,8 +260,21 @@ export class DescribedLayouts {
       ...plan,
       member,
       count: member.count === null ? null : laidOut.members.get(member.count)!,
+      describedBy: this.#describedBy(laidOut, member),
       marshalledByKoffi: plan.marshalledByKoffi && !this.#arenaReached.has(member),
     };
+  }
+
+  /** @throws DescriptionLayoutError for a DESCRIBED_DEFINITION whose `type` names no DESCRIPTION member beside it. */
+  #describedBy(laidOut: LaidOut, member: DescribedMember): DescribedMember | null {
+    if (member.kind !== DescribedKind.DescribedDefinition) {
+      return null;
+    }
+    const description = member.type === null ? undefined : laidOut.members.get(member.type);
+    if (description?.kind !== DescribedKind.Description) {
+      throw this.#refuse(`its member ${laidOut.described.name}.${member.name} is described by ${member.type}, which is no description beside it`);
+    }
+    return description;
   }
 
   /** The plan of what a member or a parameter reaches, koffi writing it during the call wherever its kind lets it. */

@@ -1,0 +1,274 @@
+import koffi from "koffi";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { bindDescribed } from "../../src/host/description/definition.ts";
+import { HandleHoldings } from "../../src/host/description/handles.ts";
+import { DescribedKind, DescribedReturn, DescribedRole, descriptionStructs } from "../../src/host/description/layout.ts";
+import type { DescribedParameter, Description } from "../../src/host/description/reader.ts";
+import type { BoundDefinition, DescriptionCheck } from "../../src/host/index.ts";
+import { realStandard } from "../real-standard.ts";
+import { describedLibraryPath } from "./world.ts";
+
+const pointerSize = koffi.sizeof("void *");
+const lendPrototype = koffi.proto("int", ["void *", "void *"]);
+const releasePrototype = koffi.proto("void", ["void *", "void *"]);
+const binaries: koffi.IKoffiLib[] = [];
+const registered: koffi.IKoffiRegisteredCallback[] = [];
+const blocks: object[] = [];
+
+afterEach(() => {
+  registered.splice(0).forEach((callback) => koffi.unregister(callback));
+  blocks.splice(0).forEach((block) => koffi.free(block));
+  binaries.splice(0).forEach((binary) => binary.unload());
+});
+
+function parameter(name: string, kind: number, role: number, element: number = DescribedKind.None, type: string | null = null): DescribedParameter {
+  return { name, kind, role, element, type, count: null, release: null };
+}
+
+function member(name: string, offset: number, kind: number, type: string | null = null) {
+  return { name, offset, size: kind === DescribedKind.U32 ? 4 : pointerSize, kind, element: 0, type, count: null, release: null };
+}
+
+/**
+ * A lender whose `lend` answers a loan carrying a definition known only when it is answered, described by the
+ * DESCRIPTION member beside it, as a scope answers its further services.
+ */
+function lenderDescription(): Description {
+  const loan = parameter("loan", DescribedKind.Pointer, DescribedRole.Answer, DescribedKind.Struct, "loan");
+  return {
+    definition: "lender",
+    types: [
+      {
+        name: "lender",
+        size: 4 * pointerSize,
+        firstShape: 4 * pointerSize,
+        members: [member("size", 0, DescribedKind.U32), member("context", pointerSize, DescribedKind.Context)],
+      },
+      {
+        name: "loan",
+        size: 3 * pointerSize,
+        firstShape: 3 * pointerSize,
+        members: [
+          member("size", 0, DescribedKind.U32),
+          member("walker_description", pointerSize, DescribedKind.Description),
+          member("walker", 2 * pointerSize, DescribedKind.DescribedDefinition, "walker_description"),
+        ],
+      },
+    ],
+    enums: [],
+    operations: [
+      {
+        name: "lend",
+        offset: 2 * pointerSize,
+        returns: DescribedReturn.Status,
+        parameters: [parameter("context", DescribedKind.Context, DescribedRole.Input), { ...loan, release: "release_loan" }],
+      },
+      { name: "release_loan", offset: 3 * pointerSize, returns: DescribedReturn.Nothing, parameters: [parameter("context", DescribedKind.Context, DescribedRole.Input), loan] },
+    ],
+    blocking: [],
+    definitions: [],
+  };
+}
+
+interface Lending {
+  /** The walker's struct, or null to lend none. */
+  readonly definition?: "walker" | null;
+  /** The walker's description, a copy of it the check refuses, or null to lend none. */
+  readonly description?: "walker" | "malformed" | null;
+}
+
+interface Lender {
+  readonly lender: BoundDefinition;
+  readonly events: string[];
+  readonly checked: { description: object; definition: object | null }[];
+}
+
+function symbolOf(binary: koffi.IKoffiLib, name: string): object {
+  return (binary.func(name, "void *", []) as () => object)();
+}
+
+/** A copy of `description` whose `definition` names a struct it does not hold, which the check refuses. */
+function malformedCopyOf(description: object): object {
+  const type = descriptionStructs.weivel_standard_description;
+  const fields = koffi.decode(description, type) as Record<string, unknown>;
+  const copy = koffi.alloc(type, 1) as object;
+  blocks.push(copy);
+  koffi.encode(copy, type, { ...fields, definition: "described_unheld" });
+  return copy;
+}
+
+function lenderOf(lending: Lending = {}, withCheck = true): Lender {
+  const binary = koffi.load(describedLibraryPath);
+  binaries.push(binary);
+  const walker = symbolOf(binary, "described_walker_definition");
+  const walkerDescription = symbolOf(binary, "described_walker_description");
+  const lentDefinition = lending.definition === null ? null : walker;
+  const lentDescription =
+    lending.description === null ? null : lending.description === "malformed" ? malformedCopyOf(walkerDescription) : walkerDescription;
+  const events: string[] = [];
+  const lend = koffi.register((_context: unknown, loan: object) => {
+    koffi.encode(loan, pointerSize, "void *", lentDescription);
+    koffi.encode(loan, 2 * pointerSize, "void *", lentDefinition);
+    events.push("lent");
+    return 0;
+  }, koffi.pointer(lendPrototype));
+  const releaseLoan = koffi.register(() => {
+    events.push("loan released");
+  }, koffi.pointer(releasePrototype));
+  registered.push(lend, releaseLoan);
+  const block = koffi.alloc("uint8_t", 4 * pointerSize) as object;
+  blocks.push(block);
+  koffi.encode(block, 0, "uint8_t", new Uint8Array(4 * pointerSize), 4 * pointerSize);
+  koffi.encode(block, 0, "uint32_t", 4 * pointerSize);
+  koffi.encode(block, 2 * pointerSize, "void *", lend);
+  koffi.encode(block, 3 * pointerSize, "void *", releaseLoan);
+  const standard = realStandard();
+  const checked: { description: object; definition: object | null }[] = [];
+  const check: DescriptionCheck = (description, definition) => {
+    checked.push({ description, definition });
+    return standard.checkDescription(description, definition);
+  };
+  const lender = bindDescribed({
+    definition: { library: "lender", pointer: block },
+    description: lenderDescription(),
+    holdings: new HandleHoldings(),
+    isOpen: () => true,
+    ...(withCheck ? { check } : {}),
+  });
+  return { lender, events, checked };
+}
+
+interface Loan {
+  readonly walker?: BoundDefinition;
+  release(): void;
+}
+
+describe("a definition described by the description beside it", () => {
+  it("binds through that description when it is read, reaching the very definition its provider answered", async () => {
+    const { lender, checked } = lenderOf();
+    const loan = (await lender.lend!()) as Loan;
+
+    expect(checked).toEqual([]);
+    expect(await loan.walker!.wait!({ ticks: 7 })).toBe(7);
+    expect(checked).toHaveLength(1);
+    expect(checked[0]!.definition).toBeNull();
+    loan.release();
+  });
+
+  it("binds once, however often it is read", async () => {
+    const { lender, checked } = lenderOf();
+    const loan = (await lender.lend!()) as Loan;
+
+    expect(loan.walker).toBe(loan.walker);
+    expect(checked).toHaveLength(1);
+    expect(Object.isFrozen(loan.walker)).toBe(true);
+    loan.release();
+  });
+
+  it("answers the definition among the answer's names, and never the description beside it", async () => {
+    const { lender } = lenderOf();
+    const loan = (await lender.lend!()) as Loan;
+
+    expect(Object.keys(loan)).toEqual(["walker"]);
+    loan.release();
+  });
+
+  it("is refused when it is read, never while its answer is, when the check refuses its description", async () => {
+    const { lender, events } = lenderOf({ description: "malformed" });
+    const loan = (await lender.lend!()) as Loan;
+
+    expect(() => loan.walker).toThrow(/refused by the check/);
+    loan.release();
+    expect(events).toEqual(["lent", "loan released"]);
+  });
+
+  it("is refused when it is read with no description beside it", async () => {
+    const { lender } = lenderOf({ description: null });
+    const loan = (await lender.lend!()) as Loan;
+
+    expect(() => loan.walker).toThrow(/no description/);
+    loan.release();
+  });
+
+  it("is refused when it is read by a binding given no check", async () => {
+    const { lender } = lenderOf({}, false);
+    const loan = (await lender.lend!()) as Loan;
+
+    expect(() => loan.walker).toThrow(/no descriptionCheck/);
+    loan.release();
+  });
+
+  it("is left out of an answer freed at once, as one carrying no definition is, when its provider answered none", async () => {
+    const { lender, checked, events } = lenderOf({ definition: null, description: "malformed" });
+    const loan = (await lender.lend!()) as Loan;
+
+    expect("walker" in loan).toBe(false);
+    expect(loan.release).toBeUndefined();
+    expect(checked).toEqual([]);
+    expect(events).toEqual(["lent", "loan released"]);
+  });
+});
+
+describe("a description holding a definition described beside it", () => {
+  it("is refused at the bind when that definition names no description member beside it", () => {
+    const description = lenderDescription();
+    const loan = description.types[1]!;
+    const misnamed = { ...loan, members: loan.members.map((each) => (each.name === "walker" ? { ...each, type: "size" } : each)) };
+    const block = koffi.alloc("uint8_t", 4 * pointerSize) as object;
+    blocks.push(block);
+    koffi.encode(block, 0, "uint32_t", 4 * pointerSize);
+
+    expect(() =>
+      bindDescribed({
+        definition: { library: "lender", pointer: block },
+        description: { ...description, types: [description.types[0]!, misnamed] },
+        holdings: new HandleHoldings(),
+        isOpen: () => true,
+      }),
+    ).toThrow(/loan.walker is described by size, which is no description beside it/);
+  });
+});
+
+describe("an answer carrying a definition described beside it", () => {
+  it("is kept until its release, and released at once when nothing was read from it", async () => {
+    const { lender, events } = lenderOf();
+    const loan = (await lender.lend!()) as Loan;
+
+    expect(events).toEqual(["lent"]);
+    loan.release();
+    expect(events).toEqual(["lent", "loan released"]);
+  });
+
+  it("ends the definition read from it at its release, refusing every later call", async () => {
+    const { lender, events } = lenderOf();
+    const loan = (await lender.lend!()) as Loan;
+    const walker = loan.walker!;
+
+    loan.release();
+
+    expect(events).toEqual(["lent", "loan released"]);
+    await expect(walker.wait!({ ticks: 1 })).rejects.toBeInstanceOf(TypeError);
+  });
+
+  it("binds no definition first read once it is released", async () => {
+    const { lender, checked } = lenderOf();
+    const loan = (await lender.lend!()) as Loan;
+
+    loan.release();
+
+    expect(() => loan.walker).toThrow(/released/);
+    expect(checked).toEqual([]);
+  });
+
+  it("lets a running blocking call on the definition read from it answer before the answer is released", async () => {
+    const { lender, events } = lenderOf();
+    const loan = (await lender.lend!()) as Loan;
+    const running = loan.walker!.wait!({ ticks: 3 });
+
+    loan.release();
+
+    expect(events).toEqual(["lent"]);
+    expect(await running).toBe(3);
+    await vi.waitFor(() => expect(events).toEqual(["lent", "loan released"]));
+  });
+});
