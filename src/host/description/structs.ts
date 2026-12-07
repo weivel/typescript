@@ -403,9 +403,10 @@ export class StructWriter {
   /**
    * Reads a `type` at `offset` of `base`, whose bytes `view` covers from `base` on, as a plain object, leaving out a
    * NULL pointer, a NULL handle and a value of kind NONE; a handle it holds is wrapped and a definition it holds is
-   * bound, `carried` collecting every one.
+   * bound, one described beside it only once it is read, `carried` collecting every one.
    *
-   * @throws Error for structs nested deeper than the standard's limit, as a cycle of pointers is.
+   * @throws Error for structs nested deeper than the standard's limit, as a cycle of pointers is, and for texts, bytes
+   * or an array answered as NULL beside a count above 0.
    */
   readStruct(base: object, view: DataView, offset: number, type: LaidOutType, carried: Carried): Record<string, unknown> {
     return this.#reading(() => this.#startStruct(base, view, offset, type, 0, carried));
@@ -504,7 +505,11 @@ export class StructWriter {
         return view.getUint32(at + valueKindOffset, littleEndian) === 0 ? undefined : readValue(base, at);
       default: {
         const count = plan.count === null ? 0 : sizeAt(view, offset + plan.count.offset);
-        return this.#readReached(plan, base, at, isNullAt(view, at), count, depth + 1, carried);
+        const isNull = isNullAt(view, at);
+        if (isNull && count > 0) {
+          throw new Error(`The provider answered ${member.name} as NULL beside a count of ${count}.`);
+        }
+        return this.#readReached(plan, base, at, isNull, count, depth + 1, carried);
       }
     }
   }
