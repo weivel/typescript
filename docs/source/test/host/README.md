@@ -7,8 +7,10 @@ Tests of the `host` module against the real core, the standard and their test li
 - [description-bind.test.ts](../../../../test/host/description-bind.test.ts) - binding a description, and every way a changed description refuses the load
 - [description-blocking.test.ts](../../../../test/host/description-blocking.test.ts) - an operation marked blocking running on the worker thread with the event loop free
 - [description-carried-lifetime.test.ts](../../../../test/host/description-carried-lifetime.test.ts) - a definition an answer carried, once that answer is released
+- [description-counted-null.test.ts](../../../../test/host/description-counted-null.test.ts) - a counted array its provider answered as NULL
 - [description-cycle.test.ts](../../../../test/host/description-cycle.test.ts) - a struct pointing at itself, or through a cycle, in either order
 - [description-definitions.test.ts](../../../../test/host/description-definitions.test.ts) - a definition an answer carries, and one a host got some other way
+- [description-described-definition.test.ts](../../../../test/host/description-described-definition.test.ts) - a definition described by the description beside it
 - [description-enums.test.ts](../../../../test/host/description-enums.test.ts) - the enums a bound definition and a published contract answer, by the names their headers spell
 - [description-limits.test.ts](../../../../test/host/description-limits.test.ts) - the depth limit, reached on any stack
 - [description-unload.test.ts](../../../../test/host/description-unload.test.ts) - unloading a library while a blocking call runs in it
