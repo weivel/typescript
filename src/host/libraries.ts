@@ -314,6 +314,7 @@ function bindDescribedDefinitions(
         isOpen: () => binding.state.binaryOpen,
         canRelease: () => binding.state.mapped,
         calls: callTrackingOf(binding.state),
+        check,
       }),
     );
   }

@@ -10,6 +10,6 @@ The `program` module: the host program, which runs a C library serving the stand
 - [plugins.ts](../../../../src/program/plugins.ts) - `PluginRun`: each plugin of the plan registered, scoped and activated alone, in order, and released on the way out
 - [provider.ts](../../../../src/program/provider.ts) - `HostProvider`: the host library's `weivel.host` bound by its description
 - [run.ts](../../../../src/program/run.ts) - `startHost` and `runHost`: one run from `start` through ticks or an action to `stop`
-- [scopes.ts](../../../../src/program/scopes.ts) - opening a plugin's scope and offering it alone the definitions the scope answers
+- [scopes.ts](../../../../src/program/scopes.ts) - opening a plugin's scope and offering it alone the definitions and further services the scope answers
 - [stop-request.ts](../../../../src/program/stop-request.ts) - a run's stop request, read from an abort signal, and the wait for the next tick
 <!-- end generated -->

@@ -372,7 +372,7 @@ export class OperationCall {
     try {
       if (status === Status.Ok) {
         const answer = this.#answer(this.#answers.map((slot, index) => [slot.parameter.name, this.#readAnswer(writer, slot, blocks.answers[index]!, carried)] as const));
-        kept = carried.definitions.length > 0;
+        kept = carried.keepsAnswer;
         const answered = kept ? this.#keep(answer as object, carried, blocks, target) : answer;
         if (releasedAtOnce) {
           carried.handles.forEach((handle) => handle.release());
@@ -407,6 +407,7 @@ export class OperationCall {
    */
   #keep(answer: object, carried: Carried, blocks: CallBlocks, target: OperationTarget): object {
     const held = target.structs.holdings.keep(() => {
+      carried.released = true;
       let ending = carried.definitions.length;
       const releaseAnswer = (): void => {
         if (target.canRelease()) {
@@ -414,6 +415,10 @@ export class OperationCall {
         }
         blocks.answers.forEach((block) => block.free());
       };
+      if (ending === 0) {
+        releaseAnswer();
+        return;
+      }
       carried.definitions.forEach((definition) =>
         definition.end(() => {
           ending -= 1;

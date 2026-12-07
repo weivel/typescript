@@ -18,15 +18,22 @@ ACTION run and tells `finished`, releases every plugin and then its scope, and c
 code. It withholds `weivel.host` and `weivel.scope` of every library it loads from every plugin. Immediately before
 each activation it opens the plugin's scope from the first loaded library serving a described `weivel.scope`, the
 host library first, and offers that plugin alone each definition the scope answers under the standard's ids
-(`weivel.config`, `weivel.secrets`, `weivel.paths`, `weivel.log`), bound by its description; with no such library it
-offers nothing, and a refused scope tells the plugin as `refused`, never activated. It reads the
+(`weivel.config`, `weivel.secrets`, `weivel.paths`, `weivel.log`), bound by its description, and then each further
+service the scope lists, when its provider wrote the list, under that service's own id, bound through the description
+beside it once `weivel_standard_description_check` alone passed it (a definition made for one plugin has no
+`answered_by` to call); with no such library it offers nothing, and a refused scope tells the plugin as `refused`,
+never activated. It reads the
 clock and passes it in; every other decision is the library's. A plugin that cannot be registered, its manifest
 unreadable or refused, is told as `refused` with why; an activation that throws, as `failed` with the reason its
 quarantine carries. Once `start` answered OK, whatever ends the run early, a refusal or a library that will not load,
 is logged and `stop` is still called. A tick answering a `has_next` other than 0 or 1 is malformed and ends the run
 the same way. A scope whose definitions cannot be offered, as when a loaded library declares one of the standard ids,
 tells that plugin as `refused` with why, every definition already offered withdrawn and the scope released, and the
-next plugin is attempted. A NUL inside an outcome's detail or an
+next plugin is attempted: a further service under a NULL or empty id or one of the standard's six ids, with no
+definition, or with no description or one the check refuses, is refused before anything is offered, as is a list
+answered as NULL beside a count above zero, and the host refuses an id given twice, one a loaded library declares and
+one another plugin has registered as it is offered. A plugin later in the plan that provides an id a scope already
+offered fails its own activation, told as `failed`. A NUL inside an outcome's detail or an
 action's failure is written as `\0`. A stop request during an ACTION run's action takes effect once `finished` was
 told. An ACTION plan naming both `action_service` and `action_method` calls that method of the object the action's
 plugin itself registered under that service id, never an entry's action: a method is a function-valued property of

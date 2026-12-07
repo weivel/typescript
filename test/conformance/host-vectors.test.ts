@@ -8,6 +8,10 @@ function judge(id: string): Promise<void> {
   return judgeHostVector(readLayerVector(layerVectorDirectory, id));
 }
 
+describe("host/a-library-declaring-a-scope-service-id-makes-the-scope-unofferable", () => {
+  it("runs as the vector states", () => judge("host/a-library-declaring-a-scope-service-id-makes-the-scope-unofferable"), hostTestTimeout);
+});
+
 describe("host/a-library-declaring-a-standard-id-makes-the-scope-unofferable", () => {
   it("runs as the vector states", () => judge("host/a-library-declaring-a-standard-id-makes-the-scope-unofferable"), hostTestTimeout);
 });
@@ -32,6 +36,10 @@ describe("host/a-method-the-service-does-not-offer-reaches-finished-as-a-failure
   it("runs as the vector states", () => judge("host/a-method-the-service-does-not-offer-reaches-finished-as-a-failure"), hostTestTimeout);
 });
 
+describe("host/a-null-scope-service-list-beside-a-count-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-null-scope-service-list-beside-a-count-refuses-its-plugin"), hostTestTimeout);
+});
+
 describe("host/a-plan-library-that-will-not-load-still-stops", () => {
   it("runs as the vector states", () => judge("host/a-plan-library-that-will-not-load-still-stops"), hostTestTimeout);
 });
@@ -46,6 +54,10 @@ describe("host/a-plan-naming-a-service-without-a-method-is-malformed", () => {
 
 describe("host/a-plan-naming-an-empty-service-is-malformed", () => {
   it("runs as the vector states", () => judge("host/a-plan-naming-an-empty-service-is-malformed"), hostTestTimeout);
+});
+
+describe("host/a-plugin-given-no-scope-service-cannot-resolve-it", () => {
+  it("runs as the vector states", () => judge("host/a-plugin-given-no-scope-service-cannot-resolve-it"), hostTestTimeout);
 });
 
 describe("host/a-plugin-is-offered-no-scope-or-host-service", () => {
@@ -64,6 +76,10 @@ describe("host/a-refused-scope-quarantines-that-plugin-alone", () => {
   it("runs as the vector states", () => judge("host/a-refused-scope-quarantines-that-plugin-alone"), hostTestTimeout);
 });
 
+describe("host/a-refused-scope-withdraws-the-services-it-already-offered", () => {
+  it("runs as the vector states", () => judge("host/a-refused-scope-withdraws-the-services-it-already-offered"), hostTestTimeout);
+});
+
 describe("host/a-refused-start-calls-nothing-else", () => {
   it("runs as the vector states", () => judge("host/a-refused-start-calls-nothing-else"), hostTestTimeout);
 });
@@ -74,6 +90,58 @@ describe("host/a-refused-started-still-stops", () => {
 
 describe("host/a-refused-tick-still-stops", () => {
   it("runs as the vector states", () => judge("host/a-refused-tick-still-stops"), hostTestTimeout);
+});
+
+describe("host/a-scope-leaving-its-list-empty-offers-the-four-alone", () => {
+  it("runs as the vector states", () => judge("host/a-scope-leaving-its-list-empty-offers-the-four-alone"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-answers-its-own-plugin-after-another-scope-opened", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-answers-its-own-plugin-after-another-scope-opened"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-answers-its-plugins-name", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-answers-its-plugins-name"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-id-given-twice-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-id-given-twice-refuses-its-plugin"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-under-a-null-id-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-under-a-null-id-refuses-its-plugin"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-under-a-standard-id-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-under-a-standard-id-refuses-its-plugin"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-under-a-withheld-standard-id-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-under-a-withheld-standard-id-refuses-its-plugin"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-under-an-empty-id-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-under-an-empty-id-refuses-its-plugin"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-under-an-id-another-plugin-provides-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-under-an-id-another-plugin-provides-refuses-its-plugin"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-whose-description-breaks-only-a-convention-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-whose-description-breaks-only-a-convention-refuses-its-plugin"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-whose-description-fails-the-check-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-whose-description-fails-the-check-refuses-its-plugin"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-with-a-null-definition-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-with-a-null-definition-refuses-its-plugin"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-without-a-description-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-without-a-description-refuses-its-plugin"), hostTestTimeout);
 });
 
 describe("host/a-service-another-plugin-provides-reaches-finished-as-a-failure", () => {
@@ -124,18 +192,6 @@ describe("host/an-unreadable-manifest-is-refused-and-the-rest-activate", () => {
   it("runs as the vector states", () => judge("host/an-unreadable-manifest-is-refused-and-the-rest-activate"), hostTestTimeout);
 });
 
-describe("host/start-hands-its-arguments-and-activates-the-plan-in-order", () => {
-  it("runs as the vector states", () => judge("host/start-hands-its-arguments-and-activates-the-plan-in-order"), hostTestTimeout);
-});
-
-describe("host/stop-answers-the-exit-code", () => {
-  it("runs as the vector states", () => judge("host/stop-answers-the-exit-code"), hostTestTimeout);
-});
-
-describe("host/tick-is-called-at-each-time-it-answered", () => {
-  it("runs as the vector states", () => judge("host/tick-is-called-at-each-time-it-answered"), hostTestTimeout);
-});
-
 describe("host/contract/a-capability-no-loaded-library-publishes-is-provided-unchecked", () => {
   it("runs as the vector states", () => judge("host/contract/a-capability-no-loaded-library-publishes-is-provided-unchecked"), hostTestTimeout);
 });
@@ -158,4 +214,20 @@ describe("host/contract/an-implementation-offering-more-than-the-contract-is-acc
 
 describe("host/contract/the-first-missing-operation-the-description-lists-is-named", () => {
   it("runs as the vector states", () => judge("host/contract/the-first-missing-operation-the-description-lists-is-named"), hostTestTimeout);
+});
+
+describe("host/start-hands-its-arguments-and-activates-the-plan-in-order", () => {
+  it("runs as the vector states", () => judge("host/start-hands-its-arguments-and-activates-the-plan-in-order"), hostTestTimeout);
+});
+
+describe("host/stop-answers-the-exit-code", () => {
+  it("runs as the vector states", () => judge("host/stop-answers-the-exit-code"), hostTestTimeout);
+});
+
+describe("host/tick-is-called-at-each-time-it-answered", () => {
+  it("runs as the vector states", () => judge("host/tick-is-called-at-each-time-it-answered"), hostTestTimeout);
+});
+
+describe("host/two-plugins-given-one-id-each-hear-their-own-name", () => {
+  it("runs as the vector states", () => judge("host/two-plugins-given-one-id-each-hear-their-own-name"), hostTestTimeout);
 });

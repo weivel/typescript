@@ -140,6 +140,7 @@ const weivel_standard_entry = structOf({ key: pointer, key_length: count, value:
 const weivel_standard_value_tree = structOf({ ...sizeField, root: weivel_standard_value, storage: pointer });
 const weivel_standard_paths = structOf({ ...sizeField, context: pointer, cache: pointer, config: pointer, plugin: pointer });
 const weivel_standard_log = structOf({ ...sizeField, context: pointer, write: pointer, release_refusal: pointer });
+const weivel_standard_scope_service = structOf({ id: text, definition: pointer, description: pointer });
 const weivel_standard_scope = structOf({
   ...sizeField,
   config: pointer,
@@ -147,6 +148,8 @@ const weivel_standard_scope = structOf({
   paths: pointer,
   log: pointer,
   storage: pointer,
+  services: pointer,
+  service_count: count,
 });
 const weivel_standard_scopes = structOf({
   ...sizeField,
@@ -215,6 +218,7 @@ export const standardStructs = {
   weivel_standard_secrets,
   weivel_standard_paths,
   weivel_standard_log,
+  weivel_standard_scope_service,
   weivel_standard_scope,
   weivel_standard_scopes,
   weivel_standard_host_library,
