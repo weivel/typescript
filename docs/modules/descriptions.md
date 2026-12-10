@@ -79,6 +79,21 @@ beside a count of 0, and beside a count above 0 is the provider's fault and reje
   taking that handle type. `release()` frees it once through the release its description names; a second call, or one
   after the unload, does nothing, and a released handle handed as an input is refused with a `TypeError`. The unload
   releases every handle of the library still held, while the binary is still open.
+- A definition handed in as an input (a DEFINITION parameter of the INPUT role, its `type` naming one of the
+  description's `definitions`) is written from a plain object holding one function per operation of that nested
+  description that answers a status, by the operation's name; one left out is NULL in the struct, and a name the
+  nested description gives no such operation, or a value there that is no function, is refused with a `TypeError`
+  before the call. The struct lives in the call's own memory, as `description.h` lends it for the call alone, and each
+  function is a koffi registered callback, which the provider may call later: it takes one object of its inputs by
+  parameter name, read through the nested description as an answer is, and answers the status it returns, OK when it
+  returns nothing, and REFUSED when it throws, which it is left to catch itself to report. The callbacks are let go
+  once the call refused, or, when it answered OK, once every handle it answered is released, a release from inside one
+  of the callbacks taking effect when that callback returns; a call answering OK and no handle keeps them until the
+  unload. An operation of a handed-in definition that answers, refuses, or takes a handle or a definition refuses the
+  load, since nothing hands one in yet that needs it.
+- `bindDefinitionSynchronously` binds as `bindDefinition` does, each method answering, or throwing, as its call
+  does, so an interface whose calls wait for nothing, as `weivel.events`, can be offered as synchronous; a blocking
+  operation still answers a promise.
 - An operation its description does not mark blocking runs on the calling thread when the method is called; the
   promise is the method's shape, not a worker. An operation it marks blocking (its `blocking` list, as the
   standard's `docs/descriptions.md` states) runs on koffi's worker thread, so the event loop stays free while the C

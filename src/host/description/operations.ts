@@ -2,6 +2,7 @@ import koffi from "koffi";
 import { Status } from "../../core/constants.js";
 import { CallArena } from "./arena.js";
 import { DescribedKind, DescribedRole } from "./layout.js";
+import type { HandedInDefinition, HandedInShape } from "./handed-in.js";
 import type { DescribedLayouts, LaidOutType, ReachPlan } from "./layouts.js";
 import { none, DescribedCallError, OperationNotOfferedError } from "./outcome.js";
 import type { DescribedOperation, DescribedParameter } from "./reader.js";
@@ -115,7 +116,8 @@ type ParameterStep =
   | { readonly role: "refusal" }
   | { readonly role: "count"; readonly parameter: DescribedParameter }
   | { readonly role: "scalar"; readonly parameter: DescribedParameter }
-  | { readonly role: "reached"; readonly parameter: DescribedParameter; readonly plan: ReachPlan; readonly countIndex: number };
+  | { readonly role: "reached"; readonly parameter: DescribedParameter; readonly plan: ReachPlan; readonly countIndex: number }
+  | { readonly role: "handedIn"; readonly parameter: DescribedParameter; readonly shape: HandedInShape };
 
 /** What a caller of the bound object's method hands it: one value per input parameter, keyed by its name. */
 export type OperationInput = Readonly<Record<string, unknown>>;
@@ -123,6 +125,8 @@ export type OperationInput = Readonly<Record<string, unknown>>;
 /** How an operation is called: on the calling thread, or on koffi's worker thread for one its description marks blocking. */
 export interface OperationOptions {
   readonly blocking: boolean;
+  /** The shape of a definition handed in as an input, by the definition its parameter names. */
+  readonly handedIn: (definition: string | null) => HandedInShape;
 }
 
 /**
@@ -153,6 +157,7 @@ export class OperationCall {
   readonly #refusal: RefusalSlot | undefined;
   readonly #fixed: CallBlocks | undefined;
   readonly #workers = new Map<bigint, WorkerFunction>();
+  readonly #handedIn: (definition: string | null) => HandedInShape;
   #calling = false;
 
   /** @throws DescriptionLayoutError for a parameter reaching an element this binding cannot marshal. */
@@ -164,6 +169,7 @@ export class OperationCall {
   ) {
     this.name = operation.name;
     this.blocking = options.blocking;
+    this.#handedIn = options.handedIn;
     this.#operation = operation;
     this.#counted = new Set(operation.parameters.flatMap((parameter) => (parameter.count === null ? [] : [parameter.count])));
     operation.parameters.forEach((parameter) =>
@@ -209,6 +215,9 @@ export class OperationCall {
     }
     if (isScalarKind(parameter.kind)) {
       return { role: "scalar", parameter };
+    }
+    if (parameter.kind === DescribedKind.Definition) {
+      return { role: "handedIn", parameter, shape: this.#handedIn(parameter.type) };
     }
     const countIndex = parameter.count === null ? -1 : this.#operation.parameters.findIndex((candidate) => candidate.name === parameter.count);
     return { role: "reached", parameter, plan: this.layouts.planOf(parameter), countIndex };
@@ -270,17 +279,19 @@ export class OperationCall {
     this.#calling = this.#fixed !== undefined;
     const arena = new CallArena();
     const blocks = this.#blocksForCall();
+    const handedIn: HandedInDefinition[] = [];
     let prepared = false;
     try {
       const writer = new StructWriter(target.structs, arena);
-      const parameters = this.#prepare(writer, input, blocks, target.context);
+      const parameters = this.#prepare(writer, input, blocks, target.context, handedIn);
       prepared = true;
       const status = koffi.call(functionPointer, this.#proto, ...parameters) as number;
-      return this.#outcome(writer, status, blocks, target);
+      return this.#outcome(writer, status, blocks, target, false, handedIn);
     } finally {
       if (!prepared) {
         this.#freeOwned(blocks);
       }
+      handedIn.forEach((definition) => definition.end());
       arena.free();
       this.#calling = false;
     }
@@ -289,13 +300,15 @@ export class OperationCall {
   #invokeOnWorker(input: OperationInput, target: OperationTarget, functionPointer: object): Promise<unknown> {
     const arena = new CallArena();
     const blocks = this.#blocksForCall();
+    const handedIn: HandedInDefinition[] = [];
     let writer: StructWriter;
     let parameters: unknown[];
     try {
       writer = new StructWriter(target.structs, arena);
-      parameters = this.#prepare(writer, input, blocks, target.context);
+      parameters = this.#prepare(writer, input, blocks, target.context, handedIn);
     } catch (error) {
       this.#freeOwned(blocks);
+      handedIn.forEach((definition) => definition.end());
       arena.free();
       return Promise.reject(error);
     }
@@ -308,11 +321,12 @@ export class OperationCall {
             this.#freeOwned(blocks);
             reject(error);
           } else {
-            resolve(this.#outcome(writer, status, blocks, target, !target.isOpen()));
+            resolve(this.#outcome(writer, status, blocks, target, !target.isOpen(), handedIn));
           }
         } catch (outcomeError) {
           reject(outcomeError);
         } finally {
+          handedIn.forEach((definition) => definition.end());
           arena.free();
           target.calls.end();
         }
@@ -331,7 +345,7 @@ export class OperationCall {
     return worker;
   }
 
-  #prepare(writer: StructWriter, input: OperationInput, blocks: CallBlocks, context: object | null): unknown[] {
+  #prepare(writer: StructWriter, input: OperationInput, blocks: CallBlocks, context: object | null, handedIn: HandedInDefinition[]): unknown[] {
     const parameters = new Array<unknown>(this.#steps.length);
     this.#steps.forEach((step, index) => {
       switch (step.role) {
@@ -350,6 +364,12 @@ export class OperationCall {
         case "scalar":
           parameters[index] = scalarForC(step.parameter.kind, input[step.parameter.name], `${this.name}'s ${step.parameter.name}`);
           return;
+        case "handedIn": {
+          const definition = step.shape.build(input[step.parameter.name], `${this.name}'s ${step.parameter.name}`, writer.arena);
+          handedIn.push(definition);
+          parameters[index] = definition.pointer;
+          return;
+        }
         case "reached": {
           const written = writer.written(step.plan, input[step.parameter.name], `${this.name}'s ${step.parameter.name}`, true);
           parameters[index] = written.value;
@@ -365,13 +385,18 @@ export class OperationCall {
   /**
    * @param releasedAtOnce whether the binary closed to calls while a worker call ran: the call still answers, and every
    * handle and carried definition it answered is released at once, since the unload that would release them has run.
+   * @param handedIn the definitions the caller handed in, which every handle the call answered holds; with none
+   * answered, the holdings of what the call was made through hold them, so they live until its unload.
    */
-  #outcome(writer: StructWriter, status: number, blocks: CallBlocks, target: OperationTarget, releasedAtOnce = false): unknown {
-    const carried = new Carried();
+  #outcome(writer: StructWriter, status: number, blocks: CallBlocks, target: OperationTarget, releasedAtOnce: boolean, handedIn: readonly HandedInDefinition[]): unknown {
+    const carried = new Carried(handedIn);
     let kept = false;
     try {
       if (status === Status.Ok) {
         const answer = this.#answer(this.#answers.map((slot, index) => [slot.parameter.name, this.#readAnswer(writer, slot, blocks.answers[index]!, carried)] as const));
+        if (carried.handles.length === 0) {
+          handedIn.forEach((definition) => target.structs.holdings.keep(definition.hold()));
+        }
         kept = carried.keepsAnswer;
         const answered = kept ? this.#keep(answer as object, carried, blocks, target) : answer;
         if (releasedAtOnce) {

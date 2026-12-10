@@ -10,7 +10,14 @@ export {
   type DescriptionCheckAnswer,
   type LibraryDefinition,
 } from "./libraries.js";
-export { bindDefinition, blockingOperationsOf, boundDefinitionOf, type BoundDefinition } from "./description/definition.js";
+export {
+  bindDefinition,
+  bindDefinitionSynchronously,
+  blockingOperationsOf,
+  boundDefinitionOf,
+  type BoundDefinition,
+  type SynchronousBoundDefinition,
+} from "./description/definition.js";
 export type { DescribedHandle } from "./description/handles.js";
 export { DescribedCallError, OperationNotOfferedError, none } from "./description/outcome.js";
 export type { NativeValue } from "./description/values.js";
