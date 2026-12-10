@@ -216,6 +216,70 @@ describe("host/contract/the-first-missing-operation-the-description-lists-is-nam
   it("runs as the vector states", () => judge("host/contract/the-first-missing-operation-the-description-lists-is-named"), hostTestTimeout);
 });
 
+describe("host/events/a-full-queue-drops-its-oldest-and-the-next-event-counts-them", () => {
+  it("runs as the vector states", () => judge("host/events/a-full-queue-drops-its-oldest-and-the-next-event-counts-them"), hostTestTimeout);
+});
+
+describe("host/events/a-library-declaring-weivel-events-is-withheld-and-the-bus-answers", () => {
+  it("runs as the vector states", () => judge("host/events/a-library-declaring-weivel-events-is-withheld-and-the-bus-answers"), hostTestTimeout);
+});
+
+describe("host/events/a-payload-is-heard-as-json", () => {
+  it("runs as the vector states", () => judge("host/events/a-payload-is-heard-as-json"), hostTestTimeout);
+});
+
+describe("host/events/a-plugin-declaring-no-events-is-offered-none", () => {
+  it("runs as the vector states", () => judge("host/events/a-plugin-declaring-no-events-is-offered-none"), hostTestTimeout);
+});
+
+describe("host/events/a-plugin-whose-activation-fails-hears-nothing", () => {
+  it("runs as the vector states", () => judge("host/events/a-plugin-whose-activation-fails-hears-nothing"), hostTestTimeout);
+});
+
+describe("host/events/a-released-subscription-hears-nothing-more", () => {
+  it("runs as the vector states", () => judge("host/events/a-released-subscription-hears-nothing-more"), hostTestTimeout);
+});
+
+describe("host/events/a-scope-answering-weivel-events-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/events/a-scope-answering-weivel-events-refuses-its-plugin"), hostTestTimeout);
+});
+
+describe("host/events/a-subscriber-activated-after-the-publish-hears-nothing", () => {
+  it("runs as the vector states", () => judge("host/events/a-subscriber-activated-after-the-publish-hears-nothing"), hostTestTimeout);
+});
+
+describe("host/events/an-action-is-followed-by-one-delivery", () => {
+  it("runs as the vector states", () => judge("host/events/an-action-is-followed-by-one-delivery"), hostTestTimeout);
+});
+
+describe("host/events/an-event-a-listener-publishes-is-heard-on-a-later-delivery", () => {
+  it("runs as the vector states", () => judge("host/events/an-event-a-listener-publishes-is-heard-on-a-later-delivery"), hostTestTimeout);
+});
+
+describe("host/events/an-event-an-action-publishes-is-heard-before-finished", () => {
+  it("runs as the vector states", () => judge("host/events/an-event-an-action-publishes-is-heard-before-finished"), hostTestTimeout);
+});
+
+describe("host/events/an-event-is-heard-once-the-activation-that-published-it-ended", () => {
+  it("runs as the vector states", () => judge("host/events/an-event-is-heard-once-the-activation-that-published-it-ended"), hostTestTimeout);
+});
+
+describe("host/events/an-event-reaches-a-subscriber-with-its-publisher", () => {
+  it("runs as the vector states", () => judge("host/events/an-event-reaches-a-subscriber-with-its-publisher"), hostTestTimeout);
+});
+
+describe("host/events/an-undeclared-publish-and-subscribe-are-refused-and-the-run-goes-on", () => {
+  it("runs as the vector states", () => judge("host/events/an-undeclared-publish-and-subscribe-are-refused-and-the-run-goes-on"), hostTestTimeout);
+});
+
+describe("host/events/listeners-publishing-to-each-other-do-not-hold-back-a-tick", () => {
+  it("runs as the vector states", () => judge("host/events/listeners-publishing-to-each-other-do-not-hold-back-a-tick"), hostTestTimeout);
+});
+
+describe("host/events/one-publishers-events-are-heard-in-the-order-published", () => {
+  it("runs as the vector states", () => judge("host/events/one-publishers-events-are-heard-in-the-order-published"), hostTestTimeout);
+});
+
 describe("host/start-hands-its-arguments-and-activates-the-plan-in-order", () => {
   it("runs as the vector states", () => judge("host/start-hands-its-arguments-and-activates-the-plan-in-order"), hostTestTimeout);
 });

@@ -64,6 +64,8 @@ export interface HostPlan {
   readonly action_arguments?: NativeValue;
   readonly action_service?: string | null;
   readonly action_method?: string | null;
+  /** How many events each subscription holds, 0 meaning the standard's default; absent from a provider compiled before it. */
+  readonly event_queue_capacity?: number;
 }
 
 /** A weivel_standard_host_outcome as the bound `started` takes it. */

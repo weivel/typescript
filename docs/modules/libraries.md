@@ -20,8 +20,10 @@ bound object, and the operation's promise resolves with its answer, or `none`, o
 [descriptions.md](descriptions.md) says.
 
 - `host.loadLibrary` throws, reporting to no sink, for an id declared twice or already registered; and
-  `registerHostService` throws for an id a live library declares. An id `loadLibrary`'s `withheld` names is bound and
-  registered for no plugin, reached through the loaded library alone. A load the core refuses partway is undone as an
+  `registerHostService` and `registerPluginService` throw for an id a live library declares. An id `loadLibrary`'s
+  `withheld` names is bound and registered for no plugin, reached through the loaded library alone, and is not the
+  library's among the plugins, so the host may offer that id to a plugin itself, as the program offers each plugin its
+  own `weivel.events`. A load the core refuses partway is undone as an
   unload before it throws: what it registered is unregistered and its binary closed.
 - A definition service that declares no description is registered as a frozen `LibraryDefinition`,
   `{ library, pointer }`: the import name it came from and koffi's pointer to the very struct its symbol answered,
