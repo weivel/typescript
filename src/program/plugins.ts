@@ -5,6 +5,7 @@ import { messageOf } from "../host/activation-failure.js";
 import type { ActivationOutcome, Host, LoadedLibrary, Plugin, PluginAction } from "../host/index.js";
 import { entryOnDisk, HostPluginState, type Standard } from "../standard/index.js";
 import { alive } from "./alive.js";
+import type { PluginEvents, RunEvents } from "./events.js";
 import { isSet, type HostOutcome, type PlannedPlugin } from "./model.js";
 import { textForC } from "./provider.js";
 import { PluginScopes, type OpenedScope } from "./scopes.js";
@@ -15,6 +16,8 @@ interface RunPlugin {
   readonly entry: Plugin;
   /** Its scope, once opened. */
   scope?: OpenedScope;
+  /** Its own `weivel.events`, once made, when its manifest declares any event. */
+  events?: PluginEvents;
 }
 
 type Registered = { readonly plugin: RunPlugin; readonly detail?: undefined } | { readonly plugin?: undefined; readonly detail: string };
@@ -60,14 +63,14 @@ export class PluginRun {
     this.#scopes.askOf(libraries);
   }
 
-  /** Activates one plugin of the plan and answers what became of it. */
-  async activate(planned: PlannedPlugin): Promise<HostOutcome> {
-    const outcome = await this.#activate(planned);
+  /** Activates one plugin of the plan, offering it its events from `events`, and answers what became of it. */
+  async activate(planned: PlannedPlugin, events: RunEvents): Promise<HostOutcome> {
+    const outcome = await this.#activate(planned, events);
     this.#outcomes.set(planned.manifest, outcome);
     return outcome;
   }
 
-  async #activate(planned: PlannedPlugin): Promise<HostOutcome> {
+  async #activate(planned: PlannedPlugin, events: RunEvents): Promise<HostOutcome> {
     const registered = this.#register(planned);
     if (registered.plugin === undefined) {
       return { manifest: planned.manifest, state: HostPluginState.Refused, detail: detailOf(registered.detail) };
@@ -78,7 +81,44 @@ export class PluginRun {
       return { manifest: planned.manifest, state: HostPluginState.Refused, detail: detailOf(scope.refused) };
     }
     plugin.scope = scope;
-    return this.#activateRegistered(plugin);
+    const refusedEvents = this.#openEvents(plugin, events);
+    if (refusedEvents !== undefined) {
+      this.#releaseScope(plugin);
+      return { manifest: planned.manifest, state: HostPluginState.Refused, detail: detailOf(refusedEvents) };
+    }
+    const outcome = await this.#activateRegistered(plugin);
+    if (outcome.state !== HostPluginState.Activated) {
+      this.#closeEvents(plugin);
+    }
+    return outcome;
+  }
+
+  /** Offers the plugin its own events when it declares any; answers why they could not be, or undefined. */
+  #openEvents(plugin: RunPlugin, events: RunEvents): string | undefined {
+    try {
+      plugin.events = events.open(plugin.handle);
+      return undefined;
+    } catch (error) {
+      return messageOf(error);
+    }
+  }
+
+  #closeEvents(plugin: RunPlugin): void {
+    try {
+      plugin.events?.close();
+    } catch (error) {
+      this.#log.error(`The events of ${plugin.planned.manifest} could not be closed.`, error);
+    }
+  }
+
+  #releaseScope(plugin: RunPlugin): void {
+    const scope = plugin.scope;
+    plugin.scope = undefined;
+    try {
+      scope?.release();
+    } catch (error) {
+      this.#log.error(`The scope of ${plugin.planned.manifest} could not be released.`, error);
+    }
   }
 
   #register(planned: PlannedPlugin): Registered {
@@ -185,14 +225,18 @@ export class PluginRun {
     return plugin !== undefined && this.#outcomes.get(manifest)?.state === HostPluginState.Activated ? plugin : undefined;
   }
 
-  /** Releases every plugin registered, the last first, and then its scope, each whatever became of the one before. */
+  /**
+   * Releases every plugin registered, the last first, then its scope, and then forgets its events, each whatever
+   * became of the one before.
+   */
   async releaseEvery(): Promise<void> {
     for (const plugin of [...this.#registered].reverse()) {
       await this.#host.release(plugin.handle).catch((error: unknown) => this.#log.error(`${plugin.planned.manifest} could not be released.`, error));
+      this.#releaseScope(plugin);
       try {
-        plugin.scope?.release();
+        plugin.events?.forget();
       } catch (error) {
-        this.#log.error(`The scope of ${plugin.planned.manifest} could not be released.`, error);
+        this.#log.error(`The events of ${plugin.planned.manifest} could not be forgotten.`, error);
       }
     }
   }

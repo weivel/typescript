@@ -3,6 +3,7 @@ import { EdgeSource } from "../core/index.js";
 import { messageOf } from "../host/activation-failure.js";
 import { DescribedCallError, Host, type LoadedLibrary } from "../host/index.js";
 import { HostMode, loadStandard, type Standard } from "../standard/index.js";
+import { letTheLoopTurn, RunEvents } from "./events.js";
 import { loadDeclaredLibrary, loadHostLibrary } from "./libraries.js";
 import { failedRunExit, isSet, type ActionEnding, type HostOutcome, type HostPlan, type RunHostOptions, type RunningHost } from "./model.js";
 import { PluginRun } from "./plugins.js";
@@ -44,6 +45,8 @@ class Run {
   readonly #plugins: PluginRun;
   readonly #libraries: LoadedLibrary[];
   readonly #starting: Starting;
+  /** The run's one event bus, made once the libraries are loaded, until every plugin's events are forgotten. */
+  #events: RunEvents | undefined;
 
   constructor(host: Host, standard: Standard, hostLibrary: LoadedLibrary, provider: HostProvider, plan: HostPlan, stop: StopRequest, options: RunHostOptions, starting: Starting) {
     this.#host = host;
@@ -74,6 +77,8 @@ class Run {
     } catch (error) {
       this.#log.error(`Releasing the plugins failed: ${messageOf(error)}`, error);
     }
+    this.#events?.destroy();
+    this.#events = undefined;
     return this.#stopTheRun();
   }
 
@@ -90,16 +95,18 @@ class Run {
       throw new Error("start answered an action service without its method, a method without its service, or either empty");
     }
     this.#loadEveryLibrary();
+    const events = new RunEvents(this.#standard, this.#host, this.#plan.event_queue_capacity ?? 0, this.#log);
+    this.#events = events;
     this.#plugins.askScopesOf(this.#libraries);
-    await this.#provider.started(await this.#activateEveryPlugin());
+    await this.#provider.started(await this.#activateEveryPlugin(events));
     this.#starting.reach(this);
     if (this.#stop.requested) {
       return;
     }
     if (mode === HostMode.Serve) {
-      await this.#serve();
+      await this.#serve(events);
     } else {
-      await this.#provider.finished(await this.#runTheAction());
+      await this.#provider.finished(await this.#runTheAction(events));
     }
   }
 
@@ -110,32 +117,46 @@ class Run {
     }
   }
 
-  /** Every plugin's outcome, in the plan's order, each one attempted. */
-  async #activateEveryPlugin(): Promise<HostOutcome[]> {
+  /** Every plugin's outcome, in the plan's order, each one attempted and followed by one delivery. */
+  async #activateEveryPlugin(events: RunEvents): Promise<HostOutcome[]> {
     const outcomes: HostOutcome[] = [];
     for (const planned of this.#plan.plugins) {
-      outcomes.push(await this.#plugins.activate(planned));
+      outcomes.push(await this.#plugins.activate(planned, events));
+      events.deliver();
     }
     return outcomes;
   }
 
-  /** Ticks at once, then at each time a tick answered, until a stop is requested. */
-  async #serve(): Promise<void> {
-    let next = await this.#provider.tick(Date.now());
+  /**
+   * Ticks at once, then at each time a tick answered, until a stop is requested, delivering whenever the bus wakes
+   * the run meanwhile.
+   *
+   * @implNote The loop turns before each delivery a wake asks for, since listeners publishing to each other wake the
+   * run again from every delivery, and without the turn no timer, stop request or I/O would ever be read.
+   */
+  async #serve(events: RunEvents): Promise<void> {
+    let next = await this.#tick(events);
     while (!this.#stop.requested) {
-      if (next === undefined) {
-        await this.#stop.arrived();
+      const ended = await this.#stop.until(next, events.waking);
+      if (ended === "stopped") {
         return;
       }
-      await this.#stop.until(next);
-      if (this.#stop.requested) {
-        return;
+      if (ended === "woken") {
+        await letTheLoopTurn();
+        events.deliver();
+      } else {
+        next = await this.#tick(events);
       }
-      next = await this.#provider.tick(Date.now());
     }
   }
 
-  async #runTheAction(): Promise<ActionEnding> {
+  /** Delivers, then ticks, answering when to tick next. */
+  async #tick(events: RunEvents): Promise<number | undefined> {
+    events.deliver();
+    return this.#provider.tick(Date.now());
+  }
+
+  async #runTheAction(events: RunEvents): Promise<ActionEnding> {
     const { action_plugin: plugin, action_service: service, action_method: method } = this.#plan;
     const action =
       isSet(service) && isSet(method)
@@ -148,6 +169,8 @@ class Run {
       return { result: await action(this.#plan.action_arguments) };
     } catch (error) {
       return { failure: messageOf(error) };
+    } finally {
+      events.deliver();
     }
   }
 

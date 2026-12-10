@@ -9,8 +9,8 @@ export const declarationFileName = "library.json";
 
 /**
  * Loads a C library from its binary and the declaration the standard reads, as host services, withholding
- * `weivel.host` and `weivel.scope` from every plugin: the program binds them for itself, and a scope is made for one
- * plugin and handed to no other.
+ * `weivel.host`, `weivel.scope` and `weivel.events` from every plugin: the program binds the first two for itself, a
+ * scope is made for one plugin and handed to no other, and the events a plugin is offered are always the bus's own.
  *
  * @throws Error when the declaration cannot be read or the standard refuses it, or for every reason
  * `Host.loadLibrary` throws.
@@ -27,7 +27,7 @@ export function loadDeclaredLibrary(host: Host, standard: Standard, binary: stri
     throw new Error(`The standard refused the declaration ${declarationPath}: ${declaration.refusal?.detail ?? `status ${declaration.status}`}.`);
   }
   const ids = standard.serviceIds;
-  const loaded = host.loadLibrary(declaration.value, binary, { withheld: [ids.host, ids.scope] });
+  const loaded = host.loadLibrary(declaration.value, binary, { withheld: [ids.host, ids.scope, ids.events] });
   if (isHostDestroyed(loaded)) {
     throw new Error(`The host was destroyed before ${binary} was loaded.`);
   }

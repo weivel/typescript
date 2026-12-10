@@ -11,7 +11,7 @@ describe("a run's wait for its next tick", () => {
       return now;
     };
 
-    await new StopRequest().until(10, clock);
+    expect(await new StopRequest().until(10, undefined, clock)).toBe("due");
 
     expect(read).toEqual([0, 4, 9, 10]);
   });
@@ -22,8 +22,30 @@ describe("a run's wait for its next tick", () => {
     const waiting = new StopRequest(stopRequest.signal).until(Date.now() + 600_000);
 
     stopRequest.abort();
-    await waiting;
 
+    expect(await waiting).toBe("stopped");
     expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
+  it("ends when woken, before a time that has not come, and lets a time that has come go first", async () => {
+    let woken = false;
+    let wake: () => void = () => {};
+    const waking = {
+      take: () => {
+        const taken = woken;
+        woken = false;
+        return taken;
+      },
+      arrived: () => new Promise<void>((resolve) => (wake = resolve)),
+    };
+    const stop = new StopRequest();
+    const waiting = stop.until(Date.now() + 600_000, waking);
+
+    woken = true;
+    wake();
+    expect(await waiting).toBe("woken");
+    woken = true;
+    expect(await stop.until(Date.now() - 1, waking)).toBe("due");
+    expect(await stop.until(undefined, waking)).toBe("woken");
   });
 });

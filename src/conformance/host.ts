@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Logger } from "../context/index.js";
 import { runHost } from "../program/index.js";
-import { hostVectorEntrySource, hostVectorManifest, type HostVectorPlugin } from "./host-plugins.js";
+import { consumedServiceIdsOf, hostVectorEntrySource, hostVectorManifest, type HostVectorPlugin } from "./host-plugins.js";
 import type { LayerVector } from "./vectors.js";
 
 /** The one bound the kit's `docs/vectors/layer/host.md` sets on every wait of a `host` vector. */
@@ -103,9 +103,10 @@ function layOut(given: HostGiven, directory: string, stubHostLibraryPath: string
       const manifest = hostVectorManifest(
         stub.name,
         entryFileName,
-        realised.consumes,
+        consumedServiceIdsOf(realised),
         Object.keys(realised.provides ?? {}),
         Object.keys(realised.implements ?? {}),
+        realised.events,
       );
       writeFile(join(directory, stub.manifest), JSON.stringify(manifest));
     }

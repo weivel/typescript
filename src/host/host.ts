@@ -360,7 +360,7 @@ export class Host {
    * plugin's provide of its capability is checked against its description.
    *
    * An id `options.withheld` names is bound as any other and registered for no plugin, so only the caller reaches it,
-   * through the answer.
+   * through the answer; it is not the library's among the plugins, so the host may offer that id to a plugin itself.
    *
    * Unloading unregisters every service at once and refuses every later bytes call; the binary is closed once every
    * definition service has had every holding of it released, or once the host is destroyed.
@@ -385,7 +385,7 @@ export class Host {
     const bound = bindLibrary(libraryPath, declaration, () => this.#openBinaries.delete(bound), this.#options.descriptionCheck);
     this.#openBinaries.add(bound);
     const unregisters: (() => void)[] = [];
-    const ids = [...bound.services.keys(), ...bound.definitions.keys()];
+    const ids = [...bound.services.keys(), ...bound.definitions.keys()].filter((id) => !withheld.has(id));
     const unload = (): void => {
       if (!this.#libraryUnloads.delete(unload)) {
         return;
