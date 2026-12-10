@@ -15,7 +15,19 @@ export type {
   LibraryService,
   LibraryDeclaration,
 } from "./answers.js";
-export { ServiceRefusal, serviceOperations, type Config, type Paths, type Secrets, type SettingValue } from "./services.js";
+export {
+  ServiceRefusal,
+  serviceOperations,
+  type Config,
+  type EventListener,
+  type Events,
+  type EventSubscription,
+  type HeardEvent,
+  type Paths,
+  type Secrets,
+  type SettingValue,
+} from "./services.js";
+export { EventBus, EventBusError, type EventBusOptions } from "./event-bus.js";
 export {
   Standard,
   loadStandard,

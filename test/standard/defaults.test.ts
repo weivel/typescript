@@ -15,6 +15,7 @@ describe("the standard's service ids", () => {
       log: "weivel.log",
       scope: "weivel.scope",
       host: "weivel.host",
+      events: "weivel.events",
     });
   });
 });

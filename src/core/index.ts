@@ -29,12 +29,14 @@ export type {
   ServiceOffer,
   ServiceWant,
   Manifest,
+  EventDeclarations,
   ConstraintEntry,
   CoreOptions,
   WantOptions,
   QuarantineReason,
   CapacityAnswer,
 } from "./values.js";
+export { encodeEventDeclarations } from "./values.js";
 export type {
   Support,
   ActivationEdge,

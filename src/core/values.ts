@@ -40,6 +40,13 @@ export interface Manifest {
   readonly services?: { readonly provides?: readonly ServiceOffer[]; readonly consumes?: readonly ServiceWant[] };
   readonly permissions?: readonly string[];
   readonly identity?: string;
+  readonly events?: EventDeclarations;
+}
+
+/** The topics of the events a plugin publishes and subscribes to, as weivel_event_declarations holds them. */
+export interface EventDeclarations {
+  readonly publishes?: readonly string[];
+  readonly subscribes?: readonly string[];
 }
 
 export interface ConstraintEntry {
@@ -133,7 +140,12 @@ export function encodeManifest(manifest: Manifest) {
     },
     permissions: encodeStrings(manifest.permissions),
     identity: optionalTextForC(manifest.identity),
+    events: encodeEventDeclarations(manifest.events),
   };
+}
+
+export function encodeEventDeclarations(events: EventDeclarations | undefined) {
+  return { publishes: encodeStrings(events?.publishes), subscribes: encodeStrings(events?.subscribes) };
 }
 
 function encodeConstraintEntry(entry: ConstraintEntry) {
