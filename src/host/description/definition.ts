@@ -5,6 +5,7 @@ import { LibraryUnloadedError, OutOfMemoryError, type DescriptionCheck, type Lib
 import { enumsByName } from "./enums.js";
 import { HandleHoldings } from "./handles.js";
 import { DescribedKind, DescribedReturn } from "./layout.js";
+import { HandedInShape } from "./handed-in.js";
 import { DescribedLayouts, DescriptionLayoutError, type LaidOutType } from "./layouts.js";
 import { OperationCall, ReleaseCall, type CallTracking, type OperationInput, type OperationTarget } from "./operations.js";
 import { readDescription, type Description } from "./reader.js";
@@ -15,6 +16,12 @@ import type { CarriedDefinition, StructContext } from "./structs.js";
  * operation, taking an object of its inputs by parameter name.
  */
 export type BoundDefinition = Readonly<Record<string, (input?: OperationInput) => Promise<unknown>>>;
+
+/**
+ * A described definition bound to be called where it runs to its end: each operation the description does not mark
+ * blocking answers, or throws, before it returns; a blocking one still answers a promise.
+ */
+export type SynchronousBoundDefinition = Readonly<Record<string, (input?: OperationInput) => unknown>>;
 
 const boundAddresses = new WeakMap<object, LibraryDefinition>();
 const blockingNames = new WeakMap<object, readonly string[]>();
@@ -148,6 +155,7 @@ class DescribedBinding {
   readonly #description: Description;
   readonly #calls: readonly OperationCall[];
   readonly #nested: ReadonlyMap<string, DescribedBinding>;
+  readonly #handedInShapes = new Map<string, HandedInShape>();
 
   /** @throws DescriptionLayoutError for a description whose layout this platform disagrees with, or that names what this binding cannot marshal. */
   constructor(description: Description) {
@@ -161,10 +169,24 @@ class DescribedBinding {
       if (operation.name === "then") {
         throw this.#refuse("its operation then would make the bound object a thenable, which every await would call");
       }
-      return new OperationCall(description.definition, operation, this.layouts, { blocking: blocking.has(operation.name) });
+      return new OperationCall(description.definition, operation, this.layouts, {
+        blocking: blocking.has(operation.name),
+        handedIn: (definition) => this.#handedInShape(definition),
+      });
     });
     this.blocking = Object.freeze(this.#calls.filter((call) => call.blocking).map((call) => call.name));
     this.#calls.filter((call) => call.keepsAnswers).forEach((call) => this.#refuseHiddenRelease(call));
+  }
+
+  /** The shape of the definition `name` handed in, made once from the description nested for it. */
+  #handedInShape(name: string | null): HandedInShape {
+    let shape = name === null ? undefined : this.#handedInShapes.get(name);
+    if (shape === undefined) {
+      const nested = this.#nestedBinding(name);
+      shape = new HandedInShape(nested.#description, nested.layouts);
+      this.#handedInShapes.set(name!, shape);
+    }
+    return shape;
   }
 
   get operationNames(): readonly string[] {
@@ -245,21 +267,28 @@ class DescribedBinding {
     );
   }
 
-  /** A bound object of one async method per operation, each refused once `refusal` answers an error. */
-  #boundObject(pointer: object, targets: ReadonlyMap<string, OperationTarget>, library: string | undefined, refusal: (symbol: string) => Error | undefined): Record<string, unknown> {
+  /**
+   * A bound object of one method per operation, each refused once `refusal` answers an error: async, or, when
+   * `synchronous`, answering as the call does.
+   */
+  #boundObject(
+    pointer: object,
+    targets: ReadonlyMap<string, OperationTarget>,
+    library: string | undefined,
+    refusal: (symbol: string) => Error | undefined,
+    synchronous = false,
+  ): Record<string, unknown> {
     const bound = Object.create(null) as Record<string, unknown>;
     for (const call of this.#calls) {
       const target = targets.get(call.name)!;
-      Object.defineProperty(bound, call.name, {
-        enumerable: true,
-        value: async (input: OperationInput = {}) => {
-          const refused = refusal(target.symbol);
-          if (refused !== undefined) {
-            throw refused;
-          }
-          return call.invoke(input, target);
-        },
-      });
+      const invoke = (input: OperationInput = {}): unknown => {
+        const refused = refusal(target.symbol);
+        if (refused !== undefined) {
+          throw refused;
+        }
+        return call.invoke(input, target);
+      };
+      Object.defineProperty(bound, call.name, { enumerable: true, value: synchronous ? invoke : async (input?: OperationInput) => invoke(input) });
     }
     blockingNames.set(bound, this.blocking);
     rememberDescribedEnums(bound, this.enums);
@@ -270,9 +299,9 @@ class DescribedBinding {
   }
 
   /** The definition struct at `pointer` as its frozen bound object. */
-  bind(pointer: object, environment: BindingEnvironment): BoundDefinition {
+  bind(pointer: object, environment: BindingEnvironment, synchronous = false): BoundDefinition {
     const refusal = (symbol: string): Error | undefined => (environment.isOpen() ? undefined : new LibraryUnloadedError(symbol));
-    return Object.freeze(this.#boundObject(pointer, this.#targetsOf(pointer, environment), environment.library, refusal)) as BoundDefinition;
+    return Object.freeze(this.#boundObject(pointer, this.#targetsOf(pointer, environment), environment.library, refusal, synchronous)) as BoundDefinition;
   }
 
   /**
@@ -377,13 +406,18 @@ export function bindDescribed(bind: DefinitionToBind): BoundDefinition {
  * @throws DescriptionLayoutError, the caller's mistake, for a description this platform or this binding cannot bind.
  */
 export function bindDefinition(pointer: object, description: object, check?: DescriptionCheck): BoundDefinition {
-  const environment: BindingEnvironment = {
-    library: undefined,
-    holdings: new HandleHoldings(),
-    isOpen: () => true,
-    canRelease: () => true,
-    calls: noTracking,
-    check,
-  };
-  return new DescribedBinding(readDescription(description)).bind(pointer, environment);
+  return new DescribedBinding(readDescription(description)).bind(pointer, hostEnvironment(check));
+}
+
+/**
+ * Binds a definition as bindDefinition does, each operation answering as its call does: one its description does not
+ * mark blocking answers, or throws, before it returns, so a caller whose interface is synchronous presents it as such.
+ */
+export function bindDefinitionSynchronously(pointer: object, description: object, check?: DescriptionCheck): SynchronousBoundDefinition {
+  return new DescribedBinding(readDescription(description)).bind(pointer, hostEnvironment(check), true) as SynchronousBoundDefinition;
+}
+
+/** What a definition a host bound itself is bound in: no library, so nothing is released for its caller. */
+function hostEnvironment(check: DescriptionCheck | undefined): BindingEnvironment {
+  return { library: undefined, holdings: new HandleHoldings(), isOpen: () => true, canRelease: () => true, calls: noTracking, check };
 }

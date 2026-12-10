@@ -12,6 +12,7 @@ Tests of the `host` module against the real core, the standard and their test li
 - [description-definitions.test.ts](../../../../test/host/description-definitions.test.ts) - a definition an answer carries, and one a host got some other way
 - [description-described-definition.test.ts](../../../../test/host/description-described-definition.test.ts) - a definition described by the description beside it
 - [description-enums.test.ts](../../../../test/host/description-enums.test.ts) - the enums a bound definition and a published contract answer, by the names their headers spell
+- [description-handed-in.test.ts](../../../../test/host/description-handed-in.test.ts) - a definition handed in as an input: called back, answered, and freed with its handle or its refusal
 - [description-limits.test.ts](../../../../test/host/description-limits.test.ts) - the depth limit, reached on any stack
 - [description-unload.test.ts](../../../../test/host/description-unload.test.ts) - unloading a library while a blocking call runs in it
 - [description.test.ts](../../../../test/host/description.test.ts) - a described definition loaded through the host and called
