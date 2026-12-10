@@ -11,6 +11,7 @@ const ids: StandardServiceIds = {
   log: "weivel.log",
   scope: "weivel.scope",
   host: "weivel.host",
+  events: "weivel.events",
 };
 
 interface ScopeWorld {

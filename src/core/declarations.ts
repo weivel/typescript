@@ -90,6 +90,7 @@ const weivel_service_want = structOf({
 const weivel_service_wants = structOf({ items: koffi.pointer(weivel_service_want), count: "uint32_t" });
 const weivel_capability_declarations = structOf({ provides: weivel_strings, consumes: weivel_strings });
 const weivel_service_declarations = structOf({ provides: weivel_service_offers, consumes: weivel_service_wants });
+const weivel_event_declarations = structOf({ publishes: weivel_strings, subscribes: weivel_strings });
 const weivel_manifest = structOf({
   ...sizeField,
   import_name: text,
@@ -100,6 +101,7 @@ const weivel_manifest = structOf({
   services: weivel_service_declarations,
   permissions: weivel_strings,
   identity: text,
+  events: weivel_event_declarations,
 });
 const weivel_constraint_entry = structOf({
   ...sizeField,
@@ -180,6 +182,7 @@ const weivel_ledger_row = structOf({
   capabilities_consumed: weivel_strings,
   subject: text,
   has_fix: "uint32_t",
+  events: weivel_event_declarations,
 });
 const weivel_declaration_refusal = structOf({
   ...sizeField,
@@ -222,6 +225,7 @@ export const coreStructs = {
   weivel_service_wants,
   weivel_capability_declarations,
   weivel_service_declarations,
+  weivel_event_declarations,
   weivel_manifest,
   weivel_constraint_entry,
   weivel_constraint_vocabulary,

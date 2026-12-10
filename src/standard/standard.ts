@@ -30,6 +30,7 @@ import {
   type StandardFunctions,
   type StandardStructName,
 } from "./declarations.js";
+import { EventBus, type EventBusOptions } from "./event-bus.js";
 import { copyManifestView } from "./manifest.js";
 
 export interface StandardLibrary {
@@ -45,6 +46,7 @@ export interface StandardServiceIds {
   readonly log: string;
   readonly scope: string;
   readonly host: string;
+  readonly events: string;
 }
 
 /** The standard library the package's own build leaves in `native/`, beside the core. */
@@ -119,6 +121,7 @@ export class Standard {
       log: this.#functions.weivel_standard_service_log() as string,
       scope: this.#functions.weivel_standard_service_scope() as string,
       host: this.#functions.weivel_standard_service_host() as string,
+      events: this.#functions.weivel_standard_service_events() as string,
     };
   }
 
@@ -262,6 +265,16 @@ export class Standard {
       return checked;
     }
     return this.#functions.weivel_standard_description_answers(description, definition, refusal) as Status;
+  }
+
+  /** Makes an event bus of the standard's. @throws EventBusError for a capacity the bus refuses. */
+  createEventBus(options: EventBusOptions): EventBus {
+    return new EventBus(this.#functions, options);
+  }
+
+  /** The standard's own description of `weivel_standard_events`, which binds every plugin's events. */
+  eventsDescription(): object {
+    return this.#functions.weivel_standard_events_description() as object;
   }
 
   #manifestView(manifest: object): object {

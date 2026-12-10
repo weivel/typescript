@@ -54,6 +54,8 @@ export interface LedgerRow {
   readonly capabilitiesProvided: readonly string[];
   readonly servicesConsumed: readonly string[];
   readonly capabilitiesConsumed: readonly string[];
+  /** The topics its manifest publishes and subscribes to; both empty from a core whose row ends before them. */
+  readonly events: { readonly publishes: readonly string[]; readonly subscribes: readonly string[] };
 }
 
 export interface DeclarationRefusal {
@@ -114,6 +116,10 @@ export function readCapabilityList(answer: object): CapabilityImplementation[] {
   );
 }
 
+function readEventDeclarations(events: { publishes: DecodedList; subscribes: DecodedList } | undefined) {
+  return { publishes: readStrings(events?.publishes), subscribes: readStrings(events?.subscribes) };
+}
+
 function toLedgerRow(row: Record<string, unknown>): LedgerRow {
   return {
     plugin: toBigInt(row.plugin),
@@ -128,6 +134,7 @@ function toLedgerRow(row: Record<string, unknown>): LedgerRow {
     capabilitiesProvided: readStrings(row.capabilities_provided as DecodedList),
     servicesConsumed: readStrings(row.services_consumed as DecodedList),
     capabilitiesConsumed: readStrings(row.capabilities_consumed as DecodedList | undefined),
+    events: readEventDeclarations(row.events as { publishes: DecodedList; subscribes: DecodedList } | undefined),
   };
 }
 

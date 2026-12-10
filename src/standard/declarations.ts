@@ -173,6 +173,7 @@ const weivel_standard_host_plan = structOf({
   storage: pointer,
   action_service: text,
   action_method: text,
+  event_queue_capacity: "uint32_t",
 });
 const weivel_standard_host_outcome = structOf({ manifest: text, state: "uint32_t", detail: text });
 const weivel_standard_host_next = structOf({ ...sizeField, has_next: "uint32_t", next: "int64_t", storage: pointer });
@@ -188,6 +189,23 @@ const weivel_standard_host = structOf({
   release_next: pointer,
   release_refusal: pointer,
 });
+const weivel_standard_event = structOf({
+  ...sizeField,
+  topic: text,
+  publisher: text,
+  payload: weivel_standard_value,
+  dropped: "uint64_t",
+});
+const weivel_standard_event_listener = structOf({ ...sizeField, context: pointer, hear: pointer });
+const weivel_standard_events = structOf({
+  ...sizeField,
+  context: pointer,
+  publish: pointer,
+  subscribe: pointer,
+  release_subscription: pointer,
+  release_refusal: pointer,
+});
+const weivel_standard_event_bus_options = structOf({ ...sizeField, queue_capacity: "uint32_t", wake: pointer, wake_context: pointer });
 
 /**
  * Every struct the standard's headers declare by name but `weivel/description.h`'s, laid out field for field as the
@@ -230,6 +248,10 @@ export const standardStructs = {
   weivel_standard_value,
   weivel_standard_entry,
   weivel_standard_value_tree,
+  weivel_standard_event,
+  weivel_standard_event_listener,
+  weivel_standard_events,
+  weivel_standard_event_bus_options,
 } as const;
 
 export type StandardStructName = keyof typeof standardStructs;
@@ -291,16 +313,24 @@ const standardSignatures = {
   weivel_standard_service_log: [text, []],
   weivel_standard_service_scope: [text, []],
   weivel_standard_service_host: [text, []],
+  weivel_standard_service_events: [text, []],
   weivel_standard_config_description: [pointer, []],
   weivel_standard_secrets_description: [pointer, []],
   weivel_standard_paths_description: [pointer, []],
   weivel_standard_log_description: [pointer, []],
+  weivel_standard_events_description: [pointer, []],
   weivel_standard_sha256: ["void", [bytes, count, "uint8_t *"]],
   weivel_standard_sha256_hex: ["void", [bytes, count, "char *"]],
   weivel_standard_is_sha256_hex: ["int", [text]],
   weivel_standard_verify_download: [status, [bytes, count, text, pointerTo("weivel_standard_refusal")]],
   weivel_standard_description_check: [status, [pointer, pointerTo("weivel_standard_refusal")]],
   weivel_standard_description_answers: [status, [pointer, pointer, pointerTo("weivel_standard_refusal")]],
+  weivel_standard_event_bus_create: [status, [pointerTo("weivel_standard_event_bus_options"), pointerOut]],
+  weivel_standard_event_bus_open: [status, [pointer, text, koffi.pointer(coreStructs.weivel_event_declarations), pointerOut]],
+  weivel_standard_event_bus_close: [status, [pointer, pointer]],
+  weivel_standard_event_bus_forget: [status, [pointer, pointer]],
+  weivel_standard_event_bus_deliver: [status, [pointer]],
+  weivel_standard_event_bus_destroy: ["void", [pointer]],
 } as const satisfies Record<string, Signature>;
 
 export type StandardFunctionName = keyof typeof standardSignatures;

@@ -11,6 +11,11 @@ interface DecodedDeclarations {
   consumes: DecodedList;
 }
 
+interface DecodedEvents {
+  publishes: DecodedList;
+  subscribes: DecodedList;
+}
+
 function readOffer(offer: DecodedFields): ServiceOffer {
   return { id: offer.id as string, attributes: readNumbers(offer.attributes as DecodedList) };
 }
@@ -33,6 +38,7 @@ export function copyManifestView(view: object): Manifest {
   const fields = koffi.decode(view, coreStructs.weivel_manifest) as DecodedFields;
   const capabilities = fields.capabilities as DecodedDeclarations;
   const services = fields.services as DecodedDeclarations;
+  const events = fields.events as DecodedEvents;
   return {
     importName: fields.import_name as string,
     api: fields.api as number,
@@ -45,5 +51,6 @@ export function copyManifestView(view: object): Manifest {
     },
     permissions: readStrings(fields.permissions as DecodedList),
     identity: (fields.identity as string | null) ?? undefined,
+    events: { publishes: readStrings(events.publishes), subscribes: readStrings(events.subscribes) },
   };
 }

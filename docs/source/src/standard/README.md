@@ -5,8 +5,9 @@ The `standard` module: the standard's library loaded through koffi, its declarat
 - [constants.ts](../../../../src/standard/constants.ts) - the standard's refusal, identity and function kind codes
 - [declarations.ts](../../../../src/standard/declarations.ts) - the standard's structs and function signatures for koffi
 - [entry.ts](../../../../src/standard/entry.ts) - `registrationOf`: a discovered plugin's manifest and an entry that imports its module and activates the export named
+- [event-bus.ts](../../../../src/standard/event-bus.ts) - `EventBus`: the standard's event bus, its wake a koffi registered callback
 - [index.ts](../../../../src/standard/index.ts) - the module's exports
 - [manifest.ts](../../../../src/standard/manifest.ts) - copying a manifest the standard answered into a value
-- [services.ts](../../../../src/standard/services.ts) - the config, secrets and paths services as TypeScript types
+- [services.ts](../../../../src/standard/services.ts) - the config, secrets, paths and events services as TypeScript types
 - [standard.ts](../../../../src/standard/standard.ts) - `loadStandard`: every default the standard ships, through one loaded library
 <!-- end generated -->
