@@ -51,7 +51,10 @@ const nativeLibraries: NativeLibrary[] = [
       },
       { target: "layouts", fileName: executableFileName("layouts"), destination: testLibraryDirectory },
     ],
-    configureDefinitions: [`-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`],
+    configureDefinitions: [
+      `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
+      `-DLIBFFI_SOURCE_DIR=${join(siblingsDirectory, "libffi")}`,
+    ],
     companions: [],
   },
   {
@@ -61,6 +64,7 @@ const nativeLibraries: NativeLibrary[] = [
     configureDefinitions: [
       `-DWEIVEL_STANDARD_SOURCE_DIR=${join(siblingsDirectory, "standard")}`,
       `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
+      `-DLIBFFI_SOURCE_DIR=${join(siblingsDirectory, "libffi")}`,
     ],
     companions: ["library.json", "library-declares-log.json", "library-declares-events.json", "library-declares-a-contract.json"].map((name) => ({ source: name, destination: join(stubHostDirectory, name) })),
   },

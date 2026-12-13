@@ -14,6 +14,7 @@ export const StandardRefusalCode = {
   Unreadable: 10,
   NotFound: 11,
   NameMismatch: 12,
+  PlatformRefused: 13,
 } as const;
 /** A weivel_standard_refusal_code; a code a newer standard appends arrives as its number. */
 export type StandardRefusalCode = ValueOf<typeof StandardRefusalCode> | number;
