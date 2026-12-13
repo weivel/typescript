@@ -174,6 +174,10 @@ const weivel_standard_host_plan = structOf({
   action_service: text,
   action_method: text,
   event_queue_capacity: "uint32_t",
+  exports: pointer,
+  export_count: count,
+  imports: pointer,
+  import_count: count,
 });
 const weivel_standard_host_outcome = structOf({ manifest: text, state: "uint32_t", detail: text });
 const weivel_standard_host_next = structOf({ ...sizeField, has_next: "uint32_t", next: "int64_t", storage: pointer });
@@ -212,6 +216,235 @@ const weivel_standard_event_bus_options = structOf({ ...sizeField, queue_capacit
  * headers lay them out. The core's structs they embed or point at (weivel_strings, weivel_manifest) are the core's
  * own declarations, and a description's are the host's, which alone reads one.
  */
+const weivel_standard_host_export = structOf({
+  capabilities: pointer,
+  capability_count: count,
+  endpoint: text,
+  secret: pointer,
+  secret_length: count,
+});
+const weivel_standard_host_import = structOf({
+  endpoint: text,
+  secret: pointer,
+  secret_length: count,
+});
+const weivel_standard_wire_header = structOf({
+  ...sizeField,
+  kind: "uint32_t",
+  call: "uint64_t",
+  operation: "uint32_t",
+  status: "uint32_t",
+});
+const weivel_standard_wire_buffer = structOf({
+  ...sizeField,
+  bytes: pointer,
+  length: count,
+  capacity: count,
+});
+const weivel_standard_wire_limits = structOf({
+  ...sizeField,
+  frame_bytes: count,
+  nodes: count,
+  memory_bytes: count,
+  depth: "uint32_t",
+});
+const weivel_standard_wire_handles = structOf({
+  ...sizeField,
+  context: pointer,
+  identify: pointer,
+  find: pointer,
+  name_definition: pointer,
+  find_definition: pointer,
+  hold_answer: pointer,
+  held_answer: pointer,
+});
+const weivel_standard_wire_staged_references = structOf({
+  ...sizeField,
+  context: pointer,
+  handles: pointer,
+  identify_description: pointer,
+  find_description: pointer,
+});
+const weivel_standard_wire_session = structOf({
+  ...sizeField,
+  secret: pointer,
+  secret_length: count,
+  fingerprint: pointer,
+  deadline_milliseconds: "uint32_t",
+});
+const weivel_standard_wire_driver_capability = structOf({
+  entry: "uint64_t",
+  capability: text,
+});
+const weivel_standard_wire_driver_callbacks = structOf({
+  ...sizeField,
+  context: pointer,
+  mirror: pointer,
+  withdrawn: pointer,
+  provider_idle: pointer,
+  ended: pointer,
+  log: pointer,
+  listed: pointer,
+  connected: pointer,
+  serve: pointer,
+  release: pointer,
+  let_go: pointer,
+  cancels_ran: pointer,
+});
+const weivel_standard_wire_driver_options = structOf({
+  ...sizeField,
+  callbacks: pointer,
+  limits: pointer,
+  bounds: pointer,
+  withdrawal_milliseconds: "uint32_t",
+  thread_ceiling: "uint32_t",
+});
+const weivel_standard_wire_engine_area = structOf({
+  ...sizeField,
+  in: pointer,
+  in_capacity: count,
+  out: pointer,
+  out_capacity: count,
+  out_length: count,
+  in_length: count,
+});
+const weivel_standard_wire_engine_bounds = structOf({
+  ...sizeField,
+  entries: "uint32_t",
+  stand_ins: "uint32_t",
+  kept_answers: "uint32_t",
+  descriptions: "uint32_t",
+  blocking_per_connection: "uint32_t",
+  blocking_per_export: "uint32_t",
+  nonblocking_per_connection: "uint32_t",
+  nonblocking_per_export: "uint32_t",
+  feed_frames_high: "uint32_t",
+  feed_frames_bound: "uint32_t",
+  records_high: "uint32_t",
+  records_bound: "uint32_t",
+  kept_stand_ins: "uint32_t",
+  kept_answer_bytes: "uint64_t",
+  frames_high: "uint32_t",
+  frames_bound: "uint32_t",
+  program_descriptions: "uint32_t",
+});
+const weivel_standard_wire_engine_options = structOf({
+  ...sizeField,
+  version: "uint32_t",
+  limits: pointer,
+  bounds: pointer,
+  wake: pointer,
+  wake_context: pointer,
+  submit: pointer,
+  submit_context: pointer,
+  seed: "uint64_t",
+  withdrawal_milliseconds: "uint32_t",
+  waits: pointer,
+  waits_context: pointer,
+});
+const weivel_standard_wire_engine_opening = structOf({
+  ...sizeField,
+  role: "uint32_t",
+  export_id: "uint64_t",
+  secret: pointer,
+  secret_length: count,
+  nonce: pointer,
+  deadline_milliseconds: "uint32_t",
+  now: "int64_t",
+  try_write: pointer,
+  try_write_context: pointer,
+  signal: pointer,
+});
+const weivel_standard_wire_engine_provider = structOf({
+  ...sizeField,
+  capability: text,
+  import_name: text,
+  identity: text,
+  serving: "uint32_t",
+  definition: pointer,
+  token: "uint64_t",
+  capabilities: pointer,
+  definitions: pointer,
+  capability_count: count,
+});
+const weivel_standard_wire_engine_adoption = structOf({
+  ...sizeField,
+  kind: "uint32_t",
+  token: "uint64_t",
+  description: pointer,
+  offered: pointer,
+  offered_length: count,
+  handle_type: text,
+});
+const weivel_standard_wire_engine_functions = structOf({
+  ...sizeField,
+  version: "uint32_t",
+  create: pointer,
+  destroy: pointer,
+  advance: pointer,
+  next_deadline: pointer,
+  mark_thread: pointer,
+  records: pointer,
+  contract: pointer,
+  export_capabilities: pointer,
+  provide: pointer,
+  withdraw: pointer,
+  open: pointer,
+  feed: pointer,
+  take: pointer,
+  writable: pointer,
+  end: pointer,
+  adopt: pointer,
+  call: pointer,
+  invoke: pointer,
+  answer: pointer,
+  release: pointer,
+  description: pointer,
+  stand_in: pointer,
+  is_stand_in: pointer,
+  run: pointer,
+  mirrored: pointer,
+  forget: pointer,
+});
+const weivel_standard_wire_pool_job = structOf({
+  run: pointer,
+  next: pointer,
+});
+const weivel_standard_wire_pool_options = structOf({
+  ...sizeField,
+  thread_ceiling: "uint32_t",
+});
+const weivel_standard_wire_pool_functions = structOf({
+  ...sizeField,
+  create: pointer,
+  submit: pointer,
+  stop: pointer,
+  destroy: pointer,
+});
+const weivel_standard_wire_pump_options = structOf({
+  ...sizeField,
+  limits: pointer,
+  bounds: pointer,
+  withdrawal_milliseconds: "uint32_t",
+  wake: pointer,
+  wake_context: pointer,
+  submit: pointer,
+  submit_context: pointer,
+});
+const weivel_standard_wire_pump_functions = structOf({
+  ...sizeField,
+  create: pointer,
+  engine: pointer,
+  listen: pointer,
+  connect: pointer,
+  end: pointer,
+  accepted: pointer,
+  connected: pointer,
+  ended: pointer,
+  stop: pointer,
+  destroy: pointer,
+});
+
 export const standardStructs = {
   weivel_standard_refusal,
   weivel_standard_validation_options,
@@ -252,6 +485,29 @@ export const standardStructs = {
   weivel_standard_event_listener,
   weivel_standard_events,
   weivel_standard_event_bus_options,
+  weivel_standard_host_export,
+  weivel_standard_host_import,
+  weivel_standard_wire_header,
+  weivel_standard_wire_buffer,
+  weivel_standard_wire_limits,
+  weivel_standard_wire_handles,
+  weivel_standard_wire_staged_references,
+  weivel_standard_wire_session,
+  weivel_standard_wire_driver_capability,
+  weivel_standard_wire_driver_callbacks,
+  weivel_standard_wire_driver_options,
+  weivel_standard_wire_engine_area,
+  weivel_standard_wire_engine_bounds,
+  weivel_standard_wire_engine_options,
+  weivel_standard_wire_engine_opening,
+  weivel_standard_wire_engine_provider,
+  weivel_standard_wire_engine_adoption,
+  weivel_standard_wire_engine_functions,
+  weivel_standard_wire_pool_job,
+  weivel_standard_wire_pool_options,
+  weivel_standard_wire_pool_functions,
+  weivel_standard_wire_pump_options,
+  weivel_standard_wire_pump_functions,
 } as const;
 
 export type StandardStructName = keyof typeof standardStructs;
@@ -331,6 +587,9 @@ const standardSignatures = {
   weivel_standard_event_bus_forget: [status, [pointer, pointer]],
   weivel_standard_event_bus_deliver: [status, [pointer]],
   weivel_standard_event_bus_destroy: ["void", [pointer]],
+  weivel_standard_wire_engine_api: [pointer, ["uint32_t"]],
+  weivel_standard_wire_pump_api: [pointer, ["uint32_t"]],
+  weivel_standard_wire_pool_api: [pointer, ["uint32_t"]],
 } as const satisfies Record<string, Signature>;
 
 export type StandardFunctionName = keyof typeof standardSignatures;
@@ -345,6 +604,8 @@ export const standardFunctionNames = Object.keys(standardSignatures) as Standard
  * @remarks `weivel_standard_read_manifest` converts without validating, so a host reading through it could hand the
  * core a manifest that skipped validation; `weivel_standard_validate` answers exactly the validation
  * `weivel_standard_load_manifest` answers beside the manifest; the JSON reader would carry JSON across the C boundary.
+ * The wire's codec, transport, driver, calls and closures are the engine's own: this layer reaches the engine, its pump
+ * and its pool through the tables their `_api` functions answer, and hands those to the addon.
  */
 export const unboundStandardFunctionNames = [
   "weivel_standard_read_manifest",
@@ -363,6 +624,52 @@ export const unboundStandardFunctionNames = [
   "weivel_json_as_bool",
   "weivel_json_as_int64",
   "weivel_json_as_double",
+  "weivel_standard_calls_invoke",
+  "weivel_standard_calls_make",
+  "weivel_standard_calls_release",
+  "weivel_standard_closures_make",
+  "weivel_standard_closures_release",
+  "weivel_standard_wire_accept",
+  "weivel_standard_wire_answer_is_held",
+  "weivel_standard_wire_buffer_release",
+  "weivel_standard_wire_connect",
+  "weivel_standard_wire_connection_close",
+  "weivel_standard_wire_connection_retain",
+  "weivel_standard_wire_contract_description",
+  "weivel_standard_wire_contract_make",
+  "weivel_standard_wire_contract_nested",
+  "weivel_standard_wire_contract_reaches_definitions",
+  "weivel_standard_wire_contract_release",
+  "weivel_standard_wire_decode",
+  "weivel_standard_wire_descriptions_equal",
+  "weivel_standard_wire_driver_accepted",
+  "weivel_standard_wire_driver_api",
+  "weivel_standard_wire_driver_connect",
+  "weivel_standard_wire_driver_create",
+  "weivel_standard_wire_driver_destroy",
+  "weivel_standard_wire_driver_end",
+  "weivel_standard_wire_driver_engine",
+  "weivel_standard_wire_driver_listen",
+  "weivel_standard_wire_encode",
+  "weivel_standard_wire_fingerprint",
+  "weivel_standard_wire_frame_begin",
+  "weivel_standard_wire_frame_end",
+  "weivel_standard_wire_frame_parse",
+  "weivel_standard_wire_handshake",
+  "weivel_standard_wire_interrupt",
+  "weivel_standard_wire_listen",
+  "weivel_standard_wire_listener_close",
+  "weivel_standard_wire_listener_interrupt",
+  "weivel_standard_wire_listener_retain",
+  "weivel_standard_wire_offered",
+  "weivel_standard_wire_operation_borrows",
+  "weivel_standard_wire_operation_crosses",
+  "weivel_standard_wire_operation_releases_a_held_answer",
+  "weivel_standard_wire_read_frame",
+  "weivel_standard_wire_stage",
+  "weivel_standard_wire_storage_release",
+  "weivel_standard_wire_unstage",
+  "weivel_standard_wire_write_frame",
 ] as const;
 
 export function bindStandardFunctions(library: koffi.IKoffiLib): StandardFunctions {
