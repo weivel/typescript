@@ -4,7 +4,7 @@ import koffi from "koffi";
 import { describe, expect, it } from "vitest";
 import { sharedLibraryFileName, Status } from "../../src/core/index.ts";
 import { readDescription, type Description } from "../../src/host/description/reader.ts";
-import { readStagedPart, StagedFormError, StagedReader, StagedWriter, writeStagedPart, type StagedPart, type StagedReferences } from "../../src/wire/staged.ts";
+import { readStagedPart, StagedFormError, StagedReader, StagedWriter, writeStagedPart, type StagedPart, type StagedReferences } from "../../src/program/wire/staged.ts";
 import { realStandard } from "../real-standard.ts";
 
 interface StagedVector {

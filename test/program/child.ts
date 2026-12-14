@@ -6,7 +6,7 @@ import { bundlePlugin, bundleProgram } from "../../src/bundle/index.ts";
 import type { HostProgramRun } from "../../src/conformance/index.ts";
 import { defaultCoreLibraryPath, sharedLibraryFileName } from "../../src/core/index.ts";
 import { defaultStandardLibraryPath } from "../../src/standard/index.ts";
-import { defaultWireAddonPath } from "../../src/wire/addon.ts";
+import { defaultWireAddonPath } from "../../src/program/wire/addon.ts";
 import { stubHostLibraryPath } from "./world.ts";
 
 const consoleRelayPath = join(import.meta.dirname, "console-relay.ts");

@@ -1,9 +1,8 @@
-import { randomBytes } from "node:crypto";
-import { Status } from "../core/constants.js";
-import { DescribedKind, DescribedReturn } from "../host/description/layout.js";
-import { DescribedCallError, none, OperationNotOfferedError } from "../host/description/outcome.js";
-import type { Description } from "../host/description/reader.js";
-import type { Standard } from "../standard/index.js";
+import { Status } from "../../core/constants.js";
+import { DescribedKind, DescribedReturn } from "../../host/description/layout.js";
+import { DescribedCallError, none, OperationNotOfferedError } from "../../host/description/outcome.js";
+import type { Description } from "../../host/description/reader.js";
+import type { Standard } from "../../standard/index.js";
 import type { WireAddon, WireAddonModule } from "./addon.js";
 import { EngineOutcome, LogLevel, RecordKind, RecordReader } from "./records.js";
 import { partParameters, readStagedPart, StagedFormError, StagedReader, StagedWriter, writeStagedPart, type StagedPart, type StagedReferences } from "./staged.js";
@@ -576,7 +575,3 @@ export class Wire {
   }
 }
 
-/** A secret of `length` bytes from the system's secure source. */
-export function wireSecret(length = 32): Uint8Array {
-  return new Uint8Array(randomBytes(length));
-}
