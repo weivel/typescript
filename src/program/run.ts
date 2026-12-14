@@ -6,6 +6,7 @@ import { HostMode, loadStandard, type Standard } from "../standard/index.js";
 import { letTheLoopTurn, RunEvents } from "./events.js";
 import { loadDeclaredLibrary, loadHostLibrary } from "./libraries.js";
 import { failedRunExit, isSet, type ActionEnding, type HostOutcome, type HostPlan, type RunHostOptions, type RunningHost } from "./model.js";
+import { Crossing } from "./crossing.js";
 import { PluginRun } from "./plugins.js";
 import { HostProvider } from "./provider.js";
 import { StopRequest } from "./stop-request.js";
@@ -45,8 +46,11 @@ class Run {
   readonly #plugins: PluginRun;
   readonly #libraries: LoadedLibrary[];
   readonly #starting: Starting;
+  readonly #wireAddonPath: string | undefined;
   /** The run's one event bus, made once the libraries are loaded, until every plugin's events are forgotten. */
   #events: RunEvents | undefined;
+  /** The run's calls between programs, when its plan exports or imports, from the libraries' load to its end. */
+  #crossing: Crossing | undefined;
 
   constructor(host: Host, standard: Standard, hostLibrary: LoadedLibrary, provider: HostProvider, plan: HostPlan, stop: StopRequest, options: RunHostOptions, starting: Starting) {
     this.#host = host;
@@ -58,6 +62,7 @@ class Run {
     this.#plugins = new PluginRun(host, standard, options.entryExport ?? "default", this.#log);
     this.#libraries = [hostLibrary];
     this.#starting = starting;
+    this.#wireAddonPath = options.wireAddonPath;
   }
 
   /** The object the plugin `importName` itself registered under `id` and still has registered, or undefined. */
@@ -72,11 +77,13 @@ class Run {
     } catch (error) {
       logEnding(this.#log, "carrying out the plan", error);
     }
+    await this.#endExports();
     try {
       await this.#plugins.releaseEvery();
     } catch (error) {
       this.#log.error(`Releasing the plugins failed: ${messageOf(error)}`, error);
     }
+    await this.#closeCrossing();
     this.#events?.destroy();
     this.#events = undefined;
     return this.#stopTheRun();
@@ -95,10 +102,14 @@ class Run {
       throw new Error("start answered an action service without its method, a method without its service, or either empty");
     }
     this.#loadEveryLibrary();
+    this.#crossing = Crossing.open(this.#host, this.#standard, this.#plan, this.#libraries, this.#log, this.#wireAddonPath);
+    await this.#crossing?.awaitImports(() => this.#stop.requested);
     const events = new RunEvents(this.#standard, this.#host, this.#plan.event_queue_capacity ?? 0, this.#log);
     this.#events = events;
     this.#plugins.askScopesOf(this.#libraries);
-    await this.#provider.started(await this.#activateEveryPlugin(events));
+    const outcomes = await this.#activateEveryPlugin(events);
+    this.#crossing?.provideExports(this.#plugins.activated());
+    await this.#provider.started(outcomes);
     this.#starting.reach(this);
     if (this.#stop.requested) {
       return;
@@ -108,6 +119,24 @@ class Run {
     } else {
       await this.#provider.finished(await this.#runTheAction(events));
     }
+  }
+
+  async #endExports(): Promise<void> {
+    try {
+      await this.#crossing?.endExports();
+    } catch (error) {
+      this.#log.error(`Ending the exports failed: ${messageOf(error)}`, error);
+    }
+  }
+
+  async #closeCrossing(): Promise<void> {
+    try {
+      await this.#crossing?.awaitIdle();
+      await this.#crossing?.close();
+    } catch (error) {
+      this.#log.error(`Closing the calls between programs failed: ${messageOf(error)}`, error);
+    }
+    this.#crossing = undefined;
   }
 
   /** Loads the plan's libraries in order. @throws Error for the first that will not load, which ends the run. */

@@ -281,6 +281,11 @@ export class Host {
     return this.#destroyed ? undefined : this.#contexts.registeredBy(plugin, id);
   }
 
+  /** The implementation the plugin under `plugin` itself provided of the capability `id` and still provides, or undefined. */
+  capabilityProvidedBy(plugin: bigint, id: string): object | undefined {
+    return this.#destroyed ? undefined : this.#contexts.providedBy(plugin, id);
+  }
+
   /**
    * Registers a service the host itself supplies under WEIVEL_HOST; the answer unregisters it.
    *
@@ -405,7 +410,7 @@ export class Host {
       unload();
       throw error;
     }
-    return { declaration, services: bound.services, definitions: bound.definitions, described: bound.described, unload };
+    return { declaration, services: bound.services, definitions: bound.definitions, described: bound.described, contracts: bound.contracts, unload };
   }
 
   #registerLibraryServices(bound: BoundLibrary, unregisters: (() => void)[], withheld: ReadonlySet<string>): void {
