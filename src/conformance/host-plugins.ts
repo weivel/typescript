@@ -15,7 +15,12 @@ export interface HostVectorPlugin {
   readonly implements?: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>>;
   /** Its manifest's `events`, as written. */
   readonly events?: { readonly publishes?: readonly string[]; readonly subscribes?: readonly string[] };
+  /** Whether it provides the relay, `stub-host.relay`, before its steps run, or consumes it. */
+  readonly relay?: "provides" | "consumes";
 }
+
+/** The capability the kit's relay is published under. */
+export const relayCapability = "stub-host.relay";
 
 /** The ids a plugin of a `host` vector consumes unless it carries `consumes`. */
 export const consumedServiceIds = ["weivel.config", "weivel.secrets", "weivel.paths", "weivel.log"] as const;
@@ -28,7 +33,26 @@ export function consumedServiceIdsOf(plugin: HostVectorPlugin): readonly string[
   return plugin.consumes ?? (plugin.events === undefined ? consumedServiceIds : [...consumedServiceIds, eventsServiceId]);
 }
 
-const stepKinds = ["log", "logSetting", "set", "absent", "callScoped", "waitFor", "pause", "throw", "provide", "subscribe", "publish", "release"] as const;
+const stepKinds = [
+  "log",
+  "logSetting",
+  "set",
+  "absent",
+  "callScoped",
+  "waitFor",
+  "pause",
+  "throw",
+  "provide",
+  "subscribe",
+  "publish",
+  "release",
+  "greet",
+  "count",
+  "wait",
+  "waitForTheEnd",
+  "waitAndCancel",
+  "awaitWithdrawn",
+] as const;
 const actionKinds = ["echo", "answer", "throw"] as const;
 const longestPauseMillis = 10_000;
 
@@ -74,6 +98,19 @@ function isStepOfItsKind(step: Readonly<Record<string, unknown>>): boolean {
   }
   if (kind === "provide" || kind === "callScoped") {
     return typeof step[kind] === "string" && step[kind] !== "";
+  }
+  if (kind === "greet") {
+    return typeof step.greet === "string";
+  }
+  if (kind === "wait" || kind === "waitForTheEnd" || kind === "waitAndCancel") {
+    return Number.isInteger(step[kind]) && (step[kind] as number) >= 0;
+  }
+  if (kind === "awaitWithdrawn") {
+    return step.awaitWithdrawn === true;
+  }
+  if (kind === "count") {
+    const count = step.count as Readonly<Record<string, unknown>> | null;
+    return typeof count === "object" && count !== null && Object.keys(count).every((key) => ["from", "to", "read"].includes(key)) && Number.isInteger(count.from) && Number.isInteger(count.to);
   }
   if (kind === "pause") {
     return Number.isInteger(step.pause) && (step.pause as number) >= 1 && (step.pause as number) <= longestPauseMillis;
@@ -259,6 +296,172 @@ async function provide(context, id) {
   await info(context, "provided " + id);
 }
 
+const relayType = { id: relayCapability };
+const tickets = new Map();
+let relayStopped = false;
+
+function refusal(detail) {
+  const error = new Error(detail);
+  error.detail = detail;
+  return error;
+}
+
+function relayProvided(context) {
+  const plugin = context.manifest.importName;
+  return {
+    async greet({ name }) {
+      if (name === null || name === "") {
+        throw refusal(plugin + " greets no one nameless");
+      }
+      return { text: "hello " + name + " from " + plugin };
+    },
+    async count({ from, to }) {
+      return { from, to, at: from };
+    },
+    async next({ run }) {
+      if (run.at >= run.to) {
+        return { value: 0, ended: 1 };
+      }
+      return { value: run.at++, ended: 0 };
+    },
+    release_run(run) {
+      void info(context, "released run " + run.from + " " + run.to);
+    },
+    async wait({ ticket }) {
+      await info(context, "waiting " + ticket);
+      const reason = await new Promise((resolve) => {
+        if (relayStopped) {
+          resolve("the provider stopped");
+          return;
+        }
+        const timer = setTimeout(() => {
+          tickets.delete(ticket);
+          resolve("ticket " + ticket + " was never cancelled");
+        }, 10_000);
+        tickets.set(ticket, (why) => {
+          clearTimeout(timer);
+          tickets.delete(ticket);
+          resolve(why);
+        });
+      });
+      throw refusal(reason);
+    },
+    async cancel({ ticket }) {
+      const waiting = tickets.get(ticket);
+      if (waiting === undefined) {
+        return 0;
+      }
+      waiting("ticket " + ticket + " was cancelled");
+      await info(context, "cancelled " + ticket);
+      return 1;
+    },
+  };
+}
+
+function stopRelay() {
+  relayStopped = true;
+  for (const waiting of [...tickets.values()]) {
+    waiting("the provider stopped");
+  }
+}
+
+function relayOf(context) {
+  return context.capabilities.all(relayType)[0];
+}
+
+function detailOf(error) {
+  return error?.detail ?? null;
+}
+
+async function greet(context, relay, name) {
+  try {
+    const greeting = await relay.greet({ name });
+    await info(context, "greeted " + greeting.text);
+  } catch (error) {
+    await info(context, "refused greet " + (detailOf(error) ?? String(error?.message)));
+  }
+}
+
+async function count(context, relay, { from, to, read }) {
+  const run = await relay.count({ from, to });
+  let said = "counted";
+  let ended = false;
+  for (let reads = 0; read === undefined || reads < read; reads++) {
+    const next = await relay.next({ run });
+    if (next.ended === 1) {
+      said += " end";
+      ended = true;
+      break;
+    }
+    said += " " + next.value;
+  }
+  await info(context, said);
+  if (ended) {
+    relay.release_run(run);
+  }
+}
+
+async function wait(context, relay, ticket, noDetailWords) {
+  try {
+    await relay.wait({ ticket });
+    await info(context, "waited " + ticket + " ok");
+  } catch (error) {
+    const detail = detailOf(error);
+    if (noDetailWords) {
+      await info(context, "waited " + ticket + " refused " + (detail === null || detail === "" ? "no-detail" : "detail"));
+    } else {
+      await info(context, "waited " + ticket + (detail === null || detail === "" ? " refused" : " refused: " + detail));
+    }
+  }
+}
+
+async function waitAndCancel(context, relay, ticket) {
+  const waiting = wait(context, relay, ticket, false);
+  const startedAt = Date.now();
+  let reached = false;
+  while (!reached && Date.now() - startedAt < 10_000) {
+    await sleep(10);
+    reached = (await relay.cancel({ ticket })) === 1;
+  }
+  await waiting;
+  await info(context, (reached ? "cancel reached " : "cancel never reached ") + ticket);
+}
+
+async function awaitWithdrawn(context) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < 10_000) {
+    if (relayOf(context) === undefined) {
+      await info(context, "relay withdrawn");
+      return;
+    }
+    await sleep(10);
+  }
+  await info(context, "relay still provided");
+}
+
+async function runRelayStep(context, step) {
+  if ("awaitWithdrawn" in step) {
+    return awaitWithdrawn(context);
+  }
+  const relay = relayOf(context);
+  if (relay === undefined) {
+    return info(context, "relay absent");
+  }
+  if ("greet" in step) {
+    return greet(context, relay, step.greet);
+  }
+  if ("count" in step) {
+    return count(context, relay, step.count);
+  }
+  if ("wait" in step) {
+    return wait(context, relay, step.wait, false);
+  }
+  if ("waitForTheEnd" in step) {
+    return wait(context, relay, step.waitForTheEnd, true);
+  }
+  return waitAndCancel(context, relay, step.waitAndCancel);
+}
+
 async function logSetting(context, key) {
   const answer = await service(context, "weivel.config").get({ key });
   await info(context, key + "=" + settingText(answer));
@@ -305,6 +508,9 @@ function runStep(context, step, inListener) {
   if ("release" in step) {
     return release(context, step.release);
   }
+  if (["greet", "count", "wait", "waitForTheEnd", "waitAndCancel", "awaitWithdrawn"].some((kind) => kind in step)) {
+    return runRelayStep(context, step);
+  }
   throw new Error(step.throw);
 }
 
@@ -343,9 +549,15 @@ export default {
     for (const [id, methods] of Object.entries(provides)) {
       context.services.register(context.service(id), methodsOf(methods));
     }
+    if (relay === "provides") {
+      context.provide(relayType, relayProvided(context));
+    }
     for (const step of steps) {
       await runStep(context, step, false);
     }
+  },
+  deactivate() {
+    stopRelay();
   },
   actions: methodsOf(actions),
 };
@@ -366,6 +578,8 @@ export function hostVectorEntrySource(plugin: HostVectorPlugin, runDirectory: st
     `const actions = ${JSON.stringify(plugin.actions ?? {})};`,
     `const provides = ${JSON.stringify(plugin.provides ?? {})};`,
     `const implementations = ${JSON.stringify(plugin.implements ?? {})};`,
+    `const relay = ${JSON.stringify(plugin.relay ?? null)};`,
+    `const relayCapability = ${JSON.stringify(relayCapability)};`,
     entryRuntime,
   ].join("\n");
 }
@@ -381,6 +595,7 @@ export function hostVectorManifest(
   provides: readonly string[] = [],
   implemented: readonly string[] = [],
   events?: HostVectorPlugin["events"],
+  relay?: HostVectorPlugin["relay"],
 ): Readonly<Record<string, NativeValue>> {
   const services: Record<string, NativeValue> = { consumes: [...consumes] };
   if (provides.length > 0) {
@@ -393,8 +608,9 @@ export function hostVectorManifest(
     entry: entryFileName,
     services,
   };
-  if (implemented.length > 0) {
-    manifest.capabilities = { provides: [...implemented] };
+  const provided = relay === "provides" ? [...implemented, relayCapability] : [...implemented];
+  if (provided.length > 0 || relay === "consumes") {
+    manifest.capabilities = { ...(provided.length > 0 ? { provides: provided } : {}), ...(relay === "consumes" ? { consumes: [relayCapability] } : {}) };
   }
   if (events !== undefined) {
     manifest.events = events as NativeValue;

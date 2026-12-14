@@ -52,6 +52,16 @@ interface HostThen {
   readonly record: { readonly equals: readonly string[] };
   readonly exit?: number;
   readonly exitsNonZero?: boolean;
+  readonly exporter?: HostThen;
+}
+
+function judgeRun(seen: { record: readonly string[]; exit: number }, then: HostThen): void {
+  expect(seen.record).toEqual(then.record.equals);
+  if (then.exitsNonZero === true) {
+    expect(seen.exit).not.toBe(0);
+  } else {
+    expect(seen.exit).toBe(then.exit);
+  }
 }
 
 /** Runs the kit's `vector` against `stub-host` and judges its record and exit code as the kit's `docs/vectors/layer/host.md` states. */
@@ -60,10 +70,9 @@ export async function judgeHostVector(vector: LayerVector, run?: HostProgramRun)
 
   const seen = await witness(vector, run);
 
-  expect(seen.record).toEqual(then.record.equals);
-  if (then.exitsNonZero === true) {
-    expect(seen.exit).not.toBe(0);
-  } else {
-    expect(seen.exit).toBe(then.exit);
+  judgeRun(seen, then);
+  if (then.exporter !== undefined) {
+    expect(seen.exporter).toBeDefined();
+    judgeRun(seen.exporter!, then.exporter);
   }
 }
