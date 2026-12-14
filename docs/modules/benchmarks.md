@@ -17,3 +17,9 @@ their budgets are the conformance kit's `docs/benchmarks.md`, read from its `ben
 - The `blocking-call` benchmark times the described walker's `wait`, a blocking operation, through the bound object,
   each call awaited before the next, over the same `wait` through a bare koffi binding on the calling thread: 2000
   warm-up calls, then 201 rounds of 50 calls per path, judged by the kit's `blocking-call` row.
+- The `engine-call` row times the standard's probe `scalars` called by a JavaScript consumer through the wire on a
+  JavaScript provider in another Node process, both through the addon and the pump, as the kit times its engine rows:
+  5 repetitions of 2,000 timed calls after 200 to warm up, the fastest repetition's median. It is over the kit's C to C
+  reading of the same call in the same run, the kit program's `call` mode on its own `serve-engine`, which times
+  exactly as its `engine-round-trip-64`; the row is reported on every platform and judged once the kit's file carries
+  its line.
