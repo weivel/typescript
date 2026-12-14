@@ -3,13 +3,14 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import koffi from "koffi";
+import { build } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executableFileName, sharedLibraryFileName, Status } from "../../src/core/index.ts";
-import { bindDefinitionSynchronously } from "../../src/host/index.ts";
+import { bindDefinitionSynchronously, DescribedCallError } from "../../src/host/index.ts";
 import { readDescription } from "../../src/host/description/reader.ts";
 import { defaultWireAddonPath, loadWireAddon } from "../../src/program/wire/addon.ts";
 import { Wire, type WireListener, type WireMirror } from "../../src/program/wire/wire.ts";
-import { realStandard } from "../real-standard.ts";
+import { realStandard, standardLibraryPath } from "../real-standard.ts";
 
 const testNative = join(import.meta.dirname, "..", "..", "native", "test");
 const probeContract = { capability: "probe", library: join(testNative, sharedLibraryFileName("weivel_standard_wire_probe")), symbol: "wire_probe_description" };
@@ -168,5 +169,41 @@ describe("a C caller in a JavaScript program", () => {
       server.kill();
     }
   }, 30_000);
+});
+
+describe("a C caller on the marked loop whose call is served by calling back into this program", () => {
+  it("is refused at once rather than waiting for the loop it holds (spec 10.7)", async () => {
+    const peerBundle = join(import.meta.dirname, "..", "..", "build", "tests", "b2-peer.mjs");
+    await build({ entryPoints: [join(import.meta.dirname, "b2-peer.ts")], outfile: peerBundle, bundle: true, format: "esm", platform: "node", target: "node22", external: ["koffi"], logLevel: "silent" });
+    let mirrored: (mirror: WireMirror) => void = () => {};
+    const mirror = new Promise<WireMirror>((resolve) => (mirrored = resolve));
+    const side: Wire = wire(
+      {
+        mirror: (offered) => {
+          side.mirrored(offered.id, true);
+          mirrored(offered);
+        },
+        withdrawn: (id) => side.forget(id),
+      },
+      probeContract,
+    );
+    const endA = endpoint();
+    const secret = randomBytes(32);
+    const exportA = side.listen(["probe"], endA, secret) as number;
+    side.provide(exportA, "pa", "pa", new Map([["probe", { scalars: ({ flags }: { flags: number }) => ({ inverted: ~flags >>> 0, doubled: 1, negated: 2, half: 3, grown: 4 }) }]]));
+    const peer = spawn(process.execPath, [peerBundle, standardLibraryPath, defaultWireAddonPath(), probeContract.library, endA, secret.toString("hex")], { stdio: ["pipe", "pipe", "inherit"] });
+    try {
+      const endB = await new Promise<string>((resolve) => peer.stdout!.once("data", (chunk: Buffer) => resolve(chunk.toString().trim())));
+      side.connect(endB, secret);
+      const offered = (await mirror).capabilities[0]!;
+      const standIn = bindDefinitionSynchronously(pointerAt(side.standIn(offered.entry)!), (koffi.load(probeContract.library).func(probeContract.symbol, "void *", []) as () => object)());
+      const startedAt = Date.now();
+      expect(() => standIn.scalars!({ flags: 7, big: 1, delta: 1, ratio: 1, amount: 1 })).toThrow(DescribedCallError);
+      expect(Date.now() - startedAt).toBeLessThan(5_000);
+    } finally {
+      peer.stdin!.end();
+      peer.kill();
+    }
+  }, 60_000);
 });
 

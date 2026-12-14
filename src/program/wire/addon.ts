@@ -36,7 +36,8 @@ export interface WireAddon {
   ended(connection: number): void;
   end(connection: number): number;
   accepted(exportId: number): number[];
-  call(target: number, operation: number, stagedLength: number): number;
+  /** `within` is the SERVE whose handler makes the call, 0 for none, so the call carries its cause (spec 10.7). */
+  call(target: number, operation: number, stagedLength: number, within: number): number;
   invoke(definition: bigint, description: bigint, operation: number, stagedLength: number): number;
   answer(call: number, status: number, stagedLength: number): number;
   release(reference: number): number;
