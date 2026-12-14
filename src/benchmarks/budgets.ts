@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Summary } from "./measure.js";
 
-export type RatioGate = "controlCall" | "libraryCall" | "describedCall" | "blockingCall" | "engineCall";
+export type RatioGate = "controlCall" | "libraryCall" | "describedCall" | "blockingCall" | "engineCall" | "engineInvoke";
 
 /**
  * The bounds the kit sets for this language, read from its `benchmarks/typescript.txt`: each ratio gate's highest
@@ -35,6 +35,7 @@ const gatesByKitName: Readonly<Record<string, RatioGate>> = {
   "described-call": "describedCall",
   "blocking-call": "blockingCall",
   "engine-call": "engineCall",
+  "engine-invoke": "engineInvoke",
 };
 const noiseByKitName: Readonly<Record<string, NoiseName>> = {
   "quiet-noise": "quietNoise",
@@ -108,7 +109,7 @@ function scalarOf(read: BudgetLines, name: ScalarName): number {
  */
 export function readLanguageBudget(text: string): LanguageBudget {
   const read: BudgetLines = {
-    highest: { controlCall: {}, libraryCall: {}, describedCall: {}, blockingCall: {}, engineCall: {} },
+    highest: { controlCall: {}, libraryCall: {}, describedCall: {}, blockingCall: {}, engineCall: {}, engineInvoke: {} },
     noise: { quietNoise: {}, worstNoise: {}, noiseMargin: {} },
     scalars: {},
   };

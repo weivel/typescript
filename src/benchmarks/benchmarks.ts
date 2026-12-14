@@ -2,7 +2,7 @@ import koffi from "koffi";
 import { createCore, EdgeSource, loadCoreLibrary, Status, type Core, type CoreLibrary, type Manifest } from "../core/index.js";
 import { wrapperHooks } from "../core/core.js";
 import { PluginContexts, type Logger, type PluginContext } from "../context/index.js";
-import type { BoundDefinition } from "../host/description/definition.js";
+import type { BlockingCalls, BoundDefinition } from "../host/description/definition.js";
 import { Host, hostInternals } from "../host/host.js";
 import type { HostOptions } from "../host/model.js";
 import { bindBareBytesFunction, type LibraryDefinition } from "../host/libraries.js";
@@ -10,6 +10,7 @@ import type { LibraryDeclaration } from "../standard/answers.js";
 import { FunctionKind } from "../standard/constants.js";
 import { standardStructs } from "../standard/declarations.js";
 import { loadStandard } from "../standard/standard.js";
+import { standardBlockingCalls } from "../program/wire/blocking.js";
 import { CoreTimer } from "../timer/index.js";
 import {
   measureInterleaved,
@@ -683,5 +684,60 @@ export async function benchmarkBlockingCall(options: DescribedBenchmarkOptions):
     koffi.free(waited);
     bareLibrary.unload();
     await host.destroy();
+  }
+}
+
+/** The `engine-invoke` row's options: the described library's and the addon's paths beside the core's and the standard's. */
+export interface EngineInvokeOptions extends DescribedBenchmarkOptions {
+  readonly wireAddonPath?: string;
+}
+
+async function walkerWait(options: DescribedBenchmarkOptions, blockingCalls: BlockingCalls | undefined): Promise<{ wait: AwaitedPath; host: Host }> {
+  const standard = loadStandard(options.standardLibraryPath);
+  const host = benchmarkHost(options, {
+    descriptionCheck: (description, definition) => standard.checkDescription(description, definition),
+    ...(blockingCalls === undefined ? {} : { blockingCalls }),
+  });
+  host.loadLibrary(walkerDeclaration, options.describedLibraryPath);
+  const { core, contexts } = hostInternals(host);
+  const consumer = openPlugin(core, contexts, walkerConsumerManifest).context;
+  const walker = consumer.services.get(consumer.service<BoundDefinition>(walkerId));
+  if (walker?.wait === undefined) {
+    throw new Error("The consumer could not reach the described walker's wait.");
+  }
+  const wait = walker.wait;
+  return { wait: (call) => wait({ ticks: call }), host };
+}
+
+/**
+ * The `engine-invoke` row: the described walker's `@blocking` `wait` run on the standard's pool through the addon,
+ * over the same `wait` run on koffi's worker on libuv's pool, each awaited before the next, in alternating batches.
+ */
+export async function benchmarkEngineInvoke(options: EngineInvokeOptions): Promise<FfiCallSummaries> {
+  const blockingCalls = standardBlockingCalls(loadStandard(options.standardLibraryPath), options.wireAddonPath);
+  if (blockingCalls === undefined) {
+    throw new Error("The wire addon is not built, so no blocking call reaches the standard's pool.");
+  }
+  const pooled = await walkerWait(options, blockingCalls);
+  const worker = await walkerWait(options, undefined);
+  try {
+    if ((await pooled.wait(7)) !== 7 || (await worker.wait(7)) !== 7) {
+      throw new Error("A wait did not answer the ticks it was handed.");
+    }
+    const sampling = samplingOf(defaultSamplings.blockingCall, options);
+    await timeAwaitedBatch(worker.wait, sampling.warmupCalls);
+    await timeAwaitedBatch(pooled.wait, sampling.warmupCalls);
+    const koffiWorker: number[] = [];
+    const pool: number[] = [];
+    for (let round = 0; round < sampling.batches; round++) {
+      const order = round % 2 === 0 ? [worker, pooled] : [pooled, worker];
+      for (const path of order) {
+        (path === worker ? koffiWorker : pool).push(await timeAwaitedBatch(path.wait, sampling.callsPerBatch));
+      }
+    }
+    return { bareCall: summarise(koffiWorker), weivelCall: summarise(pool), roundRatio: summariseRoundRatios(pool, koffiWorker) };
+  } finally {
+    await pooled.host.destroy();
+    await worker.host.destroy();
   }
 }
