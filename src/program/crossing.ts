@@ -2,9 +2,9 @@ import koffi from "koffi";
 import type { Logger } from "../context/index.js";
 import type { Host, LoadedLibrary, Plugin } from "../host/index.js";
 import type { Standard } from "../standard/index.js";
-import { loadWireAddon } from "../wire/addon.js";
-import { EndedWhy } from "../wire/records.js";
-import { Wire, type WireMirror } from "../wire/wire.js";
+import { loadWireAddon } from "./wire/addon.js";
+import { EndedWhy } from "./wire/records.js";
+import { Wire, type WireMirror } from "./wire/wire.js";
 import { alive } from "./alive.js";
 import type { HostPlan, PlannedExport, PlannedImport } from "./model.js";
 
