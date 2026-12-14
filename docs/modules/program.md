@@ -90,6 +90,6 @@ spec, section 10.7). The run's end keeps rev 48's and rev 59's order: every prov
 connections ended and each one's drop's cancels awaited, then the plugins released, then every withdrawn provider
 awaited idle, then each import ended and every mirror forgotten and released, and the wire closed while the libraries
 whose contracts it took are still loaded. What does not cross yet: a definition or a description in a value (a
-listener handed across, a definition answered), and a `@blocking` C operation of the host through the engine's
-`invoke` rather than koffi's worker.
+listener handed across, a definition answered). The program also hands its host the standard's pool, so a `@blocking`
+C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
 
