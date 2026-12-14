@@ -87,7 +87,8 @@ The event loop is the engine's one drain thread and is marked as its event loop;
 written by the standard's pump on threads of its own, and every call the engine runs in C (a C provider's operation,
 a release, a transport's end) runs on the standard's pool, so a C caller on the loop may wait for its answer (records
 spec, section 10.7): a call a provider's handler makes, after any await within that handler, names the SERVE it
-answers, so it carries that call's cause, and a call nested in a C caller's wait on the loop is refused at once
+answers, and a C call it makes on the loop through a bound definition is bracketed with the engine's `enter_serve`
+and `leave_serve`, so it carries that call's cause, and a call nested in a C caller's wait on the loop is refused at once
 rather than waiting for the loop it holds. The run's end keeps rev 48's and rev 59's order: every provider withdrawn, the exports'
 connections ended and each one's drop's cancels awaited, then the plugins released, then every withdrawn provider
 awaited idle, then each import ended and every mirror forgotten and released, and the wire closed while the libraries
@@ -95,3 +96,7 @@ whose contracts it took are still loaded. What does not cross yet: a definition 
 listener handed across, a definition answered). The program also hands its host the standard's pool, so a `@blocking`
 C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
 
+A wire still open when its environment tears down (a worker terminated, or the process ending) stops waking the loop
+at once, and its connections are ended and its threads joined and freed on a thread of its own, so a provider or a
+`@blocking` operation still running never holds the teardown; what it holds is freed once it returns, or ends with the
+process.

@@ -28,7 +28,7 @@ export class ReleaseCall {
     if (this.functionPointer === null) {
       return;
     }
-    koffi.call(this.functionPointer, releasePrototype, this.context, pointer);
+    synchronously(() => koffi.call(this.functionPointer, releasePrototype, this.context, pointer));
   }
 }
 
@@ -61,6 +61,21 @@ export interface OperationTarget {
 interface BlockShape {
   readonly byteSize: number;
   readonly leadingSize: number | undefined;
+}
+
+/** What wraps each C call the binding makes on the calling thread; none until a host brackets them. */
+let synchronousCallBracket: (<Answer>(call: () => Answer) => Answer) | undefined;
+
+/**
+ * Wraps every C call a bound definition makes on the calling thread from now on, so a host can tell the C side what the
+ * call is made within: a wire's SERVE, whose cause a stand-in call it reaches must carry (records spec 10.7, rev 65).
+ */
+export function bracketSynchronousCalls(bracket: <Answer>(call: () => Answer) => Answer): void {
+  synchronousCallBracket = bracket;
+}
+
+function synchronously<Answer>(call: () => Answer): Answer {
+  return synchronousCallBracket === undefined ? call() : synchronousCallBracket(call);
 }
 
 /** Writes a scalar input into its slot as C passes it. */
@@ -314,7 +329,7 @@ export class OperationCall {
       const writer = new StructWriter(target.structs, arena);
       const parameters = this.#prepare(writer, input, blocks, target.context, handedIn);
       prepared = true;
-      const status = koffi.call(functionPointer, this.#proto, ...parameters) as number;
+      const status = synchronously(() => koffi.call(functionPointer, this.#proto, ...parameters)) as number;
       return this.#outcome(writer, status, blocks, target, false, handedIn);
     } finally {
       if (!prepared) {
