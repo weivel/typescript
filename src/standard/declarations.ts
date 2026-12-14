@@ -405,6 +405,8 @@ const weivel_standard_wire_engine_functions = structOf({
   run: pointer,
   mirrored: pointer,
   forget: pointer,
+  enter_serve: pointer,
+  leave_serve: pointer,
 });
 const weivel_standard_wire_pool_job = structOf({
   run: pointer,
