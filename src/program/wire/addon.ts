@@ -6,7 +6,16 @@ import { join } from "node:path";
 export interface WireAddonModule {
   readonly engineVersion: number;
   /** A wire over the standard's tables, this thread its event loop; `onRecords` hears each drained batch's length. */
-  open(engine: bigint, pump: bigint, pool: bigint, refusalRelease: bigint, staging: ArrayBuffer, records: ArrayBuffer, onRecords: (length: number) => void): WireAddon;
+  open(
+    engine: bigint,
+    pump: bigint,
+    pool: bigint,
+    refusalRelease: bigint,
+    staging: ArrayBuffer,
+    records: ArrayBuffer,
+    onRecords: (length: number) => void,
+    withdrawalMilliseconds?: number,
+  ): WireAddon;
   /** The pump's clock, in milliseconds. */
   now(): number;
   /** A crossing that does nothing, which the benchmarks measure. */
@@ -46,6 +55,9 @@ export interface WireAddon {
   forget(mirror: number): number;
   advance(): void;
   standIn(reference: number): bigint | null;
+  /** The loop's synchronous C calls carry the cause of the SERVE `call` names until `leaveServe`; the cause before. */
+  enterServe(call: number): bigint;
+  leaveServe(previous: bigint): void;
   close(): void;
 }
 

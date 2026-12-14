@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Status } from "../../core/constants.js";
 import { DescribedKind, DescribedReturn } from "../../host/description/layout.js";
+import { bracketSynchronousCalls } from "../../host/description/operations.js";
 import { DescribedCallError, none, OperationNotOfferedError } from "../../host/description/outcome.js";
 import type { Description } from "../../host/description/reader.js";
 import type { Standard } from "../../standard/index.js";
@@ -94,6 +95,40 @@ function offers(mask: Uint8Array, operation: number): boolean {
 }
 
 /**
+ * The SERVE whose handler is running and the wire it came over, so a call it makes carries that SERVE's cause (spec
+ * 10.7, revs 63 and 65).
+ *
+ * @implNote An async context rather than a variable set around the handler: a handler awaits, and a call it makes
+ * after an await must still name its SERVE, while a call another handler makes meanwhile must not. A call the
+ * handler leaves behind after it answered names a SERVE already answered, which the engine treats as none.
+ */
+const serving = new AsyncLocalStorage<{ readonly addon: WireAddon; readonly call: number }>();
+
+/** The SERVE a call made on `addon` is made within, 0 for none. */
+function withinOn(addon: WireAddon): number {
+  const served = serving.getStore();
+  return served !== undefined && served.addon === addon ? served.call : 0;
+}
+
+bracketSynchronousCalls((call) => {
+  const served = serving.getStore();
+  if (served === undefined) {
+    return call();
+  }
+  let previous: bigint;
+  try {
+    previous = served.addon.enterServe(served.call);
+  } catch {
+    return call();
+  }
+  try {
+    return call();
+  } finally {
+    served.addon.leaveServe(previous);
+  }
+});
+
+/**
  * The wire engine bound to this event loop through the addon: the loop is marked and drains every record, a
  * JavaScript consumer's call is one crossing, and a JavaScript provider is served from SERVE records (spec 10.6).
  */
@@ -107,14 +142,6 @@ export class Wire {
   readonly #providerIds = new Map<number, number>();
   readonly #adoptedByToken = new Map<number, Adopted>();
   readonly #tokenOfObject = new Map<object, number>();
-  /**
-   * The SERVE whose handler is running, so a call it makes carries that SERVE's cause (spec 10.7, rev 63).
-   *
-   * @implNote An async context rather than a variable set around the handler: a handler awaits, and a call it makes
-   * after an await must still name its SERVE, while a call another handler makes meanwhile must not. A call the
-   * handler leaves behind after it answered names a SERVE already answered, which the engine treats as none.
-   */
-  readonly #serving = new AsyncLocalStorage<number>();
   readonly #handles = new Map<number, WireHandle>();
   /** The connection each held handle came over, so its end forgets them; the answer being read names it. */
   readonly #handleConnections = new Map<number, number>();
@@ -128,7 +155,11 @@ export class Wire {
   readonly #alive: ReturnType<typeof setInterval>;
   #open = true;
 
-  constructor(addon: WireAddonModule, standard: Standard, listener: WireListener) {
+  /**
+   * @param withdrawalMilliseconds how long a withdrawn provider waits for its importers before their connections are
+   * ended; the engine's 30 seconds when absent.
+   */
+  constructor(addon: WireAddonModule, standard: Standard, listener: WireListener, withdrawalMilliseconds?: number) {
     this.#module = addon;
     this.#listener = listener;
     const tables = standard.wireTables(addon.engineVersion);
@@ -139,7 +170,7 @@ export class Wire {
     this.#records = new ArrayBuffer(256 * 1024);
     this.#recordBytes = new Uint8Array(this.#records);
     this.#recordView = new DataView(this.#records);
-    this.#addon = addon.open(tables.engine, tables.pump, tables.pool, tables.refusalRelease, this.#staging.buffer, this.#records, (length) => this.#dispatch(length));
+    this.#addon = addon.open(tables.engine, tables.pump, tables.pool, tables.refusalRelease, this.#staging.buffer, this.#records, (length) => this.#dispatch(length), ...(withdrawalMilliseconds === undefined ? [] : [withdrawalMilliseconds]));
     this.#alive = setInterval(() => {}, 1 << 30);
   }
 
@@ -362,7 +393,7 @@ export class Wire {
     } catch (error) {
       return Promise.reject(error);
     }
-    const call = this.#addon.call(target, operation, staged, this.#serving.getStore() ?? 0);
+    const call = this.#addon.call(target, operation, staged, withinOn(this.#addon));
     if (call < 0) {
       const name = description.operations[operation]!.name;
       return Promise.reject(new DescribedCallError(name, Status.Refused, `the call could not be made, outcome ${-call}`, null));
@@ -512,8 +543,8 @@ export class Wire {
       this.#answer(call, served.description, operation, Status.Refused, { detail: `the provider does not offer ${name}`, fix: null });
       return;
     }
-    this.#serving
-      .run(call, () => Promise.resolve().then(() => (method as (inputs: unknown) => unknown).call(served.implementation, inputs)))
+    serving
+      .run({ addon: this.#addon, call }, () => Promise.resolve().then(() => (method as (inputs: unknown) => unknown).call(served.implementation, inputs)))
       .then(
         (answered) => {
           if (answered === none) {

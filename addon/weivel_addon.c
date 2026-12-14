@@ -89,6 +89,58 @@ static int64_t now_milliseconds(void) {
 #endif
 }
 
+typedef struct detached_work {
+    void (*work)(void *);
+    void *argument;
+} detached_work;
+
+#ifdef _WIN32
+static DWORD WINAPI detached_entry(LPVOID context) {
+#else
+static void *detached_entry(void *context) {
+#endif
+    detached_work work = *(detached_work *)context;
+    free(context);
+    work.work(work.argument);
+#ifdef _WIN32
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+/** Runs `work` on a thread of its own that nothing joins, so the caller never waits for it; without one, it never runs. */
+static void runs_detached(void (*work)(void *), void *argument) {
+    detached_work *made = malloc(sizeof *made);
+#ifdef _WIN32
+    HANDLE thread;
+#else
+    pthread_t thread;
+    pthread_attr_t attributes;
+#endif
+    if (made == NULL) {
+        return;
+    }
+    made->work = work;
+    made->argument = argument;
+#ifdef _WIN32
+    thread = CreateThread(NULL, 0, detached_entry, made, 0, NULL);
+    if (thread != NULL) {
+        CloseHandle(thread);
+        return;
+    }
+#else
+    pthread_attr_init(&attributes);
+    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
+    if (pthread_create(&thread, &attributes, detached_entry, made) == 0) {
+        pthread_attr_destroy(&attributes);
+        return;
+    }
+    pthread_attr_destroy(&attributes);
+#endif
+    free(made);
+}
+
 static void wake(void *context) {
     addon *state = context;
     if (FLAG_RAISE(state->woken) != 0) {
@@ -287,33 +339,41 @@ static void stops_waking(addon *state) {
     LOCK_GIVE(state->closing_lock);
 }
 
+static void frees_wire(addon *state) {
+    LOCK_FREE(state->closing_lock);
+    free(state);
+}
+
+/** Off the environment's thread: ends every connection, joins the pump's and the pool's threads, and frees the wire. */
+static void stops_and_frees(void *context) {
+    addon *state = context;
+    state->pumping->stop(state->pump);
+    state->pooling->stop(state->pool);
+    state->pumping->destroy(state->pump);
+    state->pooling->destroy(state->pool);
+    frees_wire(state);
+}
+
 /**
- * The environment's teardown: wake becomes a no-op and every connection ends. Threads still inside a provider are not
- * joined here and end with the process (spec 10.6).
+ * The environment's teardown: wake becomes a no-op at once, and every connection ends and the wire is freed on a
+ * thread of its own, so a thread still inside a provider is never waited for here (spec 10.6); what it holds is freed
+ * once it returns, or ends with the process.
  *
  * @implNote A wire's state lives until here, closed or not, since its functions may still be called after close.
  */
 static void tears_down(void *context) {
     addon *state = context;
     stops_waking(state);
-    if (state->pump != NULL && !state->stopped) {
-        state->stopped = 1;
-        state->pumping->stop(state->pump);
-    }
-    if (state->pump != NULL) {
-        state->pooling->stop(state->pool);
-        state->pumping->destroy(state->pump);
-        state->pooling->destroy(state->pool);
-        state->pump = NULL;
-        state->pool = NULL;
-        state->engine = NULL;
-    }
     if (state->wake_function != NULL) {
         napi_release_threadsafe_function(state->wake_function, napi_tsfn_abort);
         state->wake_function = NULL;
     }
-    LOCK_FREE(state->closing_lock);
-    free(state);
+    if (state->pump == NULL) {
+        frees_wire(state);
+        return;
+    }
+    state->stopped = 1;
+    runs_detached(stops_and_frees, state);
 }
 
 static int version_holds(const void *table, uint32_t size) {
@@ -328,16 +388,18 @@ static napi_value throws(napi_env env, const char *message) {
 static napi_value wire_object(napi_env env, addon *state);
 
 /**
- * open(engineTable, pumpTable, poolTable, refusalRelease, staging, records, onRecords): a wire, its pump and engine
- * over the tables the standard answered and its pool, this thread marked as its event loop.
+ * open(engineTable, pumpTable, poolTable, refusalRelease, staging, records, onRecords, withdrawalMilliseconds?): a
+ * wire, its pump and engine over the tables the standard answered and its pool, this thread marked as its event loop.
  */
 static napi_value open_wire(napi_env env, napi_callback_info info) {
-    napi_value arguments[7];
+    napi_value arguments[8];
+    size_t given;
     napi_value name;
     addon *state;
     weivel_standard_wire_pump_options options;
     weivel_standard_wire_pool_options pool_options;
-    if (arguments_of(env, info, arguments, 7, &state) < 7) {
+    given = arguments_of(env, info, arguments, 8, &state);
+    if (given < 7) {
         return throws(env, "open takes seven arguments");
     }
     state = calloc(1, sizeof *state);
@@ -377,6 +439,9 @@ static napi_value open_wire(napi_env env, napi_callback_info info) {
     options.wake_context = state;
     options.submit = submit;
     options.submit_context = state;
+    if (given >= 8) {
+        options.withdrawal_milliseconds = (uint32_t)number_from(env, arguments[7]);
+    }
     if (state->pumping->create(&options, &state->pump) != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
         state->pooling->destroy(state->pool);
         state->pool = NULL;
@@ -789,6 +854,36 @@ static napi_value withdraw(napi_env env, napi_callback_info info) {
     return number_of(env, state->api->withdraw(state->engine, id_from(env, argument)));
 }
 
+/**
+ * enterServe(call): the thread's cause before, a bigint, once the loop's synchronous C calls carry the cause of the
+ * SERVE `call` names (spec 10.7, rev 65); leaveServe(previous) hands it back.
+ */
+static napi_value enter_serve(napi_env env, napi_callback_info info) {
+    napi_value argument;
+    napi_value previous_value;
+    addon *state;
+    uint64_t previous = 0;
+    if (arguments_of(env, info, &argument, 1, &state) < 1 || !is_running(env, state)) {
+        return NULL;
+    }
+    state->api->enter_serve(state->engine, id_from(env, argument), &previous);
+    napi_create_bigint_uint64(env, previous, &previous_value);
+    return previous_value;
+}
+
+static napi_value leave_serve(napi_env env, napi_callback_info info) {
+    napi_value argument;
+    addon *state;
+    uint64_t previous = 0;
+    bool lossless = true;
+    if (arguments_of(env, info, &argument, 1, &state) < 1 || !is_running(env, state)) {
+        return NULL;
+    }
+    napi_get_value_bigint_uint64(env, argument, &previous, &lossless);
+    state->api->leave_serve(state->engine, previous);
+    return undefined_of(env);
+}
+
 /** advance(): the engine's time moved to the pump's clock. */
 static napi_value advance(napi_env env, napi_callback_info info) {
     addon *state;
@@ -863,6 +958,8 @@ typedef struct blocking_pool {
     calls_invoke_function invoke;
     napi_threadsafe_function settled;
     uint32_t pending;
+    addon_lock closing_lock;
+    int closing;
 } blocking_pool;
 
 typedef struct blocking_job {
@@ -879,8 +976,18 @@ typedef struct blocking_job {
 
 static void runs_blocking(weivel_standard_wire_pool_job *pooled) {
     blocking_job *job = (blocking_job *)pooled;
-    job->invoked = job->owner->invoke(job->calls, job->definition, job->operation, job->arguments, &job->answered);
-    napi_call_threadsafe_function(job->owner->settled, job, napi_tsfn_nonblocking);
+    blocking_pool *owner = job->owner;
+    int closing;
+    job->invoked = owner->invoke(job->calls, job->definition, job->operation, job->arguments, &job->answered);
+    LOCK_TAKE(owner->closing_lock);
+    closing = owner->closing;
+    if (!closing) {
+        napi_call_threadsafe_function(owner->settled, job, napi_tsfn_nonblocking);
+    }
+    LOCK_GIVE(owner->closing_lock);
+    if (closing) {
+        free(job);
+    }
 }
 
 /** On the loop: settles the call's promise with the status the operation answered, and unrefs the loop when idle. */
@@ -945,11 +1052,26 @@ static napi_value pool_call(napi_env env, napi_callback_info info) {
     return promise;
 }
 
-/** At the environment's teardown the pool stops, running what it took, before the thread-safe function goes. */
-static void stops_blocking_pool(void *context) {
+/** Off the environment's thread: joins the pool, once its calls returned, and frees it. */
+static void frees_blocking_pool(void *context) {
     blocking_pool *owner = context;
     owner->pooling->stop(owner->pool);
+    owner->pooling->destroy(owner->pool);
+    LOCK_FREE(owner->closing_lock);
+    free(owner);
+}
+
+/**
+ * At the environment's teardown no call settles any more, and the pool is joined and freed on a thread of its own,
+ * so a `@blocking` operation that never returns never holds the teardown (spec 10.6).
+ */
+static void stops_blocking_pool(void *context) {
+    blocking_pool *owner = context;
+    LOCK_TAKE(owner->closing_lock);
+    owner->closing = 1;
+    LOCK_GIVE(owner->closing_lock);
     napi_release_threadsafe_function(owner->settled, napi_tsfn_abort);
+    runs_detached(frees_blocking_pool, owner);
 }
 
 /** blockingPool(poolTable, callsInvoke): a pool for `@blocking` C operations and its `poolCall`. */
@@ -965,6 +1087,7 @@ static napi_value blocking_pool_of(napi_env env, napi_callback_info info) {
         free(owner);
         return throws(env, "blockingPool takes the pool's table and the standard's calls invoke");
     }
+    LOCK_INIT(owner->closing_lock);
     owner->pooling = address_from(env, arguments[0]);
     owner->invoke = (calls_invoke_function)(uintptr_t)address_from(env, arguments[1]);
     memset(&options, 0, sizeof options);
@@ -1001,7 +1124,8 @@ static napi_value wire_object(napi_env env, addon *state) {
         {"accepted", accepted}, {"call", call}, {"invoke", invoke},
         {"answer", answer}, {"release", release}, {"adoptHandle", adopt_handle},
         {"mirrored", mirrored}, {"forget", forget}, {"advance", advance},
-        {"standIn", stand_in}, {"close", close_wire},
+        {"standIn", stand_in}, {"close", close_wire}, {"enterServe", enter_serve},
+        {"leaveServe", leave_serve},
     };
     napi_value wire;
     size_t at;

@@ -2,12 +2,13 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
 import koffi from "koffi";
+import { bindDefinitionSynchronously } from "../../src/host/index.ts";
 import { readDescription } from "../../src/host/description/reader.ts";
 import { loadWireAddon } from "../../src/program/wire/addon.ts";
 import { Wire, type WireMirror } from "../../src/program/wire/wire.ts";
 import { loadStandard } from "../../src/standard/index.ts";
 
-const [standardPath, addonPath, probePath, endA, secretHex] = process.argv.slice(2) as [string, string, string, string, string];
+const [standardPath, addonPath, probePath, endA, secretHex, mode] = process.argv.slice(2) as [string, string, string, string, string, string | undefined];
 const pointer = (koffi.load(probePath).func("wire_probe_description", "void *", []) as () => object)();
 const description = readDescription(pointer);
 let mirror: WireMirror | undefined;
@@ -35,6 +36,13 @@ wire.provide(
       {
         scalars: async ({ flags }: { flags: number }) => {
           await Promise.resolve();
+          if (mode === "synchronous") {
+            const slot = koffi.alloc("uint64_t", 1) as object;
+            new DataView(koffi.view(slot, 8)).setBigUint64(0, wire.standIn(mirror!.capabilities[0]!.entry)!, true);
+            const standIn = bindDefinitionSynchronously(koffi.decode(slot, "void *") as object, pointer);
+            koffi.free(slot);
+            return { ...(standIn.scalars!({ flags, big: 1, delta: 1, ratio: 1, amount: 1 }) as object) };
+          }
           const back = mirror!.capabilities[0]!.implementation as { scalars(inputs: object): Promise<object> };
           return { ...(await back.scalars({ flags, big: 1, delta: 1, ratio: 1, amount: 1 })) };
         },

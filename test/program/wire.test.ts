@@ -1,6 +1,7 @@
-import { spawn } from "node:child_process";
+import { execSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { Worker } from "node:worker_threads";
 import { join } from "node:path";
 import koffi from "koffi";
 import { build } from "esbuild";
@@ -42,8 +43,8 @@ function endpoint(): string {
   return join(directory, "w");
 }
 
-function wire(listener: WireListener, contract: Contract): Wire {
-  const made = new Wire(loadWireAddon(defaultWireAddonPath()), realStandard(), listener);
+function wire(listener: WireListener, contract: Contract, withdrawalMilliseconds?: number): Wire {
+  const made = new Wire(loadWireAddon(defaultWireAddonPath()), realStandard(), listener, withdrawalMilliseconds);
   const read = contractOf(contract);
   made.contract(contract.capability, read.description, read.pointer);
   opened.push(made);
@@ -172,7 +173,10 @@ describe("a C caller in a JavaScript program", () => {
 });
 
 describe("a C caller on the marked loop whose call is served by calling back into this program", () => {
-  it("is refused at once rather than waiting for the loop it holds (spec 10.7)", async () => {
+  it.each([
+    ["through a call the handler makes", "staged"],
+    ["through a C call the handler makes synchronously", "synchronous"],
+  ])("is refused at once rather than waiting for the loop it holds, %s (spec 10.7)", async (_how, mode) => {
     const peerBundle = join(import.meta.dirname, "..", "..", "build", "tests", "b2-peer.mjs");
     await build({ entryPoints: [join(import.meta.dirname, "b2-peer.ts")], outfile: peerBundle, bundle: true, format: "esm", platform: "node", target: "node22", external: ["koffi"], logLevel: "silent" });
     let mirrored: (mirror: WireMirror) => void = () => {};
@@ -191,7 +195,7 @@ describe("a C caller on the marked loop whose call is served by calling back int
     const secret = randomBytes(32);
     const exportA = side.listen(["probe"], endA, secret) as number;
     side.provide(exportA, "pa", "pa", new Map([["probe", { scalars: ({ flags }: { flags: number }) => ({ inverted: ~flags >>> 0, doubled: 1, negated: 2, half: 3, grown: 4 }) }]]));
-    const peer = spawn(process.execPath, [peerBundle, standardLibraryPath, defaultWireAddonPath(), probeContract.library, endA, secret.toString("hex")], { stdio: ["pipe", "pipe", "inherit"] });
+    const peer = spawn(process.execPath, [peerBundle, standardLibraryPath, defaultWireAddonPath(), probeContract.library, endA, secret.toString("hex"), mode], { stdio: ["pipe", "pipe", "inherit"] });
     try {
       const endB = await new Promise<string>((resolve) => peer.stdout!.once("data", (chunk: Buffer) => resolve(chunk.toString().trim())));
       side.connect(endB, secret);
@@ -205,5 +209,48 @@ describe("a C caller on the marked loop whose call is served by calling back int
       peer.kill();
     }
   }, 60_000);
+});
+
+function threadCount(): number {
+  if (process.platform === "win32") {
+    return Number(execSync(`powershell -NoProfile -Command "(Get-Process -Id ${process.pid}).Threads.Count"`).toString().trim());
+  }
+  return Number(/Threads:\s+(\d+)/.exec(readFileSync("/proc/self/status", "utf8"))![1]);
+}
+
+describe("a wire's life", () => {
+  it("starts a withdrawal's wait from the time of the withdrawal, however long the wire was idle", async () => {
+    let endedAt = 0;
+    const exporter = wire({ ended: () => (endedAt = Date.now()) }, probeContract, 1_000);
+    const at = endpoint();
+    const secret = randomBytes(32);
+    const exportId = exporter.listen(["probe"], at, secret) as number;
+    const providerId = exporter.provide(exportId, "p", "p", new Map([["probe", { scalars }]]))!;
+    let mirrored: () => void = () => {};
+    const mirror = new Promise<void>((resolve) => (mirrored = resolve));
+    const importer: Wire = wire({ mirror: (offered) => (importer.mirrored(offered.id, true), mirrored()), withdrawn: () => {} }, probeContract);
+    importer.connect(at, secret);
+    await mirror;
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    const withdrawnAt = Date.now();
+    void exporter.withdraw(providerId);
+    await vi.waitFor(() => expect(endedAt).toBeGreaterThan(0), { timeout: 10_000, interval: 50 });
+    expect(endedAt - withdrawnAt).toBeGreaterThanOrEqual(800);
+  }, 30_000);
+
+  it("frees a wire left open when its worker ends, so terminated workers leave no threads behind", async () => {
+    const workerBundle = join(import.meta.dirname, "..", "..", "build", "tests", "wire-worker.mjs");
+    await build({ entryPoints: [join(import.meta.dirname, "wire-worker.ts")], outfile: workerBundle, bundle: true, format: "esm", platform: "node", target: "node22", external: ["koffi"], logLevel: "silent" });
+    const workerData = { standardPath: standardLibraryPath, addonPath: defaultWireAddonPath(), probePath: probeContract.library };
+    const counts: number[] = [];
+    for (let round = 0; round < 5; round++) {
+      const worker = new Worker(workerBundle, { workerData });
+      await new Promise((resolve, reject) => worker.once("message", resolve).once("error", reject));
+      await worker.terminate();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      counts.push(threadCount());
+    }
+    expect(counts[4]! - counts[1]!).toBeLessThanOrEqual(2);
+  }, 120_000);
 });
 
