@@ -1,0 +1,121 @@
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import koffi from "koffi";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { sharedLibraryFileName, Status } from "../../src/core/index.ts";
+import { readDescription } from "../../src/host/description/reader.ts";
+import { defaultWireAddonPath, loadWireAddon } from "../../src/program/wire/addon.ts";
+import { Wire, type WireListener, type WireMirror } from "../../src/program/wire/wire.ts";
+import { realStandard } from "../real-standard.ts";
+
+const testNative = join(import.meta.dirname, "..", "..", "native", "test");
+const probeContract = { capability: "probe", library: join(testNative, sharedLibraryFileName("weivel_standard_wire_probe")), symbol: "wire_probe_description" };
+const mirrorContract = { capability: "mirror", library: join(testNative, sharedLibraryFileName("weivel_standard_described")), symbol: "described_mirror_description" };
+type Contract = typeof probeContract;
+const opened: Wire[] = [];
+const directories: string[] = [];
+
+afterEach(() => {
+  opened.splice(0).forEach((wire) => wire.close());
+  directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true, force: true }));
+  vi.restoreAllMocks();
+});
+
+function contractOf(contract: Contract): { description: ReturnType<typeof readDescription>; pointer: bigint } {
+  const standard = realStandard();
+  const pointer = (koffi.load(contract.library).func(contract.symbol, "void *", []) as () => object)();
+  expect(standard.checkDescription(pointer, null).status).toBe(Status.Ok);
+  return { description: readDescription(pointer), pointer: koffi.address(pointer) };
+}
+
+function endpoint(): string {
+  const name = `weivel-wire-test-${randomBytes(6).toString("hex")}`;
+  if (process.platform === "win32") {
+    return `\\\\.\\pipe\\${name}`;
+  }
+  const directory = mkdtempSync("/tmp/weivel-wire-");
+  directories.push(directory);
+  return join(directory, "w");
+}
+
+function wire(listener: WireListener, contract: Contract): Wire {
+  const made = new Wire(loadWireAddon(defaultWireAddonPath()), realStandard(), listener);
+  const read = contractOf(contract);
+  made.contract(contract.capability, read.description, read.pointer);
+  opened.push(made);
+  return made;
+}
+
+/** An exporting wire serving `provider` and an importing wire connected to it, resolving the importer's mirror. */
+function pair(provider: object, importerListener: WireListener = {}, contract: Contract = probeContract) {
+  const exporter = wire({}, contract);
+  const at = endpoint();
+  const secret = randomBytes(32);
+  const exportId = exporter.listen([contract.capability], at, secret) as number;
+  const providerId = exporter.provide(exportId, "p", "p", new Map([[contract.capability, provider]]))!;
+  let mirrored: (mirror: WireMirror) => void = () => {};
+  const mirror = new Promise<WireMirror>((resolve) => (mirrored = resolve));
+  const importer: Wire = wire({
+    withdrawn: (id) => importer.forget(id),
+    ...importerListener,
+    mirror: (offered) => {
+      importer.mirrored(offered.id, true);
+      mirrored(offered);
+      importerListener.mirror?.(offered);
+    },
+  }, contract);
+  importer.connect(at, secret);
+  return { exporter, importer, providerId, probe: mirror.then((offered) => offered.capabilities[0]!.implementation as Record<string, (inputs: object) => Promise<unknown>>) };
+}
+
+const scalars = () => ({ inverted: 0, doubled: 0, negated: 0, half: 0, grown: 0 });
+
+describe("the wire between two JavaScript programs", () => {
+  it("calls an operation that takes no input", async () => {
+    const counts = { reflections: 0, trees: 0, refusals: 0 };
+    const { probe: mirror } = pair({ invert: ({ flags }: { flags: number }) => ~flags >>> 0, count_releases: () => counts }, {}, mirrorContract);
+    expect(await (await mirror).count_releases!({})).toMatchObject(counts);
+  });
+
+  it("refuses an answer that does not stage, so the caller hears it and the provider still becomes idle", async () => {
+    const { exporter, providerId, probe: mirror } = pair({ scalars, find: () => "has\u0000nul" });
+    await expect((await mirror).find!({ key: "k", keys: [], bytes: new Uint8Array() })).rejects.toThrow(/NUL/);
+    await exporter.withdraw(providerId);
+  });
+
+  it("rejects every call still waiting when it closes", async () => {
+    const { importer, probe: mirror } = pair({ scalars: () => new Promise(() => {}) });
+    const waiting = (await mirror).scalars!({ flags: 1 });
+    importer.close();
+    await expect(waiting).rejects.toThrow(/closed/);
+  });
+
+  it("refuses a u32 out of range or not whole before anything crosses", async () => {
+    const seen: unknown[] = [];
+    const { probe: mirror } = pair({ scalars: (inputs: { flags: number }) => (seen.push(inputs.flags), scalars()) });
+    const called = await mirror;
+    for (const flags of [2 ** 32 + 5, -1, 1.9]) {
+      await expect(called.scalars!({ flags })).rejects.toThrow(/whole number/);
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it("dispatches every record after one whose listener throws, and surfaces the throw", async () => {
+    const surfaced: unknown[] = [];
+    const realSetImmediate = globalThis.setImmediate;
+    vi.spyOn(globalThis, "setImmediate").mockImplementation(((callback: () => void) => {
+      try {
+        callback();
+      } catch (error) {
+        surfaced.push(error);
+      }
+      return realSetImmediate(() => {});
+    }) as typeof setImmediate);
+    let listed = false;
+    const { probe: mirror } = pair({ scalars }, { mirror: () => { throw new Error("listener threw"); }, listed: () => (listed = true) });
+    await mirror;
+    await vi.waitFor(() => expect(listed).toBe(true));
+    expect(surfaced.map((error) => (error as Error).message)).toEqual(["listener threw"]);
+  });
+});

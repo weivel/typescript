@@ -11,5 +11,6 @@ Tests of the host program, in process and as a child process, and the helpers th
 - [scopes.test.ts](../../../../test/program/scopes.test.ts) - a plugin's scope that cannot be offered in full, and one answering further services
 - [staged-vectors.test.ts](../../../../test/program/staged-vectors.test.ts) - the staged form's writer and reader held to the kit's staged vectors on the probe contracts
 - [stop-request.test.ts](../../../../test/program/stop-request.test.ts) - a run's wait for its next tick, its stop request or a wake
+- [wire.test.ts](../../../../test/program/wire.test.ts) - two JavaScript programs over the wire: an empty part, an answer that does not stage, a close with calls waiting, a u32 out of range, a listener that throws
 - [world.ts](../../../../test/program/world.ts) - the kit's `stub-host`, a host vector laid out, run and judged, and its bound
 <!-- end generated -->
