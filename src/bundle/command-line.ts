@@ -26,7 +26,10 @@ function nativeLibraryFlags(flags: readonly string[]): Partial<Record<NativeFlag
   return values;
 }
 
-/** The three paths when every flag is given, `"beside-the-bundle"` when none is, undefined when only some are. */
+/**
+ * The paths given, `"beside-the-bundle"` when none is, undefined when the core's or the standard's comes without the
+ * other or the addon's without both, since only a plan that crosses needs the addon.
+ */
 function nativeLibrariesOf(flags: readonly string[]): NativeLibraryPaths | "beside-the-bundle" | undefined {
   const values = nativeLibraryFlags(flags);
   if (values === undefined) {
@@ -36,7 +39,10 @@ function nativeLibrariesOf(flags: readonly string[]): NativeLibraryPaths | "besi
   if (given === 0) {
     return "beside-the-bundle";
   }
-  return given === nativeFlags.length ? { coreLibraryPath: values.core!, standardLibraryPath: values.standard!, wireAddonPath: values.addon! } : undefined;
+  if (values.core === undefined || values.standard === undefined) {
+    return undefined;
+  }
+  return { coreLibraryPath: values.core, standardLibraryPath: values.standard, ...(values.addon === undefined ? {} : { wireAddonPath: values.addon }) };
 }
 
 function parseProgram(rest: readonly string[]): Parsed {

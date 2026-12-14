@@ -5,7 +5,8 @@ import { basename, extname, join } from "node:path";
 export interface NativeLibraryPaths {
   readonly coreLibraryPath: string;
   readonly standardLibraryPath: string;
-  readonly wireAddonPath: string;
+  /** Left out, a plan that exports or imports finds no addon and is refused at its crossing; nothing else needs it. */
+  readonly wireAddonPath?: string;
 }
 
 export interface BundleProgramOptions {
