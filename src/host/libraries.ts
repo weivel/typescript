@@ -264,8 +264,8 @@ function contractOperations(description: Description): readonly string[] {
 }
 
 /** A contract's description as the contexts publish it: its operations and its enums. */
-function publishedContract(description: Description): PublishedContract {
-  return { operations: contractOperations(description), enums: enumsByName(description) };
+function publishedContract(description: Description, pointer: object): PublishedContract {
+  return { operations: contractOperations(description), enums: enumsByName(description), description, pointer };
 }
 
 /**
@@ -279,7 +279,7 @@ function readContracts(library: koffi.IKoffiLib, declaration: LibraryDeclaration
   for (const contract of declaration.contracts ?? []) {
     const subject = `contract ${contract.capability}`;
     const description = checkedDescription(library, declaration.importName, contract.description, subject, check, null);
-    contracts.set(contract.capability, publishedContract(readDescription(description)));
+    contracts.set(contract.capability, publishedContract(readDescription(description), description));
   }
   return contracts;
 }

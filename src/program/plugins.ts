@@ -214,6 +214,15 @@ export class PluginRun {
     return (actionArguments) => offered.call(object, actionArguments);
   }
 
+  /** Every plugin the run activated, by handle, import name and identity (the import name when it carries none). */
+  activated(): { handle: bigint; importName: string; identity: string }[] {
+    return this.#registered.flatMap((plugin) => {
+      const manifest = this.#host.plugin(plugin.handle)?.manifest;
+      const state = this.#outcomes.get(plugin.planned.manifest)?.state;
+      return manifest === undefined || state !== HostPluginState.Activated ? [] : [{ handle: plugin.handle, importName: manifest.importName, identity: manifest.identity ?? manifest.importName }];
+    });
+  }
+
   /** The object the plugin whose manifest's `importName` is `importName` itself registered under `id`, or undefined. */
   serviceOf(importName: string, id: string): unknown {
     const plugin = this.#registered.find((registered) => this.#host.plugin(registered.handle)?.manifest.importName === importName);
