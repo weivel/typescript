@@ -63,3 +63,33 @@ it, or before `start` answered, takes effect once `started` was told every plugi
 The `default` export is this language's convention for an entry, not the standard's.
 The core plans each activation over capabilities, under which a consumed one is always optional, so the plan's order
 is the library's alone.
+
+## Calls between programs
+
+A plan that exports or imports (`weivel/host.h`'s `exports` and `imports`) carries calls between host programs over the
+standard's wire engine (`weivel/wire_engine.h`), which this package drives through its Node-API addon,
+`weivel_addon.node` beside the core and the standard, and never through a codec of its own; a plan that does neither
+never loads the addon. Once the plan's libraries are loaded the program opens one wire: it hands the engine each
+contract a loaded library publishes, registers and listens at each export, and connects each import, logging an export,
+an import or a contract the engine refuses and going on. It activates the plan's plugins only once each import's list
+was read whole and every mirror it named settled, the import ended, or a stop was requested.
+
+Each provider another program lists is stood as one mirror plugin of its import name and identity, providing each
+capability the list names for it: an object holding one method per operation of the contract, each a call that crosses
+at once and resolves as a bound definition's method does (an answer, several answers keyed by name, `none`, or a
+`DescribedCallError` carrying the provider's refusal), a release operation releasing the handle it is handed across.
+Once the plan's plugins are activated, each activated plugin's implementation of a capability an export names is
+served from the engine's SERVE records on the event loop: the method of the operation's name is called with the inputs
+read by the contract, its answer or its throw crossing back as a provider's answer or refusal, and a handle it answers
+is lent across until the other side releases it, when the release of that operation's name is called with it.
+
+The event loop is the engine's one drain thread and is marked as its event loop; every connection is read and
+written by the standard's pump on threads of its own, and every call the engine runs in C (a C provider's operation,
+a release, a transport's end) runs on the standard's pool, so a C caller on the loop may wait for its answer (records
+spec, section 10.7). The run's end keeps rev 48's and rev 59's order: every provider withdrawn, the exports'
+connections ended and each one's drop's cancels awaited, then the plugins released, then every withdrawn provider
+awaited idle, then each import ended and every mirror forgotten and released, and the wire closed while the libraries
+whose contracts it took are still loaded. What does not cross yet: a definition or a description in a value (a
+listener handed across, a definition answered), and a `@blocking` C operation of the host through the engine's
+`invoke` rather than koffi's worker.
+
