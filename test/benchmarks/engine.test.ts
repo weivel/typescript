@@ -2,9 +2,11 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { beforeAll, describe, expect, it } from "vitest";
-import { benchmarkEngineCall, loadLanguageBudget, ratioBound } from "../../src/benchmarks/index.ts";
+import { benchmarkEngineCall, benchmarkEngineInvoke, loadLanguageBudget, ratioBound } from "../../src/benchmarks/index.ts";
 import { executableFileName, sharedLibraryFileName } from "../../src/core/index.ts";
 import { defaultWireAddonPath } from "../../src/program/wire/addon.ts";
+import { describedLibraryPath, echoLibraryPath } from "../host/world.ts";
+import { coreLibraryPath } from "../real-core.ts";
 import { standardLibraryPath } from "../real-standard.ts";
 
 const repositoryRoot = join(import.meta.dirname, "..", "..");
@@ -48,6 +50,22 @@ describe("a JavaScript call to a JavaScript provider in another process", () => 
     const bound = ratioBound(budget, "engineCall");
     if (bound !== undefined) {
       expect(reading.ratio).toBeLessThanOrEqual(bound);
+    }
+  });
+});
+
+describe("a blocking C operation on the standard's pool", () => {
+  it("costs at most its budgeted multiple of the same operation on koffi's worker", { timeout }, async () => {
+    const summaries = await benchmarkEngineInvoke({ coreLibraryPath, standardLibraryPath, describedLibraryPath, echoLibraryPath, wireAddonPath: defaultWireAddonPath() });
+    const runner = `${process.platform}-${process.arch}`;
+    console.log(`weivel-benchmark engine-invoke-koffi runner=${runner} median_ns=${summaries.bareCall.median.toFixed(0)}`);
+    console.log(`weivel-benchmark engine-invoke-pool runner=${runner} median_ns=${summaries.weivelCall.median.toFixed(0)}`);
+    console.log(`weivel-benchmark engine-invoke runner=${runner} ratio=${summaries.roundRatio.median.toFixed(4)}`);
+
+    expect(summaries.roundRatio.median).toBeGreaterThan(0);
+    const bound = ratioBound(budget, "engineInvoke");
+    if (bound !== undefined) {
+      expect(summaries.roundRatio.median).toBeLessThanOrEqual(bound);
     }
   });
 });

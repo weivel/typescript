@@ -3,6 +3,8 @@ export {
   benchmarkControlCall,
   benchmarkDefinitionCall,
   benchmarkDescribedCall,
+  benchmarkEngineInvoke,
+  type EngineInvokeOptions,
   benchmarkLibraryCall,
   benchmarkSameLanguageCall,
   defaultSamplings,
