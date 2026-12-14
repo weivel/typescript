@@ -35,6 +35,7 @@ export {
   defaultStandardLibraryPath,
   identifiedManifest,
   type StandardLibrary,
+  type WireTables,
   type StandardServiceIds,
 } from "./standard.js";
 export { entryOnDisk, registrationOf, type PluginRegistration } from "./entry.js";

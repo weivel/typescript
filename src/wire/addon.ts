@@ -1,0 +1,59 @@
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+
+/** The Node-API addon (`addon/weivel_addon.c`): the engine version it was built against, and wires it opens. */
+export interface WireAddonModule {
+  readonly engineVersion: number;
+  /** A wire over the standard's tables, this thread its event loop; `onRecords` hears each drained batch's length. */
+  open(engine: bigint, pump: bigint, pool: bigint, refusalRelease: bigint, staging: ArrayBuffer, records: ArrayBuffer, onRecords: (length: number) => void): WireAddon;
+  /** The pump's clock, in milliseconds. */
+  now(): number;
+  /** A crossing that does nothing, which the benchmarks measure. */
+  nothing(): void;
+}
+
+/**
+ * One wire's calls, each one engine call. Ids are numbers: the engine counts them from 1 and never reaches 2^53. A
+ * call answering a number below 0 answers the engine's outcome negated.
+ */
+export interface WireAddon {
+  setStaging(staging: ArrayBuffer): void;
+  setRecords(records: ArrayBuffer): void;
+  drain(): void;
+  contract(capability: string, description: bigint): number;
+  exportCapabilities(capabilities: readonly string[], endpoint: string, secret: Uint8Array): number;
+  provide(exportId: number, importName: string, identity: string, capabilities: readonly string[], token: number): number;
+  withdraw(provider: number): number;
+  listen(exportId: number, endpoint: string, secret: Uint8Array): string | undefined;
+  connect(endpoint: string, secret: Uint8Array): number | string;
+  connected(connection: number): number;
+  ended(connection: number): void;
+  end(connection: number): number;
+  accepted(exportId: number): number[];
+  call(target: number, operation: number, stagedLength: number): number;
+  invoke(definition: bigint, description: bigint, operation: number, stagedLength: number): number;
+  answer(call: number, status: number, stagedLength: number): number;
+  release(reference: number): number;
+  adoptHandle(token: number, type: string): [number, number];
+  mirrored(mirror: number, outcome: number): number;
+  forget(mirror: number): number;
+  advance(): void;
+  standIn(reference: number): bigint | null;
+  close(): void;
+}
+
+/** The addon the package's own build leaves in `native/`, beside the core and the standard. */
+export function defaultWireAddonPath(): string {
+  return join(import.meta.dirname, "..", "..", "native", "weivel_addon.node");
+}
+
+const require = createRequire(import.meta.url);
+
+/** Loads the addon at `path`; Node-API keeps one instance per path and environment. */
+export function loadWireAddon(path: string = defaultWireAddonPath()): WireAddonModule {
+  if (!existsSync(path)) {
+    throw new Error(`The weivel wire addon is not at ${path}. Build it with \`node scripts/native.ts\`, or pass the path of a built one.`);
+  }
+  return require(path) as WireAddonModule;
+}
