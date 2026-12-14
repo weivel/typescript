@@ -15,6 +15,7 @@ export {
   type LibraryBenchmarkOptions,
   type SameLanguageCallSummaries,
 } from "./benchmarks.js";
+export { benchmarkEngineCall, serveProbeOverTheWire, type EngineCallOptions, type EngineCallReading } from "./engine.js";
 export {
   defaultBudgetPath,
   deviation,
