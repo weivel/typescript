@@ -7,6 +7,9 @@
  * an unreferenced thread-safe function that at most one wake waits on.
  */
 
+#if !defined(_WIN32) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include <node_api.h>
 
 #include <stdint.h>
