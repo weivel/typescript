@@ -1,5 +1,6 @@
 import type { Core, CoreEvent, ReachKind } from "../core/index.js";
 import { HandleTable, HoldingTable } from "../handles/index.js";
+import type { Description } from "../host/description/reader.js";
 import type { Clock } from "../timer/index.js";
 import { DeferredEvents } from "./deferred-events.js";
 import type { DescribedEnums } from "./described-enums.js";
@@ -45,6 +46,9 @@ export interface PublishedContract {
   /** The operations an implementation of it offers. */
   readonly operations: readonly string[];
   readonly enums: DescribedEnums;
+  /** The description as read, and its address in the library, which the wire engine takes as the contract. */
+  readonly description?: Description;
+  readonly pointer?: object;
 }
 
 /** A registration made awaiting releases, kept until the core says every holding of it has ended. */

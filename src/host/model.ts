@@ -1,5 +1,6 @@
 import type { ActivationPlan, CoreOptions, EdgeSource, ListenerErrorSink, Manifest, Refusal } from "../core/index.js";
 import type { Logger, PluginContext } from "../context/index.js";
+import type { PublishedContract } from "../context/state.js";
 import type { LibraryDeclaration } from "../standard/answers.js";
 import type { BoundDefinition } from "./description/definition.js";
 import type { NativeValue } from "./description/values.js";
@@ -138,6 +139,8 @@ export interface LoadedLibrary {
   readonly definitions: ReadonlyMap<string, LibraryDefinition>;
   /** Each definition service that declares a description, by id, as the bound object, registered unless withheld. */
   readonly described: ReadonlyMap<string, BoundDefinition>;
+  /** Each contract the library publishes, by capability. */
+  readonly contracts: ReadonlyMap<string, PublishedContract>;
   /**
    * Unregisters every service at once and refuses every later bytes call; the binary closes once every holding of
    * each definition has been released, as each holder's `release` of its revocation says.
