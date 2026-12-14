@@ -7,8 +7,8 @@ import koffi from "koffi";
 import { Status } from "../core/constants.js";
 import { readDescription, type Description } from "../host/description/reader.js";
 import { loadStandard } from "../standard/index.js";
-import { loadWireAddon } from "../wire/addon.js";
-import { Wire, type WireMirror } from "../wire/wire.js";
+import { loadWireAddon } from "../program/wire/addon.js";
+import { Wire, type WireMirror } from "../program/wire/wire.js";
 
 /** The kit's probe contract (`test/wire/probe.h` of the standard), read from its test library and checked. */
 interface ProbeContract {

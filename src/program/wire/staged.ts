@@ -1,6 +1,6 @@
-import { DescribedKind, DescribedRole } from "../host/description/layout.js";
-import type { DescribedParameter, DescribedType, Description } from "../host/description/reader.js";
-import type { NativeValue } from "../host/description/values.js";
+import { DescribedKind, DescribedRole } from "../../host/description/layout.js";
+import type { DescribedParameter, DescribedType, Description } from "../../host/description/reader.js";
+import type { NativeValue } from "../../host/description/values.js";
 
 /** WEIVEL_STANDARD_WIRE_STAGED_NULL: a TEXT, BYTES or TEXTS length standing for NULL. */
 const stagedNull = 0xffffffff;

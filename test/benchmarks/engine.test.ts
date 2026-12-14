@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { beforeAll, describe, expect, it } from "vitest";
 import { benchmarkEngineCall, loadLanguageBudget, ratioBound } from "../../src/benchmarks/index.ts";
 import { executableFileName, sharedLibraryFileName } from "../../src/core/index.ts";
-import { defaultWireAddonPath } from "../../src/wire/addon.ts";
+import { defaultWireAddonPath } from "../../src/program/wire/addon.ts";
 import { standardLibraryPath } from "../real-standard.ts";
 
 const repositoryRoot = join(import.meta.dirname, "..", "..");

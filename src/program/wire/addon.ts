@@ -45,7 +45,7 @@ export interface WireAddon {
 
 /** The addon the package's own build leaves in `native/`, beside the core and the standard. */
 export function defaultWireAddonPath(): string {
-  return join(import.meta.dirname, "..", "..", "native", "weivel_addon.node");
+  return join(import.meta.dirname, "..", "..", "..", "native", "weivel_addon.node");
 }
 
 const require = createRequire(import.meta.url);
