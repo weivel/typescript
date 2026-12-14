@@ -1,19 +1,20 @@
 import { build } from "esbuild";
 import { basename, extname, join } from "node:path";
 
-/** The core's and the standard's shared libraries a bundled program loads, each by an absolute path. */
+/** The core's and the standard's shared libraries and the wire's addon a bundled program loads, each by an absolute path. */
 export interface NativeLibraryPaths {
   readonly coreLibraryPath: string;
   readonly standardLibraryPath: string;
+  readonly wireAddonPath: string;
 }
 
 export interface BundleProgramOptions {
   /**
-   * Where the bundled program finds the core's and the standard's shared libraries: `"beside-the-bundle"`, the
-   * default, resolves them when it runs in the bundle's own directory under the file names CMake gives them on the
-   * platform it runs on (`weivel_core.dll` and `weivel_standard.dll` on Windows, `libweivel_core.dylib` and
-   * `libweivel_standard.dylib` on macOS, `libweivel_core.so` and `libweivel_standard.so` elsewhere); explicit paths
-   * are written into the bundle as they are.
+   * Where the bundled program finds the core's and the standard's shared libraries and the wire's addon:
+   * `"beside-the-bundle"`, the default, resolves them when it runs in the bundle's own directory under the file names
+   * CMake gives them on the platform it runs on (`weivel_core.dll` and `weivel_standard.dll` on Windows,
+   * `libweivel_core.dylib` and `libweivel_standard.dylib` on macOS, `libweivel_core.so` and `libweivel_standard.so`
+   * elsewhere) and `weivel_addon.node` on every platform; explicit paths are written into the bundle as they are.
    */
   readonly nativeLibraries?: "beside-the-bundle" | NativeLibraryPaths;
 }
@@ -33,14 +34,16 @@ const besideTheBundleSource = [
   `import { fileURLToPath } from "node:url";`,
   `import { sharedLibraryFileName } from "../core/library-file.js";`,
   `const besideTheBundle = (name) => fileURLToPath(new URL("./" + sharedLibraryFileName(name), import.meta.url));`,
-  `const nativeLibraries = { coreLibraryPath: besideTheBundle("weivel_core"), standardLibraryPath: besideTheBundle("weivel_standard") };`,
+  `const nativeLibraries = { coreLibraryPath: besideTheBundle("weivel_core"), standardLibraryPath: besideTheBundle("weivel_standard"), wireAddonPath: fileURLToPath(new URL("./weivel_addon.node", import.meta.url)) };`,
 ];
 
 /** The statements that declare `nativeLibraries`, the core's and the standard's shared libraries a bundle loads. */
 function nativeLibrariesSource(nativeLibraries: BundleProgramOptions["nativeLibraries"]): readonly string[] {
   return nativeLibraries === undefined || nativeLibraries === "beside-the-bundle"
     ? besideTheBundleSource
-    : [`const nativeLibraries = ${JSON.stringify({ coreLibraryPath: nativeLibraries.coreLibraryPath, standardLibraryPath: nativeLibraries.standardLibraryPath })};`];
+    : [
+        `const nativeLibraries = ${JSON.stringify({ coreLibraryPath: nativeLibraries.coreLibraryPath, standardLibraryPath: nativeLibraries.standardLibraryPath, wireAddonPath: nativeLibraries.wireAddonPath })};`,
+      ];
 }
 
 /** The command line's entry, handed the native libraries it loads. */
@@ -54,7 +57,7 @@ function inProcessEntrySource(nativeLibraries: BundleProgramOptions["nativeLibra
     `import { startHost as startHostWith } from "./run.js";`,
     ...nativeLibrariesSource(nativeLibraries),
     `export async function startHost(options) {`,
-    `  return startHostWith({ ...options, coreLibraryPath: options.coreLibraryPath ?? nativeLibraries.coreLibraryPath, standardLibraryPath: options.standardLibraryPath ?? nativeLibraries.standardLibraryPath });`,
+    `  return startHostWith({ ...options, coreLibraryPath: options.coreLibraryPath ?? nativeLibraries.coreLibraryPath, standardLibraryPath: options.standardLibraryPath ?? nativeLibraries.standardLibraryPath, wireAddonPath: options.wireAddonPath ?? nativeLibraries.wireAddonPath });`,
     `}`,
   ].join("\n");
 }
