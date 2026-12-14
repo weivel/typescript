@@ -75,6 +75,23 @@ const nativeLibraries: NativeLibrary[] = [
     companions: ["library.json", "library-declares-log.json", "library-declares-events.json", "library-declares-a-contract.json", "library-publishes-the-relay.json"].map((name) => ({ source: name, destination: join(stubHostDirectory, name) })),
   },
   {
+    sibling: join("conformance", "benchmarks"),
+    buildName: "kb",
+    targets: [
+      {
+        target: "weivel-benchmark-cross-process",
+        fileName: executableFileName("weivel-benchmark-cross-process"),
+        destination: testLibraryDirectory,
+      },
+    ],
+    configureDefinitions: [
+      `-DWEIVEL_STANDARD_SOURCE_DIR=${join(siblingsDirectory, "standard")}`,
+      `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
+      `-DLIBFFI_SOURCE_DIR=${join(siblingsDirectory, "libffi")}`,
+    ],
+    companions: [],
+  },
+  {
     sibling: "addon",
     own: true,
     buildName: "addon",
