@@ -215,6 +215,9 @@ function threadCount(): number {
   if (process.platform === "win32") {
     return Number(execSync(`powershell -NoProfile -Command "(Get-Process -Id ${process.pid}).Threads.Count"`).toString().trim());
   }
+  if (process.platform === "darwin") {
+    return execSync(`ps -M -p ${process.pid}`).toString().trim().split("\n").length - 1;
+  }
   return Number(/Threads:\s+(\d+)/.exec(readFileSync("/proc/self/status", "utf8"))![1]);
 }
 
