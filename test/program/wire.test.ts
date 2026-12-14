@@ -1,9 +1,11 @@
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import koffi from "koffi";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { sharedLibraryFileName, Status } from "../../src/core/index.ts";
+import { executableFileName, sharedLibraryFileName, Status } from "../../src/core/index.ts";
+import { bindDefinitionSynchronously } from "../../src/host/index.ts";
 import { readDescription } from "../../src/host/description/reader.ts";
 import { defaultWireAddonPath, loadWireAddon } from "../../src/program/wire/addon.ts";
 import { Wire, type WireListener, type WireMirror } from "../../src/program/wire/wire.ts";
@@ -119,3 +121,52 @@ describe("the wire between two JavaScript programs", () => {
     expect(surfaced.map((error) => (error as Error).message)).toEqual(["listener threw"]);
   });
 });
+
+/** A pointer object for `address`, as koffi reads one back from memory. */
+function pointerAt(address: bigint): object {
+  const slot = koffi.alloc("uint64_t", 1) as object;
+  new DataView(koffi.view(slot, 8)).setBigUint64(0, address, true);
+  const pointer = koffi.decode(slot, "void *") as object;
+  koffi.free(slot);
+  return pointer;
+}
+
+describe("a C caller in a JavaScript program", () => {
+  it("calls a C provider in another program through the engine's stand-in, on the marked event loop", async () => {
+    const at = endpoint();
+    const secret = randomBytes(32);
+    const server = spawn(join(testNative, executableFileName("weivel-benchmark-cross-process")), ["serve-engine", at], {
+      env: { ...process.env, WEIVEL_BENCHMARK_CROSS_PROCESS_SECRET: secret.toString("hex") },
+      stdio: "ignore",
+    });
+    try {
+      let mirrored: (mirror: WireMirror) => void = () => {};
+      const mirror = new Promise<WireMirror>((resolve) => (mirrored = resolve));
+      const importer: Wire = wire(
+        {
+          mirror: (offered) => {
+            importer.mirrored(offered.id, true);
+            mirrored(offered);
+          },
+          withdrawn: (id) => importer.forget(id),
+        },
+        probeContract,
+      );
+      let connected: number | string = "";
+      await vi.waitFor(() => {
+        connected = importer.connect(at, secret);
+        expect(typeof connected).toBe("number");
+      }, { timeout: 10_000, interval: 50 });
+      const offered = (await mirror).capabilities.find((capability) => capability.capability === "probe")!;
+      const address = importer.standIn(offered.entry);
+      expect(address).not.toBeNull();
+      const contract = contractOf(probeContract);
+      const standIn = bindDefinitionSynchronously(pointerAt(address!), (koffi.load(probeContract.library).func(probeContract.symbol, "void *", []) as () => object)());
+      expect(contract.description.operations.some((operation) => operation.name === "scalars")).toBe(true);
+      expect(standIn.scalars!({ flags: 5, big: 4, delta: -7, ratio: 9, amount: 2 })).toEqual({ inverted: ~5 >>> 0, doubled: 8, negated: 7, half: 4.5, grown: 3 });
+    } finally {
+      server.kill();
+    }
+  }, 30_000);
+});
+
