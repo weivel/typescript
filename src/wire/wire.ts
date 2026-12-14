@@ -1,0 +1,582 @@
+import { randomBytes } from "node:crypto";
+import { Status } from "../core/constants.js";
+import { DescribedKind, DescribedReturn } from "../host/description/layout.js";
+import { DescribedCallError, none, OperationNotOfferedError } from "../host/description/outcome.js";
+import type { Description } from "../host/description/reader.js";
+import type { Standard } from "../standard/index.js";
+import type { WireAddon, WireAddonModule } from "./addon.js";
+import { EngineOutcome, LogLevel, RecordKind, RecordReader } from "./records.js";
+import { partParameters, readStagedPart, StagedFormError, StagedReader, StagedWriter, writeStagedPart, type StagedPart, type StagedReferences } from "./staged.js";
+
+/** What the wire tells its host, each on the event loop as its record is drained. */
+export interface WireListener {
+  mirror?(mirror: WireMirror): void;
+  withdrawn?(mirror: number): void;
+  listed?(connection: number, providers: number): void;
+  ended?(connection: number, why: number, detail: string): void;
+  cancelsRan?(connection: number): void;
+  log?(level: "info" | "warning", text: string): void;
+}
+
+/** One provider another program lists: its mirror's id, and per capability the object its calls cross through. */
+export interface WireMirror {
+  readonly id: number;
+  readonly connection: number;
+  readonly importName: string;
+  readonly identity: string;
+  readonly capabilities: readonly { readonly capability: string; readonly implementation: object }[];
+}
+
+/** A handle another program answered, released across by the release its operation names, or by `release()`. */
+export interface WireHandle {
+  readonly reference: number;
+  release(): void;
+}
+
+interface Contract {
+  readonly description: Description;
+  readonly pointer: bigint;
+}
+
+interface PendingCall {
+  readonly description: Description;
+  readonly operation: number;
+  resolve(value: unknown): void;
+  reject(error: unknown): void;
+}
+
+interface ServedProvider {
+  readonly capabilities: readonly { readonly description: Description; readonly implementation: Record<string, unknown> }[];
+  idle?: () => void;
+  readonly idled: Promise<void>;
+}
+
+interface Adopted {
+  readonly object: object;
+  readonly reference: number;
+  readonly generation: number;
+}
+
+/** WEIVEL_STANDARD_DESCRIBED_POINTER answers count as one part each, and a held id precedes each that holds one. */
+function heldAnswerCount(description: Description, operation: number): number {
+  return partParameters(description, operation, "answers").filter((parameter) => parameter.release !== null && (parameter.kind >= DescribedKind.Definition || reachesDefinitions(description, parameter.type))).length;
+}
+
+function reachesDefinitions(description: Description, type: string | null, seen = new Set<string>()): boolean {
+  if (type === null || seen.has(type)) {
+    return false;
+  }
+  seen.add(type);
+  const struct = description.types.find((candidate) => candidate.name === type);
+  return (struct?.members ?? []).some((member) => member.kind >= DescribedKind.Definition || reachesDefinitions(description, member.type, seen));
+}
+
+/** The answer a bound call resolves with: one parameter as its value, several keyed by name, none as undefined. */
+function answerOf(description: Description, operation: number, values: Record<string, unknown>): unknown {
+  const names = partParameters(description, operation, "answers").map((parameter) => parameter.name);
+  if (names.length === 0) {
+    return undefined;
+  }
+  return names.length === 1 ? values[names[0]!] : values;
+}
+
+function answerValues(description: Description, operation: number, answered: unknown): Record<string, unknown> {
+  const names = partParameters(description, operation, "answers").map((parameter) => parameter.name);
+  if (names.length === 1) {
+    return { [names[0]!]: answered };
+  }
+  return (answered ?? {}) as Record<string, unknown>;
+}
+
+function offers(mask: Uint8Array, operation: number): boolean {
+  return ((mask[operation >> 3] ?? 0) & (1 << (operation & 7))) !== 0;
+}
+
+/**
+ * The wire engine bound to this event loop through the addon: the loop is marked and drains every record, a
+ * JavaScript consumer's call is one crossing, and a JavaScript provider is served from SERVE records (spec 10.6).
+ */
+export class Wire {
+  readonly #addon: WireAddon;
+  readonly #module: WireAddonModule;
+  readonly #listener: WireListener;
+  readonly #contracts = new Map<string, Contract>();
+  readonly #pending = new Map<number, PendingCall>();
+  readonly #providers = new Map<number, ServedProvider>();
+  readonly #providerIds = new Map<number, number>();
+  readonly #adoptedByToken = new Map<number, Adopted>();
+  readonly #tokenOfObject = new Map<object, number>();
+  readonly #handles = new Map<number, WireHandle>();
+  readonly #staging: StagedWriter;
+  #records: ArrayBuffer;
+  #recordBytes: Uint8Array;
+  #recordView: DataView;
+  #nextToken = 1;
+  #deadline: ReturnType<typeof setTimeout> | undefined;
+  readonly #alive: ReturnType<typeof setInterval>;
+  #open = true;
+
+  constructor(addon: WireAddonModule, standard: Standard, listener: WireListener) {
+    this.#module = addon;
+    this.#listener = listener;
+    const tables = standard.wireTables(addon.engineVersion);
+    if (tables === undefined) {
+      throw new Error(`The standard at ${standard.path} serves no wire engine of version ${addon.engineVersion}.`);
+    }
+    this.#staging = new StagedWriter(64 * 1024);
+    this.#records = new ArrayBuffer(256 * 1024);
+    this.#recordBytes = new Uint8Array(this.#records);
+    this.#recordView = new DataView(this.#records);
+    this.#addon = addon.open(tables.engine, tables.pump, tables.pool, tables.refusalRelease, this.#staging.buffer, this.#records, (length) => this.#dispatch(length));
+    this.#alive = setInterval(() => {}, 1 << 30);
+  }
+
+  /** Hands the engine the contract a loaded library publishes; false when the engine refuses it. */
+  contract(capability: string, description: Description, pointer: bigint): boolean {
+    const outcome = this.#addon.contract(capability, pointer);
+    if (outcome !== EngineOutcome.Done) {
+      return false;
+    }
+    this.#contracts.set(capability, { description, pointer });
+    return true;
+  }
+
+  hasContract(capability: string): boolean {
+    return this.#contracts.has(capability);
+  }
+
+  /** Registers an export and listens at its endpoint; the export's id, or the refusal's detail. */
+  listen(capabilities: readonly string[], endpoint: string, secret: Uint8Array): number | string {
+    const exportId = this.#addon.exportCapabilities(capabilities, endpoint, secret);
+    if (exportId < 0) {
+      return `the engine refused the export, outcome ${-exportId}`;
+    }
+    return this.#addon.listen(exportId, endpoint, secret) ?? exportId;
+  }
+
+  /** Connects an import; its connection's id, or the refusal's detail. */
+  connect(endpoint: string, secret: Uint8Array): number | string {
+    return this.#addon.connect(endpoint, secret);
+  }
+
+  end(connection: number): void {
+    this.#addon.end(connection);
+  }
+
+  accepted(exportId: number): number[] {
+    return this.#addon.accepted(exportId);
+  }
+
+  /**
+   * Serves a JavaScript plugin's implementations to every connection of the export: the provider's id, or undefined
+   * when the engine refused it.
+   */
+  provide(exportId: number, importName: string, identity: string, implementations: ReadonlyMap<string, object>): number | undefined {
+    const capabilities = [...implementations.keys()].filter((capability) => this.#contracts.has(capability));
+    if (capabilities.length === 0) {
+      return undefined;
+    }
+    const token = this.#nextToken++;
+    const id = this.#addon.provide(exportId, importName, identity, capabilities, token);
+    if (id < 0) {
+      return undefined;
+    }
+    let idle: () => void = () => {};
+    const idled = new Promise<void>((resolve) => {
+      idle = resolve;
+    });
+    this.#providers.set(token, {
+      capabilities: capabilities.map((capability) => ({
+        description: this.#contracts.get(capability)!.description,
+        implementation: implementations.get(capability) as Record<string, unknown>,
+      })),
+      idle,
+      idled,
+    });
+    this.#providerIds.set(id, token);
+    return id;
+  }
+
+  /** Withdraws a provider: what resolves once every call into it returned and everything it answered was released. */
+  withdraw(provider: number): Promise<void> {
+    const token = this.#providerIds.get(provider);
+    if (token === undefined || this.#addon.withdraw(provider) !== EngineOutcome.Done) {
+      return Promise.resolve();
+    }
+    return this.#providers.get(token)!.idled;
+  }
+
+  mirrored(mirror: number, active: boolean): void {
+    this.#addon.mirrored(mirror, active ? 1 : 2);
+  }
+
+  forget(mirror: number): void {
+    this.#addon.forget(mirror);
+  }
+
+  /** Stops the pump and the pool and destroys the engine: every provider withdrawn and every mirror forgotten first. */
+  close(): void {
+    if (!this.#open) {
+      return;
+    }
+    this.#open = false;
+    clearTimeout(this.#deadline);
+    clearInterval(this.#alive);
+    this.#addon.close();
+  }
+
+  #stage(description: Description, operation: number, part: StagedPart, values: Readonly<Record<string, unknown>>): number {
+    const before = this.#staging.buffer;
+    this.#staging.reset();
+    writeStagedPart(description, operation, part, values, this.#staging, this.#references);
+    if (this.#staging.buffer !== before) {
+      this.#addon.setStaging(this.#staging.buffer);
+    }
+    return this.#staging.length;
+  }
+
+  readonly #references: StagedReferences = {
+    referenceOf: (kind, value, type) => {
+      if (kind === "handle") {
+        const crossed = this.#handleReference(value);
+        return BigInt(crossed ?? this.#adopt(value as object, type ?? ""));
+      }
+      throw new StagedFormError("", `a ${kind} does not cross from JavaScript yet`);
+    },
+    objectOf: (kind, reference) => {
+      if (kind === "handle") {
+        const adopted = [...this.#adoptedByToken.values()].find((candidate) => BigInt(candidate.reference) === reference);
+        return adopted?.object ?? this.#handleOf(Number(reference));
+      }
+      throw new StagedFormError("", `a ${kind} does not cross into JavaScript yet`);
+    },
+  };
+
+  #handleReference(value: unknown): number | undefined {
+    for (const [reference, handle] of this.#handles) {
+      if (handle === value) {
+        return reference;
+      }
+    }
+    return undefined;
+  }
+
+  #handleOf(reference: number): WireHandle {
+    const known = this.#handles.get(reference);
+    if (known !== undefined) {
+      return known;
+    }
+    const handle: WireHandle = Object.freeze({
+      reference,
+      release: () => {
+        if (this.#handles.delete(reference)) {
+          this.#addon.release(reference);
+        }
+      },
+    });
+    this.#handles.set(reference, handle);
+    return handle;
+  }
+
+  #adopt(object: object, type: string): number {
+    const known = this.#tokenOfObject.get(object);
+    if (known !== undefined) {
+      return this.#adoptedByToken.get(known)!.reference;
+    }
+    const token = this.#nextToken++;
+    const [reference, generation] = this.#addon.adoptHandle(token, type);
+    if (reference < 0) {
+      throw new StagedFormError("", `the engine would not adopt a handle, outcome ${-reference}`);
+    }
+    this.#adoptedByToken.set(token, { object, reference, generation });
+    this.#tokenOfObject.set(object, token);
+    return reference;
+  }
+
+  /** The object a JavaScript consumer calls a mirrored capability through: one method per operation, each a call. */
+  #mirrorObject(entry: number, capability: string, offered: Uint8Array): object | undefined {
+    const contract = this.#contracts.get(capability);
+    if (contract === undefined) {
+      return undefined;
+    }
+    const methods: Record<string, unknown> = Object.create(null);
+    contract.description.operations.forEach((operation, index) => {
+      if (operation.returns === DescribedReturn.Status) {
+        methods[operation.name] = (inputs: Readonly<Record<string, unknown>> = {}) =>
+          offers(offered, index) ? this.#call(entry, contract.description, index, inputs) : Promise.reject(new OperationNotOfferedError(capability, operation.name));
+      } else {
+        methods[operation.name] = (answered: unknown) => {
+          if (answered !== null && typeof answered === "object" && this.#handleReference(answered) !== undefined) {
+            (answered as WireHandle).release();
+          }
+        };
+      }
+    });
+    return Object.freeze(methods);
+  }
+
+  #call(target: number, description: Description, operation: number, inputs: Readonly<Record<string, unknown>>): Promise<unknown> {
+    let staged: number;
+    try {
+      staged = this.#stage(description, operation, "inputs", inputs);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    const call = this.#addon.call(target, operation, staged);
+    if (call < 0) {
+      const name = description.operations[operation]!.name;
+      return Promise.reject(new DescribedCallError(name, Status.Refused, `the call could not be made, outcome ${-call}`, null));
+    }
+    return new Promise((resolve, reject) => this.#pending.set(call, { description, operation, resolve, reject }));
+  }
+
+  #dispatch(length: number): void {
+    if (length < 0) {
+      this.#growRecords(-length);
+      return;
+    }
+    let at = 0;
+    while (at + 8 <= length) {
+      const kind = this.#recordView.getUint32(at, true);
+      const size = this.#recordView.getUint32(at + 4, true);
+      this.#act(kind, new RecordReader(this.#recordBytes, this.#recordView, at + 8, at + size));
+      at += size;
+    }
+  }
+
+  #growRecords(needed: number): void {
+    this.#records = new ArrayBuffer(Math.max(needed, this.#records.byteLength * 2));
+    this.#recordBytes = new Uint8Array(this.#records);
+    this.#recordView = new DataView(this.#records);
+    this.#addon.setRecords(this.#records);
+  }
+
+  #act(kind: number, record: RecordReader): void {
+    switch (kind) {
+      case RecordKind.Answered:
+        this.#answered(record);
+        return;
+      case RecordKind.Serve:
+        this.#serve(record);
+        return;
+      case RecordKind.Release:
+        this.#release(record);
+        return;
+      case RecordKind.Mirror:
+        this.#mirror(record);
+        return;
+      case RecordKind.Withdrawn:
+        this.#listener.withdrawn?.(record.id());
+        return;
+      case RecordKind.LetGo:
+        this.#letGo(record.id(), record.id(), record.id());
+        return;
+      case RecordKind.Ended: {
+        const connection = record.id();
+        const why = record.u32();
+        const detail = record.text();
+        this.#addon.ended(connection);
+        this.#listener.ended?.(connection, why, detail);
+        return;
+      }
+      case RecordKind.ProviderIdle:
+        this.#idle(record.id());
+        return;
+      case RecordKind.Deadline:
+        this.#arm(record.u32() !== 0, record.i64());
+        return;
+      case RecordKind.Log: {
+        const level = record.u32();
+        this.#listener.log?.(level === LogLevel.Info ? "info" : "warning", record.text());
+        return;
+      }
+      case RecordKind.Connected:
+        this.#addon.connected(record.id());
+        return;
+      case RecordKind.Listed:
+        this.#listener.listed?.(record.id(), record.u32());
+        return;
+      case RecordKind.CancelsRan:
+        this.#listener.cancelsRan?.(record.id());
+        return;
+      default:
+    }
+  }
+
+  #answered(record: RecordReader): void {
+    const call = record.id();
+    const status = record.u32();
+    const pending = this.#pending.get(call);
+    if (pending === undefined) {
+      return;
+    }
+    this.#pending.delete(call);
+    const name = pending.description.operations[pending.operation]!.name;
+    try {
+      if (status === Status.Ok) {
+        for (let held = heldAnswerCount(pending.description, pending.operation); held > 0; held--) {
+          record.id();
+        }
+        const values = readStagedPart(pending.description, pending.operation, "answers", new StagedReader(record.bytes, record.at, record.end), this.#references);
+        pending.resolve(answerOf(pending.description, pending.operation, values));
+      } else if (status === Status.None) {
+        pending.resolve(none);
+      } else if (status === Status.Refused && record.at < record.end) {
+        const refusal = Object.values(readStagedPart(pending.description, pending.operation, "refusal", new StagedReader(record.bytes, record.at, record.end), this.#references))[0] as
+          | { detail?: string | null; fix?: string | null }
+          | undefined;
+        pending.reject(new DescribedCallError(name, status, refusal?.detail ?? null, refusal?.fix ?? null));
+      } else {
+        pending.reject(new DescribedCallError(name, status, null, null));
+      }
+    } catch (error) {
+      pending.reject(error);
+    }
+  }
+
+  #serve(record: RecordReader): void {
+    const call = record.id();
+    const token = record.id();
+    const capability = record.u32();
+    const operation = record.u32();
+    record.u32();
+    record.id();
+    const served = this.#providers.get(token)?.capabilities[capability];
+    if (served === undefined) {
+      this.#answer(call, undefined, 0, Status.Refused, undefined);
+      return;
+    }
+    const name = served.description.operations[operation]?.name ?? "";
+    let inputs: Record<string, unknown>;
+    try {
+      inputs = readStagedPart(served.description, operation, "inputs", new StagedReader(record.bytes, record.at, record.end), this.#references);
+    } catch (error) {
+      this.#answer(call, served.description, operation, Status.Malformed, { detail: (error as Error).message, fix: null });
+      return;
+    }
+    const method = served.implementation[name];
+    if (typeof method !== "function") {
+      this.#answer(call, served.description, operation, Status.Refused, { detail: `the provider does not offer ${name}`, fix: null });
+      return;
+    }
+    Promise.resolve()
+      .then(() => (method as (inputs: unknown) => unknown).call(served.implementation, inputs))
+      .then(
+        (answered) => {
+          if (answered === none) {
+            this.#answer(call, served.description, operation, Status.None, undefined);
+          } else {
+            this.#answerOk(call, served.description, operation, answered);
+          }
+        },
+        (error: unknown) => {
+          const described = error instanceof DescribedCallError;
+          const status = described ? error.status : Status.Refused;
+          this.#answer(call, served.description, operation, status === Status.Ok ? Status.Refused : status, {
+            detail: described ? error.detail : error instanceof Error ? error.message : String(error),
+            fix: described ? error.fix : null,
+          });
+        },
+      );
+  }
+
+  #answerOk(call: number, description: Description, operation: number, answered: unknown): void {
+    let staged: number;
+    try {
+      staged = this.#stage(description, operation, "answers", answerValues(description, operation, answered));
+    } catch (error) {
+      this.#answer(call, description, operation, Status.Refused, { detail: `the answer does not cross: ${(error as Error).message}`, fix: null });
+      return;
+    }
+    this.#addon.answer(call, Status.Ok, staged);
+  }
+
+  #answer(call: number, description: Description | undefined, operation: number, status: number, refusal: { detail: string | null; fix: string | null } | undefined): void {
+    let staged = 0;
+    if (description !== undefined && status === Status.Refused && refusal !== undefined) {
+      const parameter = partParameters(description, operation, "refusal")[0];
+      staged = parameter === undefined ? 0 : this.#stage(description, operation, "refusal", { [parameter.name]: refusal });
+    }
+    this.#addon.answer(call, status, staged);
+  }
+
+  #release(record: RecordReader): void {
+    const token = record.id();
+    record.id();
+    const capability = record.u32();
+    const operation = record.u32();
+    const released = record.id();
+    const served = this.#providers.get(token)?.capabilities[capability];
+    const adopted = this.#adoptedByToken.get(released);
+    const name = served?.description.operations[operation]?.name;
+    const release = name === undefined ? undefined : served?.implementation[name];
+    if (adopted !== undefined && typeof release === "function") {
+      try {
+        (release as (handle: object) => void).call(served!.implementation, adopted.object);
+      } catch (error) {
+        this.#listener.log?.("warning", `${name} threw: ${(error as Error).message}`);
+      }
+    }
+  }
+
+  #letGo(token: number, reference: number, generation: number): void {
+    const adopted = this.#adoptedByToken.get(token);
+    if (adopted !== undefined && adopted.reference === reference && adopted.generation === generation) {
+      this.#adoptedByToken.delete(token);
+      this.#tokenOfObject.delete(adopted.object);
+    }
+  }
+
+  #idle(provider: number): void {
+    const token = this.#providerIds.get(provider);
+    if (token === undefined) {
+      return;
+    }
+    this.#providerIds.delete(provider);
+    const served = this.#providers.get(token);
+    this.#providers.delete(token);
+    served?.idle?.();
+  }
+
+  #mirror(record: RecordReader): void {
+    const connection = record.id();
+    const id = record.id();
+    const importName = record.text();
+    const identity = record.text();
+    const count = record.u32();
+    const capabilities: { capability: string; implementation: object }[] = [];
+    for (let at = 0; at < count; at++) {
+      const entry = record.id();
+      const capability = record.text();
+      const operations = record.u32();
+      const offered = record.raw(Math.ceil(operations / 8));
+      const implementation = this.#mirrorObject(entry, capability, offered);
+      if (implementation !== undefined) {
+        capabilities.push({ capability, implementation });
+      }
+    }
+    if (this.#listener.mirror === undefined || capabilities.length === 0) {
+      this.mirrored(id, false);
+      return;
+    }
+    this.#listener.mirror({ id, connection, importName, identity, capabilities });
+  }
+
+  #arm(set: boolean, at: number): void {
+    clearTimeout(this.#deadline);
+    this.#deadline = undefined;
+    if (set && this.#open) {
+      this.#deadline = setTimeout(() => {
+        this.#deadline = undefined;
+        if (this.#open) {
+          this.#addon.advance();
+        }
+      }, Math.max(0, at - this.#module.now()));
+    }
+  }
+}
+
+/** A secret of `length` bytes from the system's secure source. */
+export function wireSecret(length = 32): Uint8Array {
+  return new Uint8Array(randomBytes(length));
+}
