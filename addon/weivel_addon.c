@@ -209,7 +209,7 @@ static weivel_standard_wire_engine_area loop_area(const addon *state, size_t sta
     memset(&area, 0, sizeof area);
     area.size = (uint32_t)sizeof area;
     area.in = state->staging;
-    area.in_capacity = state->staging_capacity;
+    area.in_capacity = staged <= state->staging_capacity ? staged : state->staging_capacity;
     area.in_length = staged;
     area.out = state->records;
     area.out_capacity = state->records_capacity;
@@ -300,14 +300,20 @@ static void tears_down(void *context) {
         state->stopped = 1;
         state->pumping->stop(state->pump);
     }
+    if (state->pump != NULL) {
+        state->pooling->stop(state->pool);
+        state->pumping->destroy(state->pump);
+        state->pooling->destroy(state->pool);
+        state->pump = NULL;
+        state->pool = NULL;
+        state->engine = NULL;
+    }
     if (state->wake_function != NULL) {
         napi_release_threadsafe_function(state->wake_function, napi_tsfn_abort);
         state->wake_function = NULL;
     }
-    if (state->pump == NULL) {
-        LOCK_FREE(state->closing_lock);
-        free(state);
-    }
+    LOCK_FREE(state->closing_lock);
+    free(state);
 }
 
 static int version_holds(const void *table, uint32_t size) {
@@ -609,7 +615,8 @@ static void closes_ended(weivel_standard_wire_pool_job *pooled) {
  * ended(connection): closes the transport of a connection whose ENDED record was drained.
  *
  * @implNote Joining a connection's threads may wait for a call one of them makes into a C provider, which may wait in
- * turn for a SERVE only this loop runs, so the join is a job on the pool and the loop never waits for it.
+ * turn for a SERVE only this loop runs, so the join is a job on the pool and the loop never waits for it; one the pool
+ * cannot take is left to close or the environment's teardown, where stopping the pump joins every connection.
  */
 static napi_value ended(napi_env env, napi_callback_info info) {
     napi_value argument;
@@ -620,7 +627,6 @@ static napi_value ended(napi_env env, napi_callback_info info) {
     }
     job = calloc(1, sizeof *job);
     if (job == NULL) {
-        state->pumping->ended(state->pump, id_from(env, argument));
         return undefined_of(env);
     }
     job->pooled.run = closes_ended;
@@ -628,7 +634,6 @@ static napi_value ended(napi_env env, napi_callback_info info) {
     job->connection = id_from(env, argument);
     if (!state->pooling->submit(state->pool, &job->pooled, WEIVEL_STANDARD_WIRE_POOL_RELEASE)) {
         free(job);
-        state->pumping->ended(state->pump, id_from(env, argument));
     }
     return undefined_of(env);
 }
@@ -816,6 +821,9 @@ static napi_value stand_in(napi_env env, napi_callback_info info) {
 /**
  * close(): stops the pump, runs every job the pool took, and destroys both, once every provider was withdrawn and
  * every mirror forgotten.
+ *
+ * @implNote Stopping the pool on the loop is safe once the pump has stopped: every connection has ended, so a pool job
+ * calling a stand-in is answered refused at once and none can wait for a SERVE this loop would run.
  */
 static napi_value close_wire(napi_env env, napi_callback_info info) {
     addon *state;
