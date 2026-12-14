@@ -86,7 +86,9 @@ is lent across until the other side releases it, when the release of that operat
 The event loop is the engine's one drain thread and is marked as its event loop; every connection is read and
 written by the standard's pump on threads of its own, and every call the engine runs in C (a C provider's operation,
 a release, a transport's end) runs on the standard's pool, so a C caller on the loop may wait for its answer (records
-spec, section 10.7). The run's end keeps rev 48's and rev 59's order: every provider withdrawn, the exports'
+spec, section 10.7): a call a provider's handler makes, after any await within that handler, names the SERVE it
+answers, so it carries that call's cause, and a call nested in a C caller's wait on the loop is refused at once
+rather than waiting for the loop it holds. The run's end keeps rev 48's and rev 59's order: every provider withdrawn, the exports'
 connections ended and each one's drop's cancels awaited, then the plugins released, then every withdrawn provider
 awaited idle, then each import ended and every mirror forgotten and released, and the wire closed while the libraries
 whose contracts it took are still loaded. What does not cross yet: a definition or a description in a value (a

@@ -679,17 +679,20 @@ static napi_value accepted(napi_env env, napi_callback_info info) {
     return array;
 }
 
-/** call(target, operation, stagedLength): the call's id, or the outcome negated. One crossing. */
+/**
+ * call(target, operation, stagedLength, within): the call's id, or the outcome negated. One crossing. `within` is the
+ * SERVE whose handler makes the call, 0 for none, so it carries that SERVE's cause (spec 10.7).
+ */
 static napi_value call(napi_env env, napi_callback_info info) {
-    napi_value arguments[3];
+    napi_value arguments[4];
     addon *state;
     weivel_standard_wire_engine_area area;
     uint64_t made = 0;
     weivel_standard_wire_engine_outcome outcome;
-    arguments_of(env, info, arguments, 3, &state);
+    arguments_of(env, info, arguments, 4, &state);
     area = loop_area(state, (size_t)number_from(env, arguments[2]));
     outcome = state->api->call(state->engine, &area, id_from(env, arguments[0]), (uint32_t)number_from(env, arguments[1]),
-                               &made);
+                               id_from(env, arguments[3]), &made);
     return number_of(env, outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE ? (double)made : -(double)outcome);
 }
 

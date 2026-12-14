@@ -1,6 +1,7 @@
 Tests of the host program, in process and as a child process, and the helpers that bundle, run and stop a child on each platform.
 
 <!-- generated: source-children -->
+- [b2-peer.ts](../../../../test/program/b2-peer.ts) - the peer of the 10.7 test, a program whose provider calls back into the program calling it
 - [child.ts](../../../../test/program/child.ts) - a relocated bundle of the program, a child run of it, its stop request, and killing every child left
 - [console-relay.ts](../../../../test/program/console-relay.ts) - on Windows, a child run in a console of its own that is sent CTRL_BREAK_EVENT
 - [events.test.ts](../../../../test/program/events.test.ts) - the run's events: offered typed to a plugin declaring any, closed, forgotten, and the wake against a due tick

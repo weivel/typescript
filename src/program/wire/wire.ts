@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Status } from "../../core/constants.js";
 import { DescribedKind, DescribedReturn } from "../../host/description/layout.js";
 import { DescribedCallError, none, OperationNotOfferedError } from "../../host/description/outcome.js";
@@ -106,6 +107,14 @@ export class Wire {
   readonly #providerIds = new Map<number, number>();
   readonly #adoptedByToken = new Map<number, Adopted>();
   readonly #tokenOfObject = new Map<object, number>();
+  /**
+   * The SERVE whose handler is running, so a call it makes carries that SERVE's cause (spec 10.7, rev 63).
+   *
+   * @implNote An async context rather than a variable set around the handler: a handler awaits, and a call it makes
+   * after an await must still name its SERVE, while a call another handler makes meanwhile must not. A call the
+   * handler leaves behind after it answered names a SERVE already answered, which the engine treats as none.
+   */
+  readonly #serving = new AsyncLocalStorage<number>();
   readonly #handles = new Map<number, WireHandle>();
   /** The connection each held handle came over, so its end forgets them; the answer being read names it. */
   readonly #handleConnections = new Map<number, number>();
@@ -353,7 +362,7 @@ export class Wire {
     } catch (error) {
       return Promise.reject(error);
     }
-    const call = this.#addon.call(target, operation, staged);
+    const call = this.#addon.call(target, operation, staged, this.#serving.getStore() ?? 0);
     if (call < 0) {
       const name = description.operations[operation]!.name;
       return Promise.reject(new DescribedCallError(name, Status.Refused, `the call could not be made, outcome ${-call}`, null));
@@ -503,8 +512,8 @@ export class Wire {
       this.#answer(call, served.description, operation, Status.Refused, { detail: `the provider does not offer ${name}`, fix: null });
       return;
     }
-    Promise.resolve()
-      .then(() => (method as (inputs: unknown) => unknown).call(served.implementation, inputs))
+    this.#serving
+      .run(call, () => Promise.resolve().then(() => (method as (inputs: unknown) => unknown).call(served.implementation, inputs)))
       .then(
         (answered) => {
           if (answered === none) {
