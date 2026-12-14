@@ -40,6 +40,7 @@ interface Contract {
 interface PendingCall {
   readonly description: Description;
   readonly operation: number;
+  readonly connection: number;
   resolve(value: unknown): void;
   reject(error: unknown): void;
 }
@@ -106,6 +107,9 @@ export class Wire {
   readonly #adoptedByToken = new Map<number, Adopted>();
   readonly #tokenOfObject = new Map<object, number>();
   readonly #handles = new Map<number, WireHandle>();
+  /** The connection each held handle came over, so its end forgets them; the answer being read names it. */
+  readonly #handleConnections = new Map<number, number>();
+  #readingConnection = 0;
   readonly #staging: StagedWriter;
   #records: ArrayBuffer;
   #recordBytes: Uint8Array;
@@ -146,6 +150,7 @@ export class Wire {
 
   /** Registers an export and listens at its endpoint; the export's id, or the refusal's detail. */
   listen(capabilities: readonly string[], endpoint: string, secret: Uint8Array): number | string {
+    this.#addon.advance();
     const exportId = this.#addon.exportCapabilities(capabilities, endpoint, secret);
     if (exportId < 0) {
       return `the engine refused the export, outcome ${-exportId}`;
@@ -155,6 +160,7 @@ export class Wire {
 
   /** Connects an import; its connection's id, or the refusal's detail. */
   connect(endpoint: string, secret: Uint8Array): number | string {
+    this.#addon.advance();
     return this.#addon.connect(endpoint, secret);
   }
 
@@ -199,6 +205,7 @@ export class Wire {
   /** Withdraws a provider: what resolves once every call into it returned and everything it answered was released. */
   withdraw(provider: number): Promise<void> {
     const token = this.#providerIds.get(provider);
+    this.#addon.advance();
     if (token === undefined || this.#addon.withdraw(provider) !== EngineOutcome.Done) {
       return Promise.resolve();
     }
@@ -222,6 +229,11 @@ export class Wire {
     clearTimeout(this.#deadline);
     clearInterval(this.#alive);
     this.#addon.close();
+    const pending = [...this.#pending.values()];
+    this.#pending.clear();
+    for (const call of pending) {
+      call.reject(new DescribedCallError(call.description.operations[call.operation]!.name, Status.Refused, "the wire closed before the call was answered", null));
+    }
   }
 
   #stage(description: Description, operation: number, part: StagedPart, values: Readonly<Record<string, unknown>>): number {
@@ -260,6 +272,16 @@ export class Wire {
     return undefined;
   }
 
+  /** Forgets the handles an ended connection answered: the engine released them across with the connection. */
+  #forgetHandlesOf(connection: number): void {
+    for (const [reference, over] of this.#handleConnections) {
+      if (over === connection) {
+        this.#handleConnections.delete(reference);
+        this.#handles.delete(reference);
+      }
+    }
+  }
+
   #handleOf(reference: number): WireHandle {
     const known = this.#handles.get(reference);
     if (known !== undefined) {
@@ -268,12 +290,14 @@ export class Wire {
     const handle: WireHandle = Object.freeze({
       reference,
       release: () => {
+        this.#handleConnections.delete(reference);
         if (this.#handles.delete(reference)) {
           this.#addon.release(reference);
         }
       },
     });
     this.#handles.set(reference, handle);
+    this.#handleConnections.set(reference, this.#readingConnection);
     return handle;
   }
 
@@ -293,7 +317,7 @@ export class Wire {
   }
 
   /** The object a JavaScript consumer calls a mirrored capability through: one method per operation, each a call. */
-  #mirrorObject(entry: number, capability: string, offered: Uint8Array): object | undefined {
+  #mirrorObject(entry: number, capability: string, offered: Uint8Array, connection: number): object | undefined {
     const contract = this.#contracts.get(capability);
     if (contract === undefined) {
       return undefined;
@@ -302,7 +326,7 @@ export class Wire {
     contract.description.operations.forEach((operation, index) => {
       if (operation.returns === DescribedReturn.Status) {
         methods[operation.name] = (inputs: Readonly<Record<string, unknown>> = {}) =>
-          offers(offered, index) ? this.#call(entry, contract.description, index, inputs) : Promise.reject(new OperationNotOfferedError(capability, operation.name));
+          offers(offered, index) ? this.#call(entry, contract.description, index, inputs, connection) : Promise.reject(new OperationNotOfferedError(capability, operation.name));
       } else {
         methods[operation.name] = (answered: unknown) => {
           if (answered !== null && typeof answered === "object" && this.#handleReference(answered) !== undefined) {
@@ -314,7 +338,7 @@ export class Wire {
     return Object.freeze(methods);
   }
 
-  #call(target: number, description: Description, operation: number, inputs: Readonly<Record<string, unknown>>): Promise<unknown> {
+  #call(target: number, description: Description, operation: number, inputs: Readonly<Record<string, unknown>>, connection: number): Promise<unknown> {
     let staged: number;
     try {
       staged = this.#stage(description, operation, "inputs", inputs);
@@ -326,7 +350,7 @@ export class Wire {
       const name = description.operations[operation]!.name;
       return Promise.reject(new DescribedCallError(name, Status.Refused, `the call could not be made, outcome ${-call}`, null));
     }
-    return new Promise((resolve, reject) => this.#pending.set(call, { description, operation, resolve, reject }));
+    return new Promise((resolve, reject) => this.#pending.set(call, { description, operation, connection, resolve, reject }));
   }
 
   #dispatch(length: number): void {
@@ -335,11 +359,22 @@ export class Wire {
       return;
     }
     let at = 0;
+    let thrown: { error: unknown } | undefined;
     while (at + 8 <= length) {
       const kind = this.#recordView.getUint32(at, true);
       const size = this.#recordView.getUint32(at + 4, true);
-      this.#act(kind, new RecordReader(this.#recordBytes, this.#recordView, at + 8, at + size));
+      try {
+        this.#act(kind, new RecordReader(this.#recordBytes, this.#recordView, at + 8, at + size));
+      } catch (error) {
+        thrown ??= { error };
+      }
       at += size;
+    }
+    if (thrown !== undefined) {
+      const { error } = thrown;
+      setImmediate(() => {
+        throw error;
+      });
     }
   }
 
@@ -375,6 +410,7 @@ export class Wire {
         const why = record.u32();
         const detail = record.text();
         this.#addon.ended(connection);
+        this.#forgetHandlesOf(connection);
         this.#listener.ended?.(connection, why, detail);
         return;
       }
@@ -411,6 +447,7 @@ export class Wire {
     }
     this.#pending.delete(call);
     const name = pending.description.operations[pending.operation]!.name;
+    this.#readingConnection = pending.connection;
     try {
       if (status === Status.Ok) {
         for (let held = heldAnswerCount(pending.description, pending.operation); held > 0; held--) {
@@ -487,16 +524,35 @@ export class Wire {
       this.#answer(call, description, operation, Status.Refused, { detail: `the answer does not cross: ${(error as Error).message}`, fix: null });
       return;
     }
-    this.#addon.answer(call, Status.Ok, staged);
+    if (this.#addon.answer(call, Status.Ok, staged) !== EngineOutcome.Done) {
+      this.#answer(call, description, operation, Status.Refused, { detail: "the engine refused the answer", fix: null });
+    }
   }
 
-  #answer(call: number, description: Description | undefined, operation: number, status: number, refusal: { detail: string | null; fix: string | null } | undefined): void {
+  /**
+   * Answers a SERVE; one the engine does not take is answered REFUSED instead, once, so its caller is never left
+   * waiting and its provider can become idle.
+   */
+  #answer(
+    call: number,
+    description: Description | undefined,
+    operation: number,
+    status: number,
+    refusal: { detail: string | null; fix: string | null } | undefined,
+    retried = false,
+  ): void {
     let staged = 0;
     if (description !== undefined && status === Status.Refused && refusal !== undefined) {
       const parameter = partParameters(description, operation, "refusal")[0];
-      staged = parameter === undefined ? 0 : this.#stage(description, operation, "refusal", { [parameter.name]: refusal });
+      try {
+        staged = parameter === undefined ? 0 : this.#stage(description, operation, "refusal", { [parameter.name]: refusal });
+      } catch {
+        staged = parameter === undefined ? 0 : this.#stage(description, operation, "refusal", { [parameter.name]: { detail: "the refusal does not cross", fix: null } });
+      }
     }
-    this.#addon.answer(call, status, staged);
+    if (this.#addon.answer(call, status, staged) !== EngineOutcome.Done && !retried) {
+      this.#answer(call, description, operation, Status.Refused, { detail: "the engine refused the answer", fix: null }, true);
+    }
   }
 
   #release(record: RecordReader): void {
@@ -549,7 +605,7 @@ export class Wire {
       const capability = record.text();
       const operations = record.u32();
       const offered = record.raw(Math.ceil(operations / 8));
-      const implementation = this.#mirrorObject(entry, capability, offered);
+      const implementation = this.#mirrorObject(entry, capability, offered, connection);
       if (implementation !== undefined) {
         capabilities.push({ capability, implementation });
       }

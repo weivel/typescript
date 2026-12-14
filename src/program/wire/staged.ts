@@ -205,17 +205,30 @@ function wideNumber(value: bigint, signed: boolean): number | bigint {
   return read <= BigInt(Number.MAX_SAFE_INTEGER) && read >= BigInt(Number.MIN_SAFE_INTEGER) ? Number(read) : read;
 }
 
-function wideFrom(value: unknown, path: string): bigint {
+function wideFrom(value: unknown, signed: boolean, path: string): bigint {
+  let wide: bigint;
   if (typeof value === "bigint") {
-    return value;
-  }
-  if (typeof value === "number" && Number.isSafeInteger(value)) {
-    return BigInt(value);
-  }
-  if (value === undefined) {
+    wide = value;
+  } else if (typeof value === "number" && Number.isSafeInteger(value)) {
+    wide = BigInt(value);
+  } else if (value === undefined) {
     return 0n;
+  } else {
+    throw new StagedFormError(path, "a 64-bit integer must be a safe integer or a bigint");
   }
-  throw new StagedFormError(path, "a 64-bit integer must be a safe integer or a bigint");
+  const [lowest, highest] = signed ? [-(2n ** 63n), 2n ** 63n - 1n] : [0n, 2n ** 64n - 1n];
+  if (wide < lowest || wide > highest) {
+    throw new StagedFormError(path, `${wide} lies outside the ${signed ? "signed" : "unsigned"} 64-bit range`);
+  }
+  return wide;
+}
+
+function u32From(value: unknown, path: string): number {
+  const number = numberFrom(value, path);
+  if (!Number.isInteger(number) || number < 0 || number > 0xffffffff) {
+    throw new StagedFormError(path, `${number} is no whole number from 0 to 4294967295`);
+  }
+  return number;
 }
 
 function numberFrom(value: unknown, path: string): number {
@@ -254,6 +267,9 @@ class PartWriter {
     if (typeof value !== "string") {
       throw new StagedFormError(path, "a text was expected");
     }
+    if (value.includes("\0")) {
+      throw new StagedFormError(path, "a text holds a NUL");
+    }
     const bytes = textEncoder.encode(value);
     this.out.u32(bytes.length);
     this.out.raw(bytes);
@@ -262,12 +278,14 @@ class PartWriter {
   #scalar(kind: number, value: unknown, path: string): void {
     switch (kind) {
       case DescribedKind.U32:
-        this.out.u32(numberFrom(value, path) >>> 0);
+        this.out.u32(u32From(value, path));
         return;
       case DescribedKind.U64:
-      case DescribedKind.I64:
       case DescribedKind.Size:
-        this.out.u64(wideFrom(value, path));
+        this.out.u64(wideFrom(value, false, path));
+        return;
+      case DescribedKind.I64:
+        this.out.u64(wideFrom(value, true, path));
         return;
       case DescribedKind.F64:
         this.out.f64(numberFrom(value, path));
