@@ -255,5 +255,19 @@ describe("a wire's life", () => {
     }
     expect(counts[4]! - counts[1]!).toBeLessThanOrEqual(2);
   }, 120_000);
+
+  it("survives a worker that alone loaded the addon ending while its teardown still runs", async () => {
+    const bundles = join(import.meta.dirname, "..", "..", "build", "tests");
+    const workerBundle = join(bundles, "wire-worker.mjs");
+    const mainBundle = join(bundles, "worker-only.mjs");
+    for (const [entry, outfile] of [["wire-worker.ts", workerBundle], ["worker-only.ts", mainBundle]] as const) {
+      await build({ entryPoints: [join(import.meta.dirname, entry)], outfile, bundle: true, format: "esm", platform: "node", target: "node22", external: ["koffi"], logLevel: "silent" });
+    }
+    const child = spawn(process.execPath, [mainBundle, workerBundle, standardLibraryPath, defaultWireAddonPath(), probeContract.library], { stdio: ["ignore", "pipe", "inherit"] });
+    let printed = "";
+    child.stdout!.on("data", (chunk: Buffer) => (printed += chunk.toString()));
+    const code = await new Promise<number | null>((resolve) => child.once("exit", resolve));
+    expect({ code, printed: printed.includes("ended") }).toEqual({ code: 0, printed: true });
+  }, 120_000);
 });
 

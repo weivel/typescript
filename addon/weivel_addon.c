@@ -29,6 +29,7 @@ typedef SRWLOCK addon_lock;
 #define LOCK_GIVE(lock) ReleaseSRWLockExclusive(&(lock))
 #define LOCK_FREE(lock) ((void)0)
 #else
+#include <dlfcn.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <time.h>
@@ -57,6 +58,9 @@ typedef struct addon {
     addon_lock closing_lock;
     int closing;
     int stopped;
+    /** Synchronous C calls entered with a SERVE and not yet left, so a close made inside one waits to destroy. */
+    uint32_t entered;
+    int destroy_waits;
     uint8_t *staging;
     size_t staging_capacity;
     napi_ref staging_buffer;
@@ -86,6 +90,31 @@ static int64_t now_milliseconds(void) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (int64_t)now.tv_sec * 1000 + (int64_t)now.tv_nsec / 1000000;
+#endif
+}
+
+/**
+ * Keeps the addon loaded for the rest of the process, so a detached thread finishing a teardown never runs in an
+ * unloaded addon: Node unloads it when the last environment that loaded it, a worker's, ends.
+ */
+static void pins_the_addon(void) {
+    static int pinned;
+    if (pinned) {
+        return;
+    }
+#ifdef _WIN32
+    {
+        HMODULE module;
+        pinned = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                                    (LPCWSTR)(void *)pins_the_addon, &module) != 0;
+    }
+#else
+    {
+        Dl_info found;
+        if (dladdr((void *)pins_the_addon, &found) != 0 && found.dli_fname != NULL) {
+            pinned = dlopen(found.dli_fname, RTLD_NOW | RTLD_NODELETE) != NULL;
+        }
+    }
 #endif
 }
 
@@ -386,6 +415,7 @@ static napi_value throws(napi_env env, const char *message) {
 }
 
 static napi_value wire_object(napi_env env, addon *state);
+static void destroys_closed(addon *state);
 
 /**
  * open(engineTable, pumpTable, poolTable, refusalRelease, staging, records, onRecords, withdrawalMilliseconds?): a
@@ -402,6 +432,7 @@ static napi_value open_wire(napi_env env, napi_callback_info info) {
     if (given < 7) {
         return throws(env, "open takes seven arguments");
     }
+    pins_the_addon();
     state = calloc(1, sizeof *state);
     if (state == NULL) {
         return throws(env, "out of memory");
@@ -867,6 +898,7 @@ static napi_value enter_serve(napi_env env, napi_callback_info info) {
         return NULL;
     }
     state->api->enter_serve(state->engine, id_from(env, argument), &previous);
+    state->entered++;
     napi_create_bigint_uint64(env, previous, &previous_value);
     return previous_value;
 }
@@ -876,11 +908,15 @@ static napi_value leave_serve(napi_env env, napi_callback_info info) {
     addon *state;
     uint64_t previous = 0;
     bool lossless = true;
-    if (arguments_of(env, info, &argument, 1, &state) < 1 || !is_running(env, state)) {
-        return NULL;
+    if (arguments_of(env, info, &argument, 1, &state) < 1 || state->engine == NULL || state->entered == 0) {
+        return undefined_of(env);
     }
     napi_get_value_bigint_uint64(env, argument, &previous, &lossless);
     state->api->leave_serve(state->engine, previous);
+    if (--state->entered == 0 && state->destroy_waits) {
+        state->destroy_waits = 0;
+        destroys_closed(state);
+    }
     return undefined_of(env);
 }
 
@@ -916,6 +952,15 @@ static napi_value stand_in(napi_env env, napi_callback_info info) {
     return address_of(env, definition);
 }
 
+/** Destroys a stopped wire's pump, engine and pool. */
+static void destroys_closed(addon *state) {
+    state->pumping->destroy(state->pump);
+    state->pooling->destroy(state->pool);
+    state->pump = NULL;
+    state->pool = NULL;
+    state->engine = NULL;
+}
+
 /**
  * close(): stops the pump, runs every job the pool took, and destroys both, once every provider was withdrawn and
  * every mirror forgotten.
@@ -936,14 +981,14 @@ static napi_value close_wire(napi_env env, napi_callback_info info) {
     state->pooling->stop(state->pool);
     state->api->mark_thread(state->engine, 0);
     stops_waking(state);
-    state->pumping->destroy(state->pump);
-    state->pooling->destroy(state->pool);
-    state->pump = NULL;
-    state->pool = NULL;
-    state->engine = NULL;
     if (state->wake_function != NULL) {
         napi_release_threadsafe_function(state->wake_function, napi_tsfn_abort);
         state->wake_function = NULL;
+    }
+    if (state->entered > 0) {
+        state->destroy_waits = 1;
+    } else {
+        destroys_closed(state);
     }
     return undefined_of(env);
 }
@@ -1088,6 +1133,7 @@ static napi_value blocking_pool_of(napi_env env, napi_callback_info info) {
         return throws(env, "blockingPool takes the pool's table and the standard's calls invoke");
     }
     LOCK_INIT(owner->closing_lock);
+    pins_the_addon();
     owner->pooling = address_from(env, arguments[0]);
     owner->invoke = (calls_invoke_function)(uintptr_t)address_from(env, arguments[1]);
     memset(&options, 0, sizeof options);
