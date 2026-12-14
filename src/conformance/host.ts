@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Logger } from "../context/index.js";
 import { runHost } from "../program/index.js";
 import { consumedServiceIdsOf, hostVectorEntrySource, hostVectorManifest, type HostVectorPlugin } from "./host-plugins.js";
@@ -35,6 +36,8 @@ export interface HostWitness {
   readonly id: string;
   readonly record: readonly string[];
   readonly exit: number;
+  /** The exporting program's, for a vector with an `exporter`. */
+  readonly exporter?: { readonly record: readonly string[]; readonly exit: number };
 }
 
 interface StubPlugin {
@@ -54,6 +57,8 @@ interface HostGiven {
   readonly plugins: readonly HostVectorPlugin[];
   readonly arguments?: readonly string[];
   readonly stopAfter?: string;
+  /** The program exporting what this one imports, run first (`docs/vectors/layer/host.md`, "Calls between programs"). */
+  readonly exporter?: HostGiven & { readonly readyAfter: string };
 }
 
 /** A null logger: a vector judges the record, and what the program logs on the way is not part of it. */
@@ -107,6 +112,7 @@ function layOut(given: HostGiven, directory: string, stubHostLibraryPath: string
         Object.keys(realised.provides ?? {}),
         Object.keys(realised.implements ?? {}),
         realised.events,
+        realised.relay,
       );
       writeFile(join(directory, stub.manifest), JSON.stringify(manifest));
     }
@@ -196,6 +202,68 @@ async function drive(given: HostGiven, directory: string, run: HostProgramRun): 
   return withinTheBound(running, "its stop request");
 }
 
+/** The endpoint of this platform the suite writes for the vector's endpoint `name`, unique to the run. */
+function endpointOf(name: string, socketDirectory: string, unique: string): string {
+  return process.platform === "win32" ? `\\\\.\\pipe\\weivel-kit-${unique}-${name}` : join(socketDirectory, name);
+}
+
+/** The stub-host file with each export's and import's endpoint name replaced by its platform endpoint. */
+function withEndpoints(stubHost: HostGiven["stubHost"], endpoint: (name: string) => string): HostGiven["stubHost"] {
+  const replaced = (planned: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> => ({ ...planned, endpoint: endpoint(planned.endpoint as string) });
+  const exports = stubHost.exports as readonly Readonly<Record<string, unknown>>[] | undefined;
+  const imports = stubHost.imports as readonly Readonly<Record<string, unknown>>[] | undefined;
+  return {
+    ...stubHost,
+    ...(exports === undefined ? {} : { exports: exports.map(replaced) }),
+    ...(imports === undefined ? {} : { imports: imports.map(replaced) }),
+  };
+}
+
+/** A copy of the stub-host directory, so an exporter in the same process loads a `stub-host` of its own. */
+function stubHostCopy(stubHostLibraryPath: string, into: string): string {
+  cpSync(dirname(stubHostLibraryPath), into, { recursive: true });
+  return join(into, basename(stubHostLibraryPath));
+}
+
+/**
+ * Runs the exporter first and the witnessed program once the exporter's record holds `readyAfter`, then stops the
+ * exporter at its own `stopAfter` line or once the witnessed program ended, and waits for it to end.
+ */
+async function driveBeside(
+  given: HostGiven,
+  exporter: NonNullable<HostGiven["exporter"]>,
+  directory: string,
+  exporterDirectory: string,
+  run: HostProgramRun,
+  exporterRun: HostProgramRun,
+): Promise<{ exit: number; exporterExit: number }> {
+  const stopRequest = new AbortController();
+  const startedAt = Date.now();
+  const state = { ended: false };
+  const exporting = exporterRun([exporterDirectory, ...(exporter.arguments ?? [])], stopRequest.signal).finally(() => {
+    state.ended = true;
+  });
+  exporting.catch(() => undefined);
+  try {
+    await awaitLine(exporterDirectory, exporter.readyAfter, state, startedAt);
+    const witnessed = drive(given, directory, run);
+    witnessed.catch(() => undefined);
+    if (exporter.stopAfter !== undefined) {
+      await awaitLine(exporterDirectory, exporter.stopAfter, state, startedAt);
+      sendStop(stopRequest, exporterDirectory);
+      const exit = await witnessed;
+      return { exit, exporterExit: await withinTheBound(exporting, "its stop request") };
+    }
+    const exit = await witnessed;
+    sendStop(stopRequest, exporterDirectory);
+    return { exit, exporterExit: await withinTheBound(exporting, "its stop request") };
+  } catch (error) {
+    stopRequest.abort();
+    await exporting.catch(() => undefined);
+    throw error;
+  }
+}
+
 /**
  * Runs a `host` vector as the kit's `docs/vectors/layer/host.md` says: lays its plugins and `stub-host.json` out in a
  * fresh directory, runs the program over it, sends the stop request once the record holds `stopAfter`, and answers the
@@ -209,11 +277,33 @@ export async function witnessHostVector(vector: LayerVector, options: HostVector
   }
   const given = vector.given as unknown as HostGiven;
   const directory = mkdtempSync(join(tmpdir(), "weivel-host-vector-"));
+  const exporter = given.exporter;
+  if (exporter === undefined) {
+    try {
+      layOut(given, directory, options.stubHostLibraryPath);
+      const exit = await drive(given, directory, options.run ?? inProcessRun(options));
+      return { id: vector.id, record: recordLines(directory), exit };
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+  const exporterDirectory = mkdtempSync(join(tmpdir(), "weivel-host-exporter-"));
+  const socketDirectory = process.platform === "win32" ? "" : mkdtempSync("/tmp/weivel-kit-");
+  const unique = randomBytes(6).toString("hex");
+  const endpoint = (name: string): string => endpointOf(name, socketDirectory, unique);
   try {
-    layOut(given, directory, options.stubHostLibraryPath);
-    const exit = await drive(given, directory, options.run ?? inProcessRun(options));
-    return { id: vector.id, record: recordLines(directory), exit };
+    const exporterStubHost = options.run === undefined ? stubHostCopy(options.stubHostLibraryPath, mkdtempSync(join(tmpdir(), "weivel-stub-host-"))) : options.stubHostLibraryPath;
+    layOut({ ...given, stubHost: withEndpoints(given.stubHost, endpoint) }, directory, options.stubHostLibraryPath);
+    layOut({ ...exporter, stubHost: withEndpoints(exporter.stubHost, endpoint) }, exporterDirectory, exporterStubHost);
+    const run = options.run ?? inProcessRun(options);
+    const exporterRun = options.run ?? inProcessRun({ ...options, stubHostLibraryPath: exporterStubHost });
+    const { exit, exporterExit } = await driveBeside(given, exporter, directory, exporterDirectory, run, exporterRun);
+    return { id: vector.id, record: recordLines(directory), exit, exporter: { record: recordLines(exporterDirectory), exit: exporterExit } };
   } finally {
     rmSync(directory, { recursive: true, force: true });
+    rmSync(exporterDirectory, { recursive: true, force: true });
+    if (socketDirectory !== "") {
+      rmSync(socketDirectory, { recursive: true, force: true });
+    }
   }
 }
