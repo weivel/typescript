@@ -14,6 +14,7 @@ export {
   bindDefinition,
   bindDefinitionSynchronously,
   blockingOperationsOf,
+  type BlockingCalls,
   boundDefinitionOf,
   type BoundDefinition,
   type SynchronousBoundDefinition,

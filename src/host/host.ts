@@ -387,7 +387,7 @@ export class Host {
     refuseMisdeclared(declaration);
     const withheld = new Set(options.withheld ?? []);
     this.#refuseHeldIds(declaration, withheld);
-    const bound = bindLibrary(libraryPath, declaration, () => this.#openBinaries.delete(bound), this.#options.descriptionCheck);
+    const bound = bindLibrary(libraryPath, declaration, () => this.#openBinaries.delete(bound), this.#options.descriptionCheck, this.#options.blockingCalls);
     this.#openBinaries.add(bound);
     const unregisters: (() => void)[] = [];
     const ids = [...bound.services.keys(), ...bound.definitions.keys()].filter((id) => !withheld.has(id));

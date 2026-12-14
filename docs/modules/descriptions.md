@@ -96,7 +96,10 @@ beside a count of 0, and beside a count above 0 is the provider's fault and reje
   operation still answers a promise.
 - An operation its description does not mark blocking runs on the calling thread when the method is called; the
   promise is the method's shape, not a worker. An operation it marks blocking (its `blocking` list, as the
-  standard's `docs/descriptions.md` states) runs on koffi's worker thread, so the event loop stays free while the C
+  standard's `docs/descriptions.md` states) runs on the standard's pool through `weivel_standard_calls_invoke`,
+  never on libuv's thread pool, when the host was given `blockingCalls` (the host program gives it whenever the wire's
+  addon lies beside it) and every parameter after the context is a scalar, an answer or a refusal; otherwise it runs
+  on koffi's worker thread; either way the event loop stays free while the C
   function waits, and its blocks are allocated per call, since such calls may
   overlap; `blockingOperationsOf(bound)` names those operations. A holding outlives the unload, so a bound method
   stays callable until the binary closes, and rejects with a `LibraryUnloadedError` from then on; a blocking call

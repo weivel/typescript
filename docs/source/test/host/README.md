@@ -14,6 +14,7 @@ Tests of the `host` module against the real core, the standard and their test li
 - [description-enums.test.ts](../../../../test/host/description-enums.test.ts) - the enums a bound definition and a published contract answer, by the names their headers spell
 - [description-handed-in.test.ts](../../../../test/host/description-handed-in.test.ts) - a definition handed in as an input: called back, answered, and freed with its handle or its refusal
 - [description-limits.test.ts](../../../../test/host/description-limits.test.ts) - the depth limit, reached on any stack
+- [description-pool.test.ts](../../../../test/host/description-pool.test.ts) - a blocking operation on the standard's pool, answering while libuv's pool is busy
 - [description-unload.test.ts](../../../../test/host/description-unload.test.ts) - unloading a library while a blocking call runs in it
 - [description.test.ts](../../../../test/host/description.test.ts) - a described definition loaded through the host and called
 - [host.test.ts](../../../../test/host/host.test.ts) - registration, plugins the standard discovers, and activation in the core's order

@@ -50,12 +50,30 @@ export interface OperationTarget {
   readonly isOpen: () => boolean;
   /** Whether the binary is still mapped, so a provider's release may still be called. */
   readonly canRelease: () => boolean;
+  /**
+   * Calls operation `operation` of the definition on the standard's pool, handed one pointer per parameter after the
+   * context at `argumentsAddress`, answering the status it returned; absent where no pool was given.
+   */
+  readonly poolCall?: (operation: number, argumentsAddress: bigint) => Promise<number>;
 }
 
 /** How large a block an answer or a refusal is handed, and the size its leading `size` is set to, if it has one. */
 interface BlockShape {
   readonly byteSize: number;
   readonly leadingSize: number | undefined;
+}
+
+/** Writes a scalar input into its slot as C passes it. */
+function writeScalarSlot(view: DataView, at: number, kind: number, value: number | bigint): void {
+  if (kind === DescribedKind.U32) {
+    view.setUint32(at, Number(value), true);
+  } else if (kind === DescribedKind.F64) {
+    view.setFloat64(at, Number(value), true);
+  } else if (kind === DescribedKind.I64) {
+    view.setBigInt64(at, BigInt(value), true);
+  } else {
+    view.setBigUint64(at, BigInt(value), true);
+  }
 }
 
 /** A block an operation hands its provider as an answer or a refusal, emptied before the call, its leading size set. */
@@ -125,6 +143,8 @@ export type OperationInput = Readonly<Record<string, unknown>>;
 /** How an operation is called: on the calling thread, or on koffi's worker thread for one its description marks blocking. */
 export interface OperationOptions {
   readonly blocking: boolean;
+  /** The operation's index in its description's operations, a release included. */
+  readonly index: number;
   /** The shape of a definition handed in as an input, by the definition its parameter names. */
   readonly handedIn: (definition: string | null) => HandedInShape;
 }
@@ -158,6 +178,9 @@ export class OperationCall {
   readonly #fixed: CallBlocks | undefined;
   readonly #workers = new Map<bigint, WorkerFunction>();
   readonly #handedIn: (definition: string | null) => HandedInShape;
+  /** Whether every parameter after the context is a scalar, an answer or a refusal, so the pool can be handed it. */
+  readonly #poolable: boolean;
+  readonly #operationIndex: number;
   #calling = false;
 
   /** @throws DescriptionLayoutError for a parameter reaching an element this binding cannot marshal. */
@@ -169,6 +192,7 @@ export class OperationCall {
   ) {
     this.name = operation.name;
     this.blocking = options.blocking;
+    this.#operationIndex = options.index;
     this.#handedIn = options.handedIn;
     this.#operation = operation;
     this.#counted = new Set(operation.parameters.flatMap((parameter) => (parameter.count === null ? [] : [parameter.count])));
@@ -195,6 +219,8 @@ export class OperationCall {
     this.#answers = answers;
     this.#refusal = refusal;
     this.answerParameters = answers.map((slot) => slot.parameter);
+    this.#poolable =
+      this.#steps[0]?.role === "context" && this.#steps.slice(1).every((step) => step.role === "scalar" || step.role === "answer" || step.role === "refusal");
     this.keepsAnswers = answers.some((slot) => this.layouts.carriesDefinition(slot.parameter));
     if (!this.blocking && !this.keepsAnswers) {
       this.#fixed = this.#allocateBlocks(false);
@@ -269,7 +295,10 @@ export class OperationCall {
       throw new OperationNotOfferedError(this.definition, this.name);
     }
     refuseUnknownNames(input, this.inputNames, `${this.name}'s input`);
-    return this.blocking ? this.#invokeOnWorker(input, target, target.functionPointer) : this.#invokeHere(input, target, target.functionPointer);
+    if (!this.blocking) {
+      return this.#invokeHere(input, target, target.functionPointer);
+    }
+    return target.poolCall !== undefined && this.#poolable ? this.#invokeOnPool(input, target, target.poolCall) : this.#invokeOnWorker(input, target, target.functionPointer);
   }
 
   #invokeHere(input: OperationInput, target: OperationTarget, functionPointer: object): unknown {
@@ -332,6 +361,57 @@ export class OperationCall {
         }
       });
     });
+  }
+
+  /**
+   * Calls the operation on the standard's pool, never libuv's (records spec 10.7, B2), its parameters laid out as the
+   * standard's calls take them: a slot per parameter after the context, and a pointer to each.
+   */
+  #invokeOnPool(input: OperationInput, target: OperationTarget, poolCall: NonNullable<OperationTarget["poolCall"]>): Promise<unknown> {
+    const arena = new CallArena();
+    const blocks = this.#blocksForCall();
+    const writer = new StructWriter(target.structs, arena);
+    const count = this.#steps.length - 1;
+    const memory = koffi.alloc("uint8_t", Math.max(1, count * 16)) as object;
+    const view = new DataView(koffi.view(memory, Math.max(1, count * 16)));
+    const base = koffi.address(memory);
+    try {
+      const parameters = this.#prepare(writer, input, blocks, target.context, []);
+      this.#steps.slice(1).forEach((step, at) => {
+        const value = parameters[at + 1];
+        if (step.role === "scalar") {
+          writeScalarSlot(view, at * 8, step.parameter.kind, value as number | bigint);
+        } else {
+          view.setBigUint64(at * 8, value === null ? 0n : koffi.address(value as object), true);
+        }
+        view.setBigUint64(count * 8 + at * 8, base + BigInt(at * 8), true);
+      });
+    } catch (error) {
+      this.#freeOwned(blocks);
+      arena.free();
+      koffi.free(memory);
+      return Promise.reject(error);
+    }
+    target.calls.begin();
+    const settle = (): void => {
+      arena.free();
+      koffi.free(memory);
+      target.calls.end();
+    };
+    return poolCall(this.#operationIndex, base + BigInt(count * 8)).then(
+      (status) => {
+        try {
+          return this.#outcome(writer, status, blocks, target, !target.isOpen(), []);
+        } finally {
+          settle();
+        }
+      },
+      (error: unknown) => {
+        this.#freeOwned(blocks);
+        settle();
+        throw error;
+      },
+    );
   }
 
   /** The operation at `functionPointer` as a koffi function, whose `async` calls it on the worker thread. */

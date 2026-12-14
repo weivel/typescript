@@ -152,6 +152,18 @@ export class Standard {
     return { engine, pump, pool, refusalRelease: koffi.address(this.#native.symbol("weivel_standard_refusal_release", "uint8_t")) };
   }
 
+  /** The standard's calls prepared for the checked description at `description`, or undefined when it cannot prepare them. */
+  prepareCalls(description: object): bigint | undefined {
+    const made: unknown[] = [null];
+    const status = this.#functions.weivel_standard_calls_make(description, null, made) as number;
+    return status === Status.Ok && made[0] !== null ? koffi.address(made[0] as object) : undefined;
+  }
+
+  /** The address of weivel_standard_calls_invoke, which the addon calls on the standard's pool. */
+  callsInvokeAddress(): bigint {
+    return koffi.address(this.#native.symbol("weivel_standard_calls_invoke", "uint8_t"));
+  }
+
   /** Validates a JSON manifest and, only when it is valid, reads it, as weivel_standard_load_manifest does. */
   loadManifest(json: string, options?: ValidationOptions): ManifestAnswer {
     const document = utf8(json);
