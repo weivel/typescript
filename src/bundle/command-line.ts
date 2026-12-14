@@ -1,6 +1,6 @@
 import { bundlePlugin, bundleProgram, type NativeLibraryPaths } from "./bundle.js";
 
-const usage = ["usage: weivel-bundle program <output directory> [--core <path> --standard <path>]", "       weivel-bundle plugin <entry> <output directory>"].join("\n");
+const usage = ["usage: weivel-bundle program <output directory> [--core <path> --standard <path> --addon <path>]", "       weivel-bundle plugin <entry> <output directory>"].join("\n");
 
 const misuseExit = 2;
 const failureExit = 1;
@@ -9,27 +9,34 @@ type Parsed = { readonly ok: true; readonly run: () => Promise<readonly string[]
 
 const refused: Parsed = { ok: false };
 
-/** The value of each `--core` and `--standard` in `flags`, or undefined when a flag is unknown, repeated or lacks its value. */
-function nativeLibraryFlags(flags: readonly string[]): { core?: string; standard?: string } | undefined {
-  const values: { core?: string; standard?: string } = {};
+type NativeFlag = "core" | "standard" | "addon";
+const nativeFlags: readonly NativeFlag[] = ["core", "standard", "addon"];
+
+/** The value of each `--core`, `--standard` and `--addon` in `flags`, or undefined when a flag is unknown, repeated or lacks its value. */
+function nativeLibraryFlags(flags: readonly string[]): Partial<Record<NativeFlag, string>> | undefined {
+  const values: Partial<Record<NativeFlag, string>> = {};
   for (let index = 0; index < flags.length; index += 2) {
-    const name = flags[index];
+    const name = flags[index]?.slice(2) as NativeFlag;
     const value = flags[index + 1];
-    if ((name !== "--core" && name !== "--standard") || value === undefined || values[name.slice(2) as "core" | "standard"] !== undefined) {
+    if (!flags[index]?.startsWith("--") || !nativeFlags.includes(name) || value === undefined || values[name] !== undefined) {
       return undefined;
     }
-    values[name.slice(2) as "core" | "standard"] = value;
+    values[name] = value;
   }
   return values;
 }
 
-/** The two paths when both flags are given, `"beside-the-bundle"` when neither is, undefined when only one is. */
+/** The three paths when every flag is given, `"beside-the-bundle"` when none is, undefined when only some are. */
 function nativeLibrariesOf(flags: readonly string[]): NativeLibraryPaths | "beside-the-bundle" | undefined {
   const values = nativeLibraryFlags(flags);
-  if (values === undefined || (values.core === undefined) !== (values.standard === undefined)) {
+  if (values === undefined) {
     return undefined;
   }
-  return values.core === undefined || values.standard === undefined ? "beside-the-bundle" : { coreLibraryPath: values.core, standardLibraryPath: values.standard };
+  const given = nativeFlags.filter((flag) => values[flag] !== undefined).length;
+  if (given === 0) {
+    return "beside-the-bundle";
+  }
+  return given === nativeFlags.length ? { coreLibraryPath: values.core!, standardLibraryPath: values.standard!, wireAddonPath: values.addon! } : undefined;
 }
 
 function parseProgram(rest: readonly string[]): Parsed {
