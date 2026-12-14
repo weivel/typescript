@@ -8,7 +8,7 @@ import { DescribedKind, DescribedReturn } from "./layout.js";
 import { HandedInShape } from "./handed-in.js";
 import { DescribedLayouts, DescriptionLayoutError, type LaidOutType } from "./layouts.js";
 import { OperationCall, ReleaseCall, type CallTracking, type OperationInput, type OperationTarget } from "./operations.js";
-import { readDescription, type Description } from "./reader.js";
+import { descriptionPointerOf, readDescription, type Description } from "./reader.js";
 import type { CarriedDefinition, StructContext } from "./structs.js";
 
 /**
@@ -53,6 +53,19 @@ export interface DefinitionToBind {
   readonly calls?: CallTracking;
   /** The standard's check, run over a description carried beside a definition before it is bound; none when absent. */
   readonly check?: DescriptionCheck;
+  /** The standard's pool for `@blocking` operations; koffi's worker when absent. */
+  readonly blockingCalls?: BlockingCalls;
+}
+
+/**
+ * The standard's pool, which a host given the standard hands its bindings, so a `@blocking` operation never runs on
+ * libuv's thread pool (records spec 10.7, B2).
+ */
+export interface BlockingCalls {
+  /** The standard's prepared calls of the description at `description`, or undefined when it cannot prepare them. */
+  prepare(description: object): bigint | undefined;
+  /** Calls `operation` of the definition at `definition` on the pool; a promise of the status it returned. */
+  call(calls: bigint, definition: bigint, operation: number, argumentsAddress: bigint): Promise<number>;
 }
 
 /** What one bound definition shares with what it was got from: a library, or the answer that carried it. */
@@ -65,6 +78,7 @@ interface BindingEnvironment {
   readonly canRelease: () => boolean;
   readonly calls: CallTracking;
   readonly check: DescriptionCheck | undefined;
+  readonly blockingCalls?: BlockingCalls;
 }
 
 /**
@@ -156,6 +170,7 @@ class DescribedBinding {
   readonly #calls: readonly OperationCall[];
   readonly #nested: ReadonlyMap<string, DescribedBinding>;
   readonly #handedInShapes = new Map<string, HandedInShape>();
+  readonly #prepared = new WeakMap<BlockingCalls, bigint | undefined>();
 
   /** @throws DescriptionLayoutError for a description whose layout this platform disagrees with, or that names what this binding cannot marshal. */
   constructor(description: Description) {
@@ -171,6 +186,7 @@ class DescribedBinding {
       }
       return new OperationCall(description.definition, operation, this.layouts, {
         blocking: blocking.has(operation.name),
+        index: description.operations.indexOf(operation),
         handedIn: (definition) => this.#handedInShape(definition),
       });
     });
@@ -237,6 +253,18 @@ class DescribedBinding {
     return answered;
   }
 
+  /** The standard's calls of this description, prepared once per pool, when the description has blocking operations. */
+  #preparedCalls(blockingCalls: BlockingCalls | undefined): bigint | undefined {
+    const pointer = descriptionPointerOf(this.#description);
+    if (blockingCalls === undefined || this.blocking.length === 0 || pointer === undefined) {
+      return undefined;
+    }
+    if (!this.#prepared.has(blockingCalls)) {
+      this.#prepared.set(blockingCalls, blockingCalls.prepare(pointer));
+    }
+    return this.#prepared.get(blockingCalls);
+  }
+
   /** Every operation's target for the definition struct at `pointer`: its functions, its context and its releases. */
   #targetsOf(pointer: object, environment: BindingEnvironment): ReadonlyMap<string, OperationTarget> {
     const answeredSize = this.#answeredSizeOf(pointer);
@@ -259,10 +287,24 @@ class DescribedBinding {
       bindDescribedCarried: (carried, description) => describedBindingOf(description, environment.check).bindCarried(carried, environment),
     };
     const offsets = new Map(this.#description.operations.map((operation) => [operation.name, operation.offset] as const));
+    const prepared = this.#preparedCalls(environment.blockingCalls);
+    const definition = koffi.address(pointer);
+    const poolCall =
+      prepared === undefined ? undefined : (operation: number, argumentsAddress: bigint) => environment.blockingCalls!.call(prepared, definition, operation, argumentsAddress);
     return new Map(
       this.#calls.map((call) => [
         call.name,
-        { symbol: `${this.#description.definition}.${call.name}`, functionPointer: functionAt(pointer, offsets.get(call.name)!, answeredSize), context, releases, structs, calls, isOpen, canRelease },
+        {
+          symbol: `${this.#description.definition}.${call.name}`,
+          functionPointer: functionAt(pointer, offsets.get(call.name)!, answeredSize),
+          context,
+          releases,
+          structs,
+          calls,
+          isOpen,
+          canRelease,
+          ...(poolCall === undefined ? {} : { poolCall }),
+        },
       ] as const),
     );
   }
@@ -387,6 +429,7 @@ export function bindDescribed(bind: DefinitionToBind): BoundDefinition {
     canRelease: bind.canRelease ?? bind.isOpen,
     calls: bind.calls ?? noTracking,
     check: bind.check,
+    ...(bind.blockingCalls === undefined ? {} : { blockingCalls: bind.blockingCalls }),
   };
   return new DescribedBinding(bind.description).bind(bind.definition.pointer, environment);
 }

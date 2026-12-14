@@ -11,6 +11,11 @@ export interface WireAddonModule {
   now(): number;
   /** A crossing that does nothing, which the benchmarks measure. */
   nothing(): void;
+  /**
+   * The pool for `@blocking` C operations, one per call of this, made from the standard's pool table: its call runs
+   * weivel_standard_calls_invoke at `callsInvoke` on a pool thread and answers a promise of the operation's status.
+   */
+  blockingPool(pool: bigint, callsInvoke: bigint): (calls: bigint, definition: bigint, operation: number, argumentsAddress: bigint) => Promise<number>;
 }
 
 /**

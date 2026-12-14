@@ -15,6 +15,7 @@
 
 #include "weivel/wire_engine.h"
 #include "weivel/wire_pool.h"
+#include "weivel/calls.h"
 #include "weivel/wire_pump.h"
 
 #ifdef _WIN32
@@ -841,6 +842,135 @@ static napi_value close_wire(napi_env env, napi_callback_info info) {
     return undefined_of(env);
 }
 
+typedef weivel_status (*calls_invoke_function)(const weivel_standard_calls *calls, const void *definition,
+                                               size_t operation, void **arguments, weivel_status *answered);
+
+/** The standard's pool for `@blocking` C operations, one per environment, and how their answers reach the loop. */
+typedef struct blocking_pool {
+    const weivel_standard_wire_pool_functions *pooling;
+    weivel_standard_wire_pool *pool;
+    calls_invoke_function invoke;
+    napi_threadsafe_function settled;
+    uint32_t pending;
+} blocking_pool;
+
+typedef struct blocking_job {
+    weivel_standard_wire_pool_job pooled;
+    blocking_pool *owner;
+    const weivel_standard_calls *calls;
+    const void *definition;
+    size_t operation;
+    void **arguments;
+    weivel_status invoked;
+    weivel_status answered;
+    napi_deferred deferred;
+} blocking_job;
+
+static void runs_blocking(weivel_standard_wire_pool_job *pooled) {
+    blocking_job *job = (blocking_job *)pooled;
+    job->invoked = job->owner->invoke(job->calls, job->definition, job->operation, job->arguments, &job->answered);
+    napi_call_threadsafe_function(job->owner->settled, job, napi_tsfn_nonblocking);
+}
+
+/** On the loop: settles the call's promise with the status the operation answered, and unrefs the loop when idle. */
+static void blocking_settled(napi_env env, napi_value callback, void *context, void *data) {
+    blocking_job *job = data;
+    blocking_pool *owner = context;
+    napi_value value;
+    (void)callback;
+    if (env != NULL) {
+        if (job->invoked == WEIVEL_STATUS_OK) {
+            napi_create_int32(env, (int32_t)job->answered, &value);
+            napi_resolve_deferred(env, job->deferred, value);
+        } else {
+            napi_value message;
+            napi_create_string_utf8(env, "the standard's calls refused the operation", NAPI_AUTO_LENGTH, &message);
+            napi_create_error(env, NULL, message, &value);
+            napi_reject_deferred(env, job->deferred, value);
+        }
+        if (--owner->pending == 0) {
+            napi_unref_threadsafe_function(env, owner->settled);
+        }
+    }
+    free(job);
+}
+
+/** poolCall(calls, definition, operation, arguments): a promise of the status, the call made on the standard's pool. */
+static napi_value pool_call(napi_env env, napi_callback_info info) {
+    napi_value arguments[4];
+    napi_value promise;
+    blocking_pool *owner;
+    blocking_job *job;
+    size_t count = 4;
+    void *data = NULL;
+    napi_get_cb_info(env, info, &count, arguments, NULL, &data);
+    owner = data;
+    job = calloc(1, sizeof *job);
+    if (count < 4 || job == NULL) {
+        free(job);
+        return throws(env, "poolCall takes the calls, the definition, the operation and the arguments");
+    }
+    job->pooled.run = runs_blocking;
+    job->owner = owner;
+    job->calls = address_from(env, arguments[0]);
+    job->definition = address_from(env, arguments[1]);
+    job->operation = (size_t)number_from(env, arguments[2]);
+    job->arguments = address_from(env, arguments[3]);
+    napi_create_promise(env, &job->deferred, &promise);
+    if (owner->pending++ == 0) {
+        napi_ref_threadsafe_function(env, owner->settled);
+    }
+    if (!owner->pooling->submit(owner->pool, &job->pooled, 0)) {
+        napi_value message;
+        napi_value error;
+        napi_create_string_utf8(env, "the standard's pool is at its thread ceiling", NAPI_AUTO_LENGTH, &message);
+        napi_create_error(env, NULL, message, &error);
+        napi_reject_deferred(env, job->deferred, error);
+        free(job);
+        if (--owner->pending == 0) {
+            napi_unref_threadsafe_function(env, owner->settled);
+        }
+    }
+    return promise;
+}
+
+/** At the environment's teardown the pool stops, running what it took, before the thread-safe function goes. */
+static void stops_blocking_pool(void *context) {
+    blocking_pool *owner = context;
+    owner->pooling->stop(owner->pool);
+    napi_release_threadsafe_function(owner->settled, napi_tsfn_abort);
+}
+
+/** blockingPool(poolTable, callsInvoke): a pool for `@blocking` C operations and its `poolCall`. */
+static napi_value blocking_pool_of(napi_env env, napi_callback_info info) {
+    napi_value arguments[2];
+    napi_value name;
+    napi_value function;
+    weivel_standard_wire_pool_options options;
+    blocking_pool *owner = calloc(1, sizeof *owner);
+    size_t count = 2;
+    napi_get_cb_info(env, info, &count, arguments, NULL, NULL);
+    if (owner == NULL || count < 2) {
+        free(owner);
+        return throws(env, "blockingPool takes the pool's table and the standard's calls invoke");
+    }
+    owner->pooling = address_from(env, arguments[0]);
+    owner->invoke = (calls_invoke_function)(uintptr_t)address_from(env, arguments[1]);
+    memset(&options, 0, sizeof options);
+    options.size = (uint32_t)sizeof options;
+    if (!version_holds(owner->pooling, (uint32_t)sizeof *owner->pooling) || owner->invoke == NULL ||
+        owner->pooling->create(&options, &owner->pool) != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
+        free(owner);
+        return throws(env, "the standard's pool could not be made");
+    }
+    napi_create_string_utf8(env, "weivel blocking call", NAPI_AUTO_LENGTH, &name);
+    napi_create_threadsafe_function(env, NULL, NULL, name, 0, 1, NULL, NULL, owner, blocking_settled, &owner->settled);
+    napi_unref_threadsafe_function(env, owner->settled);
+    napi_add_env_cleanup_hook(env, stops_blocking_pool, owner);
+    napi_create_function(env, "poolCall", NAPI_AUTO_LENGTH, pool_call, owner, &function);
+    return function;
+}
+
 static napi_value nothing(napi_env env, napi_callback_info info) {
     (void)env;
     (void)info;
@@ -881,6 +1011,7 @@ static napi_value init(napi_env env, napi_value exports) {
         EXPORTED("open", open_wire),
         EXPORTED("now", now),
         EXPORTED("nothing", nothing),
+        EXPORTED("blockingPool", blocking_pool_of),
     };
     napi_define_properties(env, exports, sizeof properties / sizeof properties[0], properties);
     napi_create_uint32(env, WEIVEL_STANDARD_WIRE_ENGINE_VERSION, &version);

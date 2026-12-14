@@ -55,6 +55,13 @@ export interface Description {
   readonly definitions: readonly Description[];
 }
 
+const pointersRead = new WeakMap<Description, object>();
+
+/** The struct `description` was read from, which lives as long as its library. */
+export function descriptionPointerOf(description: Description): object | undefined {
+  return pointersRead.get(description);
+}
+
 function elementsOf(items: unknown, count: unknown, name: DescriptionStructName): DecodedFields[] {
   if (items === null) {
     return [];
@@ -143,7 +150,7 @@ function arrayOfPointers<Item>(items: unknown, count: unknown, type: string): It
 export function readDescription(pointer: object): Description {
   const answeredSize = koffi.decode(pointer, "uint32_t") as number;
   const field = (name: string): unknown => fieldWithin(pointer, answeredSize, name);
-  return {
+  const read: Description = {
     definition: field("definition") as string,
     types: elementsOf(field("types"), field("type_count"), "weivel_standard_described_type").map(readType),
     enums: elementsOf(field("enums"), field("enum_count"), "weivel_standard_described_enum").map(readEnum),
@@ -151,4 +158,6 @@ export function readDescription(pointer: object): Description {
     blocking: arrayOfPointers<string>(field("blocking"), field("blocking_count"), "const char *"),
     definitions: arrayOfPointers<object>(field("definitions"), field("definition_count"), "void *").map(readDescription),
   };
+  pointersRead.set(read, pointer);
+  return read;
 }
