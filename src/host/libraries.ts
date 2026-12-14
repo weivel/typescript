@@ -5,7 +5,7 @@ import { optionalTextForC, textForC } from "../core/text.js";
 import { FunctionKind } from "../standard/constants.js";
 import type { PublishedContract } from "../context/state.js";
 import type { LibraryDeclaration, LibraryFunction as DeclaredFunction } from "../standard/index.js";
-import { bindDescribed, type BoundDefinition } from "./description/definition.js";
+import { bindDescribed, type BlockingCalls, type BoundDefinition } from "./description/definition.js";
 import { HandleHoldings } from "./description/handles.js";
 import { DescribedReturn } from "./description/layout.js";
 import { enumsByName } from "./description/enums.js";
@@ -295,7 +295,7 @@ function bindDescribedDefinitions(
   declaration: LibraryDeclaration,
   definitions: ReadonlyMap<string, LibraryDefinition>,
   check: DescriptionCheck | undefined,
-  binding: { holdings: HandleHoldings; state: LoadState },
+  binding: { holdings: HandleHoldings; state: LoadState; blockingCalls: BlockingCalls | undefined },
 ): Map<string, BoundDefinition> {
   const bound = new Map<string, BoundDefinition>();
   for (const service of declaration.services) {
@@ -315,6 +315,7 @@ function bindDescribedDefinitions(
         canRelease: () => binding.state.mapped,
         calls: callTrackingOf(binding.state),
         check,
+        ...(binding.blockingCalls === undefined ? {} : { blockingCalls: binding.blockingCalls }),
       }),
     );
   }
@@ -447,6 +448,7 @@ export function bindLibrary(
   declaration: LibraryDeclaration,
   onClosed: () => void = () => {},
   check?: DescriptionCheck,
+  blockingCalls?: BlockingCalls,
 ): BoundLibrary {
   refuseTextsCutShort(path, declaration);
   if (!existsSync(path)) {
@@ -468,7 +470,7 @@ export function bindLibrary(
       throw new Error(`The C library at ${path} does not export every symbol ${declaration.importName} declares.`, { cause: error });
     }
     definitions = readDefinitions(declaration.importName, resolved);
-    described = bindDescribedDefinitions(library, declaration, definitions, check, { holdings, state });
+    described = bindDescribedDefinitions(library, declaration, definitions, check, { holdings, state, blockingCalls });
     contracts = readContracts(library, declaration, check);
   } catch (error) {
     library.unload();

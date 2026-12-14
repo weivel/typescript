@@ -2,7 +2,7 @@ import type { ActivationPlan, CoreOptions, EdgeSource, ListenerErrorSink, Manife
 import type { Logger, PluginContext } from "../context/index.js";
 import type { PublishedContract } from "../context/state.js";
 import type { LibraryDeclaration } from "../standard/answers.js";
-import type { BoundDefinition } from "./description/definition.js";
+import type { BlockingCalls, BoundDefinition } from "./description/definition.js";
 import type { NativeValue } from "./description/values.js";
 import type { DescriptionCheck, LibraryDefinition } from "./libraries.js";
 import type { Clock, Scheduler, TimerMoveListener } from "../timer/index.js";
@@ -56,6 +56,11 @@ export interface HostOptions {
    * library that declares one.
    */
   readonly descriptionCheck?: DescriptionCheck;
+  /**
+   * The standard's pool, on which a `@blocking` operation of a described definition runs whose parameters after the
+   * context are scalars, answers and refusals; every other blocking call runs on koffi's worker, as without it.
+   */
+  readonly blockingCalls?: BlockingCalls;
 }
 
 /** A plugin the core registered for this host, with the entry its caller handed in. */

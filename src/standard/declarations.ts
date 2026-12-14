@@ -590,6 +590,8 @@ const standardSignatures = {
   weivel_standard_wire_engine_api: [pointer, ["uint32_t"]],
   weivel_standard_wire_pump_api: [pointer, ["uint32_t"]],
   weivel_standard_wire_pool_api: [pointer, ["uint32_t"]],
+  weivel_standard_calls_make: [status, [pointer, pointer, pointerOut]],
+  weivel_standard_calls_release: ["void", [pointer]],
 } as const satisfies Record<string, Signature>;
 
 export type StandardFunctionName = keyof typeof standardSignatures;
@@ -625,8 +627,6 @@ export const unboundStandardFunctionNames = [
   "weivel_json_as_int64",
   "weivel_json_as_double",
   "weivel_standard_calls_invoke",
-  "weivel_standard_calls_make",
-  "weivel_standard_calls_release",
   "weivel_standard_closures_make",
   "weivel_standard_closures_release",
   "weivel_standard_wire_accept",
