@@ -23,7 +23,7 @@ export interface WireMirror {
   readonly connection: number;
   readonly importName: string;
   readonly identity: string;
-  readonly capabilities: readonly { readonly capability: string; readonly implementation: object }[];
+  readonly capabilities: readonly { readonly capability: string; readonly entry: number; readonly implementation: object }[];
 }
 
 /** A handle another program answered, released across by the release its operation names, or by `release()`. */
@@ -210,6 +210,14 @@ export class Wire {
       return Promise.resolve();
     }
     return this.#providers.get(token)!.idled;
+  }
+
+  /**
+   * The address of the C definition standing for a mirror's entry, which a C caller in this program calls as the
+   * provider's own (spec 10.7); null for an entry the engine no longer knows.
+   */
+  standIn(entry: number): bigint | null {
+    return this.#addon.standIn(entry);
   }
 
   mirrored(mirror: number, active: boolean): void {
@@ -599,7 +607,7 @@ export class Wire {
     const importName = record.text();
     const identity = record.text();
     const count = record.u32();
-    const capabilities: { capability: string; implementation: object }[] = [];
+    const capabilities: { capability: string; entry: number; implementation: object }[] = [];
     for (let at = 0; at < count; at++) {
       const entry = record.id();
       const capability = record.text();
@@ -607,7 +615,7 @@ export class Wire {
       const offered = record.raw(Math.ceil(operations / 8));
       const implementation = this.#mirrorObject(entry, capability, offered, connection);
       if (implementation !== undefined) {
-        capabilities.push({ capability, implementation });
+        capabilities.push({ capability, entry, implementation });
       }
     }
     if (this.#listener.mirror === undefined || capabilities.length === 0) {
