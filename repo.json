@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 3,
   "name": "typescript",
   "description": "The TypeScript language implementation of weivel: a binding of the C core and the C standard that decides nothing itself.",
   "topics": [
@@ -11,21 +11,36 @@
       "at": [
         "github:1426141679"
       ],
-      "version": 4
+      "standards": [
+        {
+          "name": "kit",
+          "version": 4
+        }
+      ]
     },
     {
       "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
       "at": [
         "github:1455223370"
       ],
-      "version": 3
+      "standards": [
+        {
+          "name": "core",
+          "version": 3
+        }
+      ]
     },
     {
       "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
       "at": [
         "github:1456093642"
       ],
-      "version": 3
+      "standards": [
+        {
+          "name": "standard",
+          "version": 3
+        }
+      ]
     }
   ],
   "dependencies": [
