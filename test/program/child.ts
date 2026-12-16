@@ -6,6 +6,7 @@ import { bundlePlugin, bundleProgram } from "../../src/bundle/index.ts";
 import type { HostProgramRun } from "../../src/conformance/index.ts";
 import { defaultCoreLibraryPath, sharedLibraryFileName } from "../../src/core/index.ts";
 import { defaultStandardLibraryPath } from "../../src/standard/index.ts";
+import { defaultWireAddonPath } from "../../src/program/wire/addon.ts";
 import { stubHostLibraryPath } from "./world.ts";
 
 const consoleRelayPath = join(import.meta.dirname, "console-relay.ts");
@@ -106,6 +107,7 @@ export async function bundleRelocatedProgram(withNativeLibraries = true): Promis
   if (withNativeLibraries) {
     copyFileSync(defaultCoreLibraryPath(), join(directory, sharedLibraryFileName("weivel_core")));
     copyFileSync(defaultStandardLibraryPath(), join(directory, sharedLibraryFileName("weivel_standard")));
+    copyFileSync(defaultWireAddonPath(), join(directory, "weivel_addon.node"));
   }
   const { commandLine: program, inProcess } = await bundleProgram(directory);
   const remove = (): void => {

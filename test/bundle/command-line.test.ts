@@ -33,14 +33,26 @@ describe("weivel-bundle program", () => {
     out.forEach((path) => expect(existsSync(path)).toBe(true));
   }, bundlingTimeout);
 
-  it("writes the two library paths it is given into the bundle", async () => {
+  it("writes the three native paths it is given into the bundle", async () => {
     const directory = temporaryDirectory();
     captureOutput();
-    expect(await bundleCommandLine(["program", directory, "--core", "/libs/core.so", "--standard", "/libs/standard.so"])).toBe(0);
+    expect(await bundleCommandLine(["program", directory, "--core", "/libs/core.so", "--standard", "/libs/standard.so", "--addon", "/libs/weivel_addon.node"])).toBe(0);
     const text = readFileSync(join(directory, "weivel-host.mjs"), "utf8");
     expect(text).toContain("/libs/core.so");
     expect(text).toContain("/libs/standard.so");
+    expect(text).toContain("/libs/weivel_addon.node");
   }, bundlingTimeout);
+
+  it("writes the core and the standard without the addon, which only a plan that crosses needs", async () => {
+    const directory = temporaryDirectory();
+    captureOutput();
+    expect(await bundleCommandLine(["program", directory, "--core", "/libs/core.so", "--standard", "/libs/standard.so"])).toBe(0);
+    expect(readFileSync(join(directory, "weivel-host.mjs"), "utf8")).toContain("/libs/standard.so");
+  }, bundlingTimeout);
+
+  it("refuses the addon without the core and the standard", async () => {
+    expect(await misuseOf(["program", temporaryDirectory(), "--addon", "/libs/weivel_addon.node"])).toContain("usage: weivel-bundle");
+  });
 
   it("refuses --core without --standard", async () => {
     expect(await misuseOf(["program", temporaryDirectory(), "--core", "/libs/core.so"])).toContain("usage: weivel-bundle");

@@ -14,8 +14,9 @@ and answers the exit code, every call the same one, and whose `ended` settles wi
 library's declaration is the `library.json` beside its binary. The program loads it, asks `start` for the plan, loads
 the plan's libraries and activates its plugins one at a time in the plan's order, each entry's export `default`
 unless `entryExport` names another, tells `started`, then ticks in a SERVE run or calls the named action in an
-ACTION run and tells `finished`, releases every plugin and then its scope, and calls `stop` last, exiting with its
-code. It withholds `weivel.host` and `weivel.scope` of every library it loads from every plugin. Immediately before
+ACTION run and tells `finished`, releases every plugin, then its scope, then forgets its events, destroys the event
+bus, and calls `stop` last, exiting with its code. It withholds `weivel.host`, `weivel.scope` and `weivel.events` of
+every library it loads from every plugin, and a withheld id is not the library's, so the program may offer it. Immediately before
 each activation it opens the plugin's scope from the first loaded library serving a described `weivel.scope`, the
 host library first, and offers that plugin alone each definition the scope answers under the standard's ids
 (`weivel.config`, `weivel.secrets`, `weivel.paths`, `weivel.log`), bound by its description, and then each further
@@ -27,9 +28,26 @@ clock and passes it in; every other decision is the library's. A plugin that can
 unreadable or refused, is told as `refused` with why; an activation that throws, as `failed` with the reason its
 quarantine carries. Once `start` answered OK, whatever ends the run early, a refusal or a library that will not load,
 is logged and `stop` is still called. A tick answering a `has_next` other than 0 or 1 is malformed and ends the run
-the same way. A scope whose definitions cannot be offered, as when a loaded library declares one of the standard ids,
+the same way.
+
+The run holds one event bus of the standard's (`weivel/event_bus.h`), made once the plan's libraries are loaded, each
+queue holding the plan's `event_queue_capacity`, 0 the standard's default; a capacity the bus refuses ends the run as
+a malformed answer does. A plugin whose manifest declares any event, as its ledger row shows, is offered its own
+`weivel.events` under the identity the core registered it with, once its scope was offered and before its activation,
+to it alone; one that cannot be offered is refused as a scope that cannot be offered is, and a plugin declaring none is
+offered none, whatever it consumes. A plugin reaches it, typed as the standard module's `Events`, by consuming the id:
+`publish(topic, payload)` and `subscribe(topic, listener)`, answering a subscription it releases, each answering or
+throwing before it returns, a topic it did not declare throwing a `ServiceRefusal`; a listener runs on the program's
+thread, and one that throws is logged. A plugin whose activation is not ACTIVATED has its events withdrawn and closed
+at once, so its subscriptions hear nothing more. The program delivers on its own thread once at each point: after each
+plugin's activation, after an action and before `finished`, before each tick, and whenever the bus wakes a serving
+run, the event loop turning once before that delivery and a tick that is due going before a wake, so listeners waking
+the run without end never hold back a tick, a timer or the stop request. The bus's wake is a koffi registered
+callback: on the program's thread it runs at once, and from another thread koffi relays it to the event loop.
+
+A scope whose definitions cannot be offered, as when a loaded library declares one of the standard ids,
 tells that plugin as `refused` with why, every definition already offered withdrawn and the scope released, and the
-next plugin is attempted: a further service under a NULL or empty id or one of the standard's six ids, with no
+next plugin is attempted: a further service under a NULL or empty id or one of the standard's seven ids, with no
 definition, or with no description or one the check refuses, is refused before anything is offered, as is a list
 answered as NULL beside a count above zero, and the host refuses an id given twice, one a loaded library declares and
 one another plugin has registered as it is offered. A plugin later in the plan that provides an id a scope already
@@ -45,3 +63,40 @@ it, or before `start` answered, takes effect once `started` was told every plugi
 The `default` export is this language's convention for an entry, not the standard's.
 The core plans each activation over capabilities, under which a consumed one is always optional, so the plan's order
 is the library's alone.
+
+## Calls between programs
+
+A plan that exports or imports (`weivel/host.h`'s `exports` and `imports`) carries calls between host programs over the
+standard's wire engine (`weivel/wire_engine.h`), which this package drives through its Node-API addon,
+`weivel_addon.node` beside the core and the standard, and never through a codec of its own; a plan that does neither
+never loads the addon. Once the plan's libraries are loaded the program opens one wire: it hands the engine each
+contract a loaded library publishes, registers and listens at each export, and connects each import, logging an export,
+an import or a contract the engine refuses and going on. It activates the plan's plugins only once each import's list
+was read whole and every mirror it named settled, the import ended, or a stop was requested.
+
+Each provider another program lists is stood as one mirror plugin of its import name and identity, providing each
+capability the list names for it: an object holding one method per operation of the contract, each a call that crosses
+at once and resolves as a bound definition's method does (an answer, several answers keyed by name, `none`, or a
+`DescribedCallError` carrying the provider's refusal), a release operation releasing the handle it is handed across.
+Once the plan's plugins are activated, each activated plugin's implementation of a capability an export names is
+served from the engine's SERVE records on the event loop: the method of the operation's name is called with the inputs
+read by the contract, its answer or its throw crossing back as a provider's answer or refusal, and a handle it answers
+is lent across until the other side releases it, when the release of that operation's name is called with it.
+
+The event loop is the engine's one drain thread and is marked as its event loop; every connection is read and
+written by the standard's pump on threads of its own, and every call the engine runs in C (a C provider's operation,
+a release, a transport's end) runs on the standard's pool, so a C caller on the loop may wait for its answer (records
+spec, section 10.7): a call a provider's handler makes, after any await within that handler, names the SERVE it
+answers, and a C call it makes on the loop through a bound definition is bracketed with the engine's `enter_serve`
+and `leave_serve`, so it carries that call's cause, and a call nested in a C caller's wait on the loop is refused at once
+rather than waiting for the loop it holds. The run's end keeps rev 48's and rev 59's order: every provider withdrawn, the exports'
+connections ended and each one's drop's cancels awaited, then the plugins released, then every withdrawn provider
+awaited idle, then each import ended and every mirror forgotten and released, and the wire closed while the libraries
+whose contracts it took are still loaded. What does not cross yet: a definition or a description in a value (a
+listener handed across, a definition answered). The program also hands its host the standard's pool, so a `@blocking`
+C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
+
+A wire still open when its environment tears down (a worker terminated, or the process ending) stops waking the loop
+at once, and its connections are ended and its threads joined and freed on a thread of its own, so a provider or a
+`@blocking` operation still running never holds the teardown; what it holds is freed once it returns, or ends with the
+process.

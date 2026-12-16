@@ -46,6 +46,13 @@ const weivel_standard_described_operation = structOf({
   parameters: pointer,
   parameter_count: count,
 });
+const weivel_standard_described_copy = structOf({ to: text, from: text });
+const weivel_standard_described_cancel = structOf({
+  operation: text,
+  cancelled: text,
+  copies: pointer,
+  copy_count: count,
+});
 const weivel_standard_description = structOf({
   size: "uint32_t",
   definition: text,
@@ -60,6 +67,10 @@ const weivel_standard_description = structOf({
   definitions: pointer,
   definition_count: count,
   answered_by: pointer,
+  borrowing: pointer,
+  borrowing_count: count,
+  cancels: pointer,
+  cancel_count: count,
 });
 
 /**
@@ -73,6 +84,8 @@ export const descriptionStructs = {
   weivel_standard_described_enum,
   weivel_standard_described_parameter,
   weivel_standard_described_operation,
+  weivel_standard_described_copy,
+  weivel_standard_described_cancel,
   weivel_standard_description,
 } as const;
 

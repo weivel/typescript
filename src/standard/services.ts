@@ -86,3 +86,42 @@ export const serviceOperations = {
   readonly secrets: EveryOperationOf<Secrets>;
   readonly paths: EveryOperationOf<Paths>;
 };
+
+/** One event as a listener hears it, as `weivel_standard_event` carries it, read during the call that hears it. */
+export interface HeardEvent {
+  readonly topic: string;
+  /** The identity of the plugin that published it, which the host fills and no publisher can. */
+  readonly publisher: string;
+  /** What was published; undefined when nothing was. */
+  readonly payload: NativeValue | undefined;
+  /** How many events of this subscription its full queue dropped since the one heard before this one. */
+  readonly dropped: number | bigint;
+}
+
+/** Hears one event, on the host program's thread, never the publisher's; what it throws is logged and goes no further. */
+export type EventListener = (event: HeardEvent) => void;
+
+/** One subscription, heard until its release. */
+export interface EventSubscription {
+  /**
+   * Ends the subscription: once it returns, its listener is never heard again, and a release from inside that
+   * listener takes effect when the listener returns. A second call does nothing.
+   */
+  release(): void;
+}
+
+/**
+ * One plugin's events, served under the standard's events service id, as `weivel_standard_events` defines them: a
+ * plugin publishes only on the topics its manifest lists in `events.publishes`, and subscribes only to those it lists
+ * in `events.subscribes`. A topic it did not declare, or any call once its events are closed, throws a ServiceRefusal
+ * naming the topic; a payload no value tree holds throws a TypeError.
+ *
+ * @implNote Synchronous, unlike Config: no operation waits for anything, a publisher never waits for a listener, and
+ * a listener's own publishes, subscribes and releases take effect inside it, as `events.h` says they do.
+ */
+export interface Events {
+  /** Publishes one event to every subscription to `topic` open now; `payload` undefined publishes none. */
+  publish(topic: string, payload?: NativeValue): void;
+  /** Subscribes `listener` to every event published on `topic` from now on, none from before. */
+  subscribe(topic: string, listener: EventListener): EventSubscription;
+}

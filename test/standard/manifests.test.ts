@@ -19,6 +19,7 @@ const fullManifest = {
     consumes: ["calendar:day", { id: "calendar:week", provider: "git:4b825dc642cb6eb9a060e54bf8d69288fbee4904", degradable: true, constraints: { latency: 9 } }],
   },
   permissions: ["time"],
+  events: { publishes: ["clock.ticked"], subscribes: ["calendar.turned"] },
 };
 
 function manifestText(importName: string, extra: Record<string, unknown> = {}): string {
@@ -61,6 +62,7 @@ describe("loading a manifest", () => {
       },
       permissions: ["time"],
       identity: undefined,
+      events: { publishes: ["clock.ticked"], subscribes: ["calendar.turned"] },
     });
   });
 

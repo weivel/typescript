@@ -30,11 +30,21 @@ import {
   type StandardFunctions,
   type StandardStructName,
 } from "./declarations.js";
+import { EventBus, type EventBusOptions } from "./event-bus.js";
 import { copyManifestView } from "./manifest.js";
 
 export interface StandardLibrary {
   readonly path: string;
   readonly functions: StandardFunctions;
+  readonly native: koffi.IKoffiLib;
+}
+
+/** The addresses of the tables through which the wire's addon reaches the engine, its pump and its pool (spec 10.3, S8). */
+export interface WireTables {
+  readonly engine: bigint;
+  readonly pump: bigint;
+  readonly pool: bigint;
+  readonly refusalRelease: bigint;
 }
 
 /** The service ids the standard defines, as its library answers them. */
@@ -45,6 +55,7 @@ export interface StandardServiceIds {
   readonly log: string;
   readonly scope: string;
   readonly host: string;
+  readonly events: string;
 }
 
 /** The standard library the package's own build leaves in `native/`, beside the core. */
@@ -65,7 +76,8 @@ export function loadStandardLibrary(path: string = defaultStandardLibraryPath())
       `The weivel standard library is not at ${path}. Build it with \`node scripts/native.ts\`, or pass the path of a built one.`,
     );
   }
-  const library: StandardLibrary = { path, functions: bindStandardFunctions(koffi.load(path)) };
+  const native = koffi.load(path);
+  const library: StandardLibrary = { path, functions: bindStandardFunctions(native), native };
   loadedLibraries.set(path, library);
   return library;
 }
@@ -106,11 +118,13 @@ function answer<Value>(status: Status, value: Value | undefined, refusal: Standa
 /** Every default the standard ships, reached through one loaded standard library. */
 export class Standard {
   readonly #functions: StandardFunctions;
+  readonly #native: koffi.IKoffiLib;
   readonly path: string;
   readonly serviceIds: StandardServiceIds;
 
   constructor(library: StandardLibrary) {
     this.#functions = library.functions;
+    this.#native = library.native;
     this.path = library.path;
     this.serviceIds = {
       config: this.#functions.weivel_standard_service_config() as string,
@@ -119,7 +133,40 @@ export class Standard {
       log: this.#functions.weivel_standard_service_log() as string,
       scope: this.#functions.weivel_standard_service_scope() as string,
       host: this.#functions.weivel_standard_service_host() as string,
+      events: this.#functions.weivel_standard_service_events() as string,
     };
+  }
+
+  /**
+   * The tables of the engine, the pump and the pool for a binding built against engine `version`, or undefined when
+   * this standard serves none of that version.
+   */
+  wireTables(version: number): WireTables | undefined {
+    const tables = [this.#functions.weivel_standard_wire_engine_api, this.#functions.weivel_standard_wire_pump_api, this.#functions.weivel_standard_wire_pool_api].map(
+      (api) => api(version) as object | null,
+    );
+    if (tables.some((table) => table === null)) {
+      return undefined;
+    }
+    const [engine, pump, pool] = tables.map((table) => koffi.address(table)) as [bigint, bigint, bigint];
+    return { engine, pump, pool, refusalRelease: koffi.address(this.#native.symbol("weivel_standard_refusal_release", "uint8_t")) };
+  }
+
+  /** The standard's calls prepared for the checked description at `description`, or undefined when it cannot prepare them. */
+  prepareCalls(description: object): bigint | undefined {
+    const made: unknown[] = [null];
+    const status = this.#functions.weivel_standard_calls_make(description, null, made) as number;
+    return status === Status.Ok && made[0] !== null ? koffi.address(made[0] as object) : undefined;
+  }
+
+  /** Frees what prepareCalls made, once no call through it runs or may still start. */
+  releaseCalls(calls: bigint): void {
+    this.#functions.weivel_standard_calls_release(calls);
+  }
+
+  /** The address of weivel_standard_calls_invoke, which the addon calls on the standard's pool. */
+  callsInvokeAddress(): bigint {
+    return koffi.address(this.#native.symbol("weivel_standard_calls_invoke", "uint8_t"));
   }
 
   /** Validates a JSON manifest and, only when it is valid, reads it, as weivel_standard_load_manifest does. */
@@ -262,6 +309,16 @@ export class Standard {
       return checked;
     }
     return this.#functions.weivel_standard_description_answers(description, definition, refusal) as Status;
+  }
+
+  /** Makes an event bus of the standard's. @throws EventBusError for a capacity the bus refuses. */
+  createEventBus(options: EventBusOptions): EventBus {
+    return new EventBus(this.#functions, options);
+  }
+
+  /** The standard's own description of `weivel_standard_events`, which binds every plugin's events. */
+  eventsDescription(): object {
+    return this.#functions.weivel_standard_events_description() as object;
   }
 
   #manifestView(manifest: object): object {

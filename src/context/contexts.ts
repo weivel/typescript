@@ -218,6 +218,16 @@ export class PluginContexts {
     return undefined;
   }
 
+  /** The implementation `owner` itself provided of the capability `id` and the core has not ended, or undefined. */
+  providedBy(owner: bigint, id: string): object | undefined {
+    for (const [implementation, offered] of this.#state.implementations.entries()) {
+      if (offered.owner === owner && offered.id === id && !this.#state.hasEnded(implementation)) {
+        return offered.object as object;
+      }
+    }
+    return undefined;
+  }
+
   /** What `plugin` holds for the implementation handle the core handed it, or undefined once revoked. */
   held(plugin: bigint, implementation: bigint): unknown {
     return this.#state.holdings.lookup(plugin, implementation)?.implementation;

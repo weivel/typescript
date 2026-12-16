@@ -2,6 +2,7 @@ import koffi from "koffi";
 import { Status } from "../../core/constants.js";
 import { CallArena } from "./arena.js";
 import { DescribedKind, DescribedRole } from "./layout.js";
+import type { HandedInDefinition, HandedInShape } from "./handed-in.js";
 import type { DescribedLayouts, LaidOutType, ReachPlan } from "./layouts.js";
 import { none, DescribedCallError, OperationNotOfferedError } from "./outcome.js";
 import type { DescribedOperation, DescribedParameter } from "./reader.js";
@@ -27,7 +28,7 @@ export class ReleaseCall {
     if (this.functionPointer === null) {
       return;
     }
-    koffi.call(this.functionPointer, releasePrototype, this.context, pointer);
+    synchronously(() => koffi.call(this.functionPointer, releasePrototype, this.context, pointer));
   }
 }
 
@@ -49,12 +50,45 @@ export interface OperationTarget {
   readonly isOpen: () => boolean;
   /** Whether the binary is still mapped, so a provider's release may still be called. */
   readonly canRelease: () => boolean;
+  /**
+   * Calls operation `operation` of the definition on the standard's pool, handed one pointer per parameter after the
+   * context at `argumentsAddress`, answering the status it returned; absent where no pool was given.
+   */
+  readonly poolCall?: (operation: number, argumentsAddress: bigint) => Promise<number>;
 }
 
 /** How large a block an answer or a refusal is handed, and the size its leading `size` is set to, if it has one. */
 interface BlockShape {
   readonly byteSize: number;
   readonly leadingSize: number | undefined;
+}
+
+/** What wraps each C call the binding makes on the calling thread; none until a host brackets them. */
+let synchronousCallBracket: (<Answer>(call: () => Answer) => Answer) | undefined;
+
+/**
+ * Wraps every C call a bound definition makes on the calling thread from now on, so a host can tell the C side what the
+ * call is made within: a wire's SERVE, whose cause a stand-in call it reaches must carry (records spec 10.7, rev 65).
+ */
+export function bracketSynchronousCalls(bracket: <Answer>(call: () => Answer) => Answer): void {
+  synchronousCallBracket = bracket;
+}
+
+function synchronously<Answer>(call: () => Answer): Answer {
+  return synchronousCallBracket === undefined ? call() : synchronousCallBracket(call);
+}
+
+/** Writes a scalar input into its slot as C passes it. */
+function writeScalarSlot(view: DataView, at: number, kind: number, value: number | bigint): void {
+  if (kind === DescribedKind.U32) {
+    view.setUint32(at, Number(value), true);
+  } else if (kind === DescribedKind.F64) {
+    view.setFloat64(at, Number(value), true);
+  } else if (kind === DescribedKind.I64) {
+    view.setBigInt64(at, BigInt(value), true);
+  } else {
+    view.setBigUint64(at, BigInt(value), true);
+  }
 }
 
 /** A block an operation hands its provider as an answer or a refusal, emptied before the call, its leading size set. */
@@ -115,7 +149,8 @@ type ParameterStep =
   | { readonly role: "refusal" }
   | { readonly role: "count"; readonly parameter: DescribedParameter }
   | { readonly role: "scalar"; readonly parameter: DescribedParameter }
-  | { readonly role: "reached"; readonly parameter: DescribedParameter; readonly plan: ReachPlan; readonly countIndex: number };
+  | { readonly role: "reached"; readonly parameter: DescribedParameter; readonly plan: ReachPlan; readonly countIndex: number }
+  | { readonly role: "handedIn"; readonly parameter: DescribedParameter; readonly shape: HandedInShape };
 
 /** What a caller of the bound object's method hands it: one value per input parameter, keyed by its name. */
 export type OperationInput = Readonly<Record<string, unknown>>;
@@ -123,6 +158,10 @@ export type OperationInput = Readonly<Record<string, unknown>>;
 /** How an operation is called: on the calling thread, or on koffi's worker thread for one its description marks blocking. */
 export interface OperationOptions {
   readonly blocking: boolean;
+  /** The operation's index in its description's operations, a release included. */
+  readonly index: number;
+  /** The shape of a definition handed in as an input, by the definition its parameter names. */
+  readonly handedIn: (definition: string | null) => HandedInShape;
 }
 
 /**
@@ -153,6 +192,10 @@ export class OperationCall {
   readonly #refusal: RefusalSlot | undefined;
   readonly #fixed: CallBlocks | undefined;
   readonly #workers = new Map<bigint, WorkerFunction>();
+  readonly #handedIn: (definition: string | null) => HandedInShape;
+  /** Whether every parameter after the context is a scalar, an answer or a refusal, so the pool can be handed it. */
+  readonly #poolable: boolean;
+  readonly #operationIndex: number;
   #calling = false;
 
   /** @throws DescriptionLayoutError for a parameter reaching an element this binding cannot marshal. */
@@ -164,6 +207,8 @@ export class OperationCall {
   ) {
     this.name = operation.name;
     this.blocking = options.blocking;
+    this.#operationIndex = options.index;
+    this.#handedIn = options.handedIn;
     this.#operation = operation;
     this.#counted = new Set(operation.parameters.flatMap((parameter) => (parameter.count === null ? [] : [parameter.count])));
     operation.parameters.forEach((parameter) =>
@@ -189,6 +234,8 @@ export class OperationCall {
     this.#answers = answers;
     this.#refusal = refusal;
     this.answerParameters = answers.map((slot) => slot.parameter);
+    this.#poolable =
+      this.#steps[0]?.role === "context" && this.#steps.slice(1).every((step) => step.role === "scalar" || step.role === "answer" || step.role === "refusal");
     this.keepsAnswers = answers.some((slot) => this.layouts.carriesDefinition(slot.parameter));
     if (!this.blocking && !this.keepsAnswers) {
       this.#fixed = this.#allocateBlocks(false);
@@ -209,6 +256,9 @@ export class OperationCall {
     }
     if (isScalarKind(parameter.kind)) {
       return { role: "scalar", parameter };
+    }
+    if (parameter.kind === DescribedKind.Definition) {
+      return { role: "handedIn", parameter, shape: this.#handedIn(parameter.type) };
     }
     const countIndex = parameter.count === null ? -1 : this.#operation.parameters.findIndex((candidate) => candidate.name === parameter.count);
     return { role: "reached", parameter, plan: this.layouts.planOf(parameter), countIndex };
@@ -259,6 +309,9 @@ export class OperationCall {
     if (target.functionPointer === null) {
       throw new OperationNotOfferedError(this.definition, this.name);
     }
+    if (this.blocking && this.#poolable) {
+      return this.#invokeCounted(input, target, target.functionPointer);
+    }
     refuseUnknownNames(input, this.inputNames, `${this.name}'s input`);
     return this.blocking ? this.#invokeOnWorker(input, target, target.functionPointer) : this.#invokeHere(input, target, target.functionPointer);
   }
@@ -270,17 +323,19 @@ export class OperationCall {
     this.#calling = this.#fixed !== undefined;
     const arena = new CallArena();
     const blocks = this.#blocksForCall();
+    const handedIn: HandedInDefinition[] = [];
     let prepared = false;
     try {
       const writer = new StructWriter(target.structs, arena);
-      const parameters = this.#prepare(writer, input, blocks, target.context);
+      const parameters = this.#prepare(writer, input, blocks, target.context, handedIn);
       prepared = true;
-      const status = koffi.call(functionPointer, this.#proto, ...parameters) as number;
-      return this.#outcome(writer, status, blocks, target);
+      const status = synchronously(() => koffi.call(functionPointer, this.#proto, ...parameters)) as number;
+      return this.#outcome(writer, status, blocks, target, false, handedIn);
     } finally {
       if (!prepared) {
         this.#freeOwned(blocks);
       }
+      handedIn.forEach((definition) => definition.end());
       arena.free();
       this.#calling = false;
     }
@@ -289,13 +344,15 @@ export class OperationCall {
   #invokeOnWorker(input: OperationInput, target: OperationTarget, functionPointer: object): Promise<unknown> {
     const arena = new CallArena();
     const blocks = this.#blocksForCall();
+    const handedIn: HandedInDefinition[] = [];
     let writer: StructWriter;
     let parameters: unknown[];
     try {
       writer = new StructWriter(target.structs, arena);
-      parameters = this.#prepare(writer, input, blocks, target.context);
+      parameters = this.#prepare(writer, input, blocks, target.context, handedIn);
     } catch (error) {
       this.#freeOwned(blocks);
+      handedIn.forEach((definition) => definition.end());
       arena.free();
       return Promise.reject(error);
     }
@@ -308,16 +365,85 @@ export class OperationCall {
             this.#freeOwned(blocks);
             reject(error);
           } else {
-            resolve(this.#outcome(writer, status, blocks, target, !target.isOpen()));
+            resolve(this.#outcome(writer, status, blocks, target, !target.isOpen(), handedIn));
           }
         } catch (outcomeError) {
           reject(outcomeError);
         } finally {
+          handedIn.forEach((definition) => definition.end());
           arena.free();
           target.calls.end();
         }
       });
     });
+  }
+
+  /**
+   * Calls a blocking operation the pool can take, on the pool where one was given.
+   *
+   * @implNote The call counts as running before its input is read: reading it runs the caller's code, which may release
+   * the very answer that holds the definition and the calls prepared for it.
+   */
+  async #invokeCounted(input: OperationInput, target: OperationTarget, functionPointer: object): Promise<unknown> {
+    target.calls.begin();
+    try {
+      refuseUnknownNames(input, this.inputNames, `${this.name}'s input`);
+      const { poolCall } = target;
+      return await (poolCall === undefined ? this.#invokeOnWorker(input, target, functionPointer) : this.#invokeOnPool(input, target, poolCall));
+    } finally {
+      target.calls.end();
+    }
+  }
+
+  /**
+   * Calls the operation on the standard's pool, never libuv's (records spec 10.7, B2), its parameters laid out as the
+   * standard's calls take them: a slot per parameter after the context, and a pointer to each.
+   */
+  #invokeOnPool(input: OperationInput, target: OperationTarget, poolCall: NonNullable<OperationTarget["poolCall"]>): Promise<unknown> {
+    const arena = new CallArena();
+    const blocks = this.#blocksForCall();
+    const writer = new StructWriter(target.structs, arena);
+    const count = this.#steps.length - 1;
+    const memory = koffi.alloc("uint8_t", Math.max(1, count * 16)) as object;
+    const view = new DataView(koffi.view(memory, Math.max(1, count * 16)));
+    const base = koffi.address(memory);
+    try {
+      const parameters = this.#prepare(writer, input, blocks, target.context, []);
+      this.#steps.slice(1).forEach((step, at) => {
+        const value = parameters[at + 1];
+        if (step.role === "scalar") {
+          writeScalarSlot(view, at * 8, step.parameter.kind, value as number | bigint);
+        } else {
+          view.setBigUint64(at * 8, value === null ? 0n : koffi.address(value as object), true);
+        }
+        view.setBigUint64(count * 8 + at * 8, base + BigInt(at * 8), true);
+      });
+    } catch (error) {
+      this.#freeOwned(blocks);
+      arena.free();
+      koffi.free(memory);
+      return Promise.reject(error);
+    }
+    target.calls.begin();
+    const settle = (): void => {
+      arena.free();
+      koffi.free(memory);
+      target.calls.end();
+    };
+    return poolCall(this.#operationIndex, base + BigInt(count * 8)).then(
+      (status) => {
+        try {
+          return this.#outcome(writer, status, blocks, target, !target.isOpen(), []);
+        } finally {
+          settle();
+        }
+      },
+      (error: unknown) => {
+        this.#freeOwned(blocks);
+        settle();
+        throw error;
+      },
+    );
   }
 
   /** The operation at `functionPointer` as a koffi function, whose `async` calls it on the worker thread. */
@@ -331,7 +457,7 @@ export class OperationCall {
     return worker;
   }
 
-  #prepare(writer: StructWriter, input: OperationInput, blocks: CallBlocks, context: object | null): unknown[] {
+  #prepare(writer: StructWriter, input: OperationInput, blocks: CallBlocks, context: object | null, handedIn: HandedInDefinition[]): unknown[] {
     const parameters = new Array<unknown>(this.#steps.length);
     this.#steps.forEach((step, index) => {
       switch (step.role) {
@@ -350,6 +476,12 @@ export class OperationCall {
         case "scalar":
           parameters[index] = scalarForC(step.parameter.kind, input[step.parameter.name], `${this.name}'s ${step.parameter.name}`);
           return;
+        case "handedIn": {
+          const definition = step.shape.build(input[step.parameter.name], `${this.name}'s ${step.parameter.name}`, writer.arena);
+          handedIn.push(definition);
+          parameters[index] = definition.pointer;
+          return;
+        }
         case "reached": {
           const written = writer.written(step.plan, input[step.parameter.name], `${this.name}'s ${step.parameter.name}`, true);
           parameters[index] = written.value;
@@ -365,13 +497,18 @@ export class OperationCall {
   /**
    * @param releasedAtOnce whether the binary closed to calls while a worker call ran: the call still answers, and every
    * handle and carried definition it answered is released at once, since the unload that would release them has run.
+   * @param handedIn the definitions the caller handed in, which every handle the call answered holds; with none
+   * answered, the holdings of what the call was made through hold them, so they live until its unload.
    */
-  #outcome(writer: StructWriter, status: number, blocks: CallBlocks, target: OperationTarget, releasedAtOnce = false): unknown {
-    const carried = new Carried();
+  #outcome(writer: StructWriter, status: number, blocks: CallBlocks, target: OperationTarget, releasedAtOnce: boolean, handedIn: readonly HandedInDefinition[]): unknown {
+    const carried = new Carried(handedIn);
     let kept = false;
     try {
       if (status === Status.Ok) {
         const answer = this.#answer(this.#answers.map((slot, index) => [slot.parameter.name, this.#readAnswer(writer, slot, blocks.answers[index]!, carried)] as const));
+        if (carried.handles.length === 0) {
+          handedIn.forEach((definition) => target.structs.holdings.keep(definition.hold()));
+        }
         kept = carried.keepsAnswer;
         const answered = kept ? this.#keep(answer as object, carried, blocks, target) : answer;
         if (releasedAtOnce) {

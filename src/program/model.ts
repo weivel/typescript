@@ -13,6 +13,8 @@ export interface RunHostOptions {
   readonly coreLibraryPath?: string;
   /** The standard's shared library; `native/` beside the package by default. */
   readonly standardLibraryPath?: string;
+  /** The wire's Node-API addon, loaded only by a plan that exports or imports; `native/` beside the package by default. */
+  readonly wireAddonPath?: string;
   /** Where the program writes what went wrong and the core's logs; the console by default. */
   readonly log?: Logger;
   /** The export of each plugin's entry module that is the plugin; `default` by default. */
@@ -51,6 +53,19 @@ export interface PlannedPlugin {
   readonly entry: string;
 }
 
+/** A weivel_standard_host_export: the capabilities the program serves at its endpoint to a peer proving the secret. */
+export interface PlannedExport {
+  readonly capabilities: readonly string[];
+  readonly endpoint?: string | null;
+  readonly secret: Uint8Array;
+}
+
+/** A weivel_standard_host_import: the endpoint the program imports from, proving the secret. */
+export interface PlannedImport {
+  readonly endpoint?: string | null;
+  readonly secret: Uint8Array;
+}
+
 /**
  * A weivel_standard_host_plan as the bound `start` answers it: a NULL text is null, a NONE value is undefined, and a
  * member past the size the provider answered is left out.
@@ -64,6 +79,11 @@ export interface HostPlan {
   readonly action_arguments?: NativeValue;
   readonly action_service?: string | null;
   readonly action_method?: string | null;
+  /** How many events each subscription holds, 0 meaning the standard's default; absent from a provider compiled before it. */
+  readonly event_queue_capacity?: number;
+  /** What the program serves to and takes from other programs; absent from a provider compiled before them. */
+  readonly exports?: readonly PlannedExport[];
+  readonly imports?: readonly PlannedImport[];
 }
 
 /** A weivel_standard_host_outcome as the bound `started` takes it. */

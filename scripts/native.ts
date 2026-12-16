@@ -11,8 +11,9 @@ interface BuiltTarget {
 }
 
 interface NativeLibrary {
-  /** The CMake project, a path under `siblings/`. */
+  /** The CMake project: a path under `siblings/`, or this repository's own `addon`. */
   sibling: string;
+  own?: boolean;
   /** The build directory's name under `build/`, kept short since MSBuild's paths below it are long. */
   buildName: string;
   targets: BuiltTarget[];
@@ -50,8 +51,16 @@ const nativeLibraries: NativeLibrary[] = [
         destination: testLibraryDirectory,
       },
       { target: "layouts", fileName: executableFileName("layouts"), destination: testLibraryDirectory },
+      {
+        target: "weivel_standard_wire_probe",
+        fileName: sharedLibraryFileName("weivel_standard_wire_probe"),
+        destination: testLibraryDirectory,
+      },
     ],
-    configureDefinitions: [`-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`],
+    configureDefinitions: [
+      `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
+      `-DLIBFFI_SOURCE_DIR=${join(siblingsDirectory, "libffi")}`,
+    ],
     companions: [],
   },
   {
@@ -61,8 +70,38 @@ const nativeLibraries: NativeLibrary[] = [
     configureDefinitions: [
       `-DWEIVEL_STANDARD_SOURCE_DIR=${join(siblingsDirectory, "standard")}`,
       `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
+      `-DLIBFFI_SOURCE_DIR=${join(siblingsDirectory, "libffi")}`,
     ],
-    companions: ["library.json", "library-declares-log.json", "library-declares-a-contract.json"].map((name) => ({ source: name, destination: join(stubHostDirectory, name) })),
+    companions: ["library.json", "library-declares-log.json", "library-declares-events.json", "library-declares-a-contract.json", "library-publishes-the-relay.json"].map((name) => ({ source: name, destination: join(stubHostDirectory, name) })),
+  },
+  {
+    sibling: join("conformance", "benchmarks"),
+    buildName: "kb",
+    targets: [
+      {
+        target: "weivel-benchmark-cross-process",
+        fileName: executableFileName("weivel-benchmark-cross-process"),
+        destination: testLibraryDirectory,
+      },
+    ],
+    configureDefinitions: [
+      `-DWEIVEL_STANDARD_SOURCE_DIR=${join(siblingsDirectory, "standard")}`,
+      `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
+      `-DLIBFFI_SOURCE_DIR=${join(siblingsDirectory, "libffi")}`,
+    ],
+    companions: [],
+  },
+  {
+    sibling: "addon",
+    own: true,
+    buildName: "addon",
+    targets: [{ target: "weivel_addon", fileName: "weivel_addon.node", destination: nativeDirectory }],
+    configureDefinitions: [
+      `-DNODE_API_HEADERS_DIR=${join(repositoryRoot, "node_modules", "node-api-headers")}`,
+      `-DWEIVEL_STANDARD_SOURCE_DIR=${join(siblingsDirectory, "standard")}`,
+      `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
+    ],
+    companions: [],
   },
 ];
 
@@ -103,7 +142,7 @@ function findBuiltLibrary(libraryBuildDirectory: string, fileName: string): stri
 
 function buildNativeLibrary(library: NativeLibrary): void {
   const libraryBuildDirectory = join(buildDirectory, library.buildName);
-  const sourceDirectory = requireSibling(library.sibling);
+  const sourceDirectory = library.own === true ? join(repositoryRoot, library.sibling) : requireSibling(library.sibling);
   runCmake([
     "-S",
     sourceDirectory,

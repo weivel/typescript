@@ -1,5 +1,5 @@
 {
-  "format": 2,
+  "format": 3,
   "name": "typescript",
   "description": "The TypeScript language implementation of weivel: a binding of the C core and the C standard that decides nothing itself.",
   "topics": [
@@ -11,21 +11,37 @@
       "at": [
         "github:1426141679"
       ],
-      "version": 3
+      "standards": [
+        {
+          "name": "kit",
+          "version": 10
+        }
+      ]
     },
     {
       "id": "git:48f4f179323bba14d0bbde60183da7c9d50acdbb",
       "at": [
         "github:1455223370"
       ],
-      "version": 2
+      "standards": [
+        {
+          "name": "core",
+          "version": 3
+        }
+      ]
     },
     {
       "id": "git:d343862b1b1c21340122e4cc3c30793431ffad22",
       "at": [
         "github:1456093642"
       ],
-      "version": 2
+      "standards": [
+        {
+          "name": "standard",
+          "version": 4,
+          "pinned": "S-102"
+        }
+      ]
     }
   ],
   "dependencies": [
@@ -34,7 +50,7 @@
       "at": [
         "github:1455223370"
       ],
-      "commit": "4f27c4cfc6ee6f7e4d6729f961da03b3510f437d",
+      "commit": "5087502beb0737a5af992551a7ab321c44296b42",
       "path": "siblings/core"
     },
     {
@@ -42,7 +58,7 @@
       "at": [
         "github:1456093642"
       ],
-      "commit": "c5d7120b29e6eaa7f8809c7a78c6cd10da522276",
+      "commit": "da204e237526ab9ff0c4b0405bb9825492531cee",
       "path": "siblings/standard"
     },
     {
@@ -50,8 +66,16 @@
       "at": [
         "github:1426141679"
       ],
-      "commit": "aabeced54704882f65cb6100c2577d5b8ab53ae6",
+      "commit": "709bb17946b52fd3d40fa75344ac2fcb6759a5e1",
       "path": "siblings/conformance"
+    },
+    {
+      "id": "git:c6dddbd02bad9654ed58cdb0feb360934d105dec",
+      "at": [
+        "github:321154"
+      ],
+      "commit": "0051b11c99779f8aa9ea912919c8421dea3e7a24",
+      "path": "siblings/libffi"
     }
   ]
 }

@@ -1,7 +1,8 @@
 import type { ActivationPlan, CoreOptions, EdgeSource, ListenerErrorSink, Manifest, Refusal } from "../core/index.js";
 import type { Logger, PluginContext } from "../context/index.js";
+import type { PublishedContract } from "../context/state.js";
 import type { LibraryDeclaration } from "../standard/answers.js";
-import type { BoundDefinition } from "./description/definition.js";
+import type { BlockingCalls, BoundDefinition } from "./description/definition.js";
 import type { NativeValue } from "./description/values.js";
 import type { DescriptionCheck, LibraryDefinition } from "./libraries.js";
 import type { Clock, Scheduler, TimerMoveListener } from "../timer/index.js";
@@ -55,6 +56,11 @@ export interface HostOptions {
    * library that declares one.
    */
   readonly descriptionCheck?: DescriptionCheck;
+  /**
+   * The standard's pool, on which a `@blocking` operation of a described definition runs whose parameters after the
+   * context are scalars, answers and refusals; every other blocking call runs on koffi's worker, as without it.
+   */
+  readonly blockingCalls?: BlockingCalls;
 }
 
 /** A plugin the core registered for this host, with the entry its caller handed in. */
@@ -138,6 +144,8 @@ export interface LoadedLibrary {
   readonly definitions: ReadonlyMap<string, LibraryDefinition>;
   /** Each definition service that declares a description, by id, as the bound object, registered unless withheld. */
   readonly described: ReadonlyMap<string, BoundDefinition>;
+  /** Each contract the library publishes, by capability. */
+  readonly contracts: ReadonlyMap<string, PublishedContract>;
   /**
    * Unregisters every service at once and refuses every later bytes call; the binary closes once every holding of
    * each definition has been released, as each holder's `release` of its revocation says.

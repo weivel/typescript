@@ -369,6 +369,8 @@ describe("the bounds", () => {
       ["libraryCall", "library-call"],
       ["describedCall", "described-call"],
       ["blockingCall", "blocking-call"],
+      ["engineCall", "engine-call"],
+      ["engineInvoke", "engine-invoke"],
     ] as const;
     for (const [gate, kitGate] of gates) {
       for (const [nodePlatform, kitPlatform] of Object.entries(nodePlatforms)) {

@@ -13,27 +13,104 @@ export interface HostVectorPlugin {
   readonly provides?: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>>;
   /** Each capability id its manifest provides, to the operations its implementation offers, each written as an action is. */
   readonly implements?: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>>;
+  /** Its manifest's `events`, as written. */
+  readonly events?: { readonly publishes?: readonly string[]; readonly subscribes?: readonly string[] };
+  /** Whether it provides the relay, `stub-host.relay`, before its steps run, or consumes it. */
+  readonly relay?: "provides" | "consumes";
 }
+
+/** The capability the kit's relay is published under. */
+export const relayCapability = "stub-host.relay";
 
 /** The ids a plugin of a `host` vector consumes unless it carries `consumes`. */
 export const consumedServiceIds = ["weivel.config", "weivel.secrets", "weivel.paths", "weivel.log"] as const;
 
-const stepKinds = ["log", "logSetting", "set", "absent", "callScoped", "waitFor", "pause", "throw", "provide"] as const;
+/** The id a plugin of a `host` vector consumes beside `consumedServiceIds` when it carries `events`. */
+export const eventsServiceId = "weivel.events";
+
+/** The ids a plugin of a `host` vector consumes: its own `consumes`, or the four, and `weivel.events` when it declares events. */
+export function consumedServiceIdsOf(plugin: HostVectorPlugin): readonly string[] {
+  return plugin.consumes ?? (plugin.events === undefined ? consumedServiceIds : [...consumedServiceIds, eventsServiceId]);
+}
+
+const stepKinds = [
+  "log",
+  "logSetting",
+  "set",
+  "absent",
+  "callScoped",
+  "waitFor",
+  "pause",
+  "throw",
+  "provide",
+  "subscribe",
+  "publish",
+  "release",
+  "greet",
+  "count",
+  "wait",
+  "waitForTheEnd",
+  "waitAndCancel",
+  "awaitWithdrawn",
+] as const;
 const actionKinds = ["echo", "answer", "throw"] as const;
 const longestPauseMillis = 10_000;
+
+function isText(value: unknown): boolean {
+  return typeof value === "string" && value !== "";
+}
+
+/** A `subscribe` step: its topic, and only `quiet` and `onHear` beside it, each step of `onHear` of a known kind. */
+function isSubscribeStep(step: Readonly<Record<string, unknown>>): boolean {
+  const { subscribe, quiet, onHear, ...rest } = step;
+  const stepsHeard = onHear === undefined || (Array.isArray(onHear) && onHear.every((heard) => typeof heard === "object" && heard !== null && isStepOfItsKind(heard)));
+  return Object.keys(rest).length === 0 && isText(subscribe) && (quiet === undefined || quiet === true) && stepsHeard;
+}
+
+/** A `publish` step: its topic, and only `payload` and a `times` of at least one beside it. */
+function isPublishStep(publish: unknown): boolean {
+  if (typeof publish !== "object" || publish === null || Array.isArray(publish)) {
+    return false;
+  }
+  const { topic, times } = publish as Readonly<Record<string, unknown>>;
+  const onlyItsMembers = Object.keys(publish).every((key) => ["topic", "payload", "times"].includes(key));
+  return onlyItsMembers && isText(topic) && (times === undefined || (Number.isInteger(times) && (times as number) >= 1));
+}
 
 function isStepOfItsKind(step: Readonly<Record<string, unknown>>): boolean {
   const keys = Object.keys(step);
   const kind = stepKinds.find((candidate) => keys.includes(candidate));
+  if (kind === "subscribe") {
+    return isSubscribeStep(step);
+  }
   const expected = kind === "set" ? ["set", "to"] : [kind];
   if (kind === undefined || keys.length !== expected.length || !expected.every((key) => keys.includes(key!))) {
     return false;
+  }
+  if (kind === "publish") {
+    return isPublishStep(step.publish);
+  }
+  if (kind === "release") {
+    return isText(step.release);
   }
   if (kind === "waitFor") {
     return typeof step.waitFor === "string" && step.waitFor !== "";
   }
   if (kind === "provide" || kind === "callScoped") {
     return typeof step[kind] === "string" && step[kind] !== "";
+  }
+  if (kind === "greet") {
+    return typeof step.greet === "string";
+  }
+  if (kind === "wait" || kind === "waitForTheEnd" || kind === "waitAndCancel") {
+    return Number.isInteger(step[kind]) && (step[kind] as number) >= 0;
+  }
+  if (kind === "awaitWithdrawn") {
+    return step.awaitWithdrawn === true;
+  }
+  if (kind === "count") {
+    const count = step.count as Readonly<Record<string, unknown>> | null;
+    return typeof count === "object" && count !== null && Object.keys(count).every((key) => ["from", "to", "read"].includes(key)) && Number.isInteger(count.from) && Number.isInteger(count.to);
   }
   if (kind === "pause") {
     return Number.isInteger(step.pause) && (step.pause as number) >= 1 && (step.pause as number) <= longestPauseMillis;
@@ -82,20 +159,30 @@ import { join } from "node:path";
 
 const infoLevel = 3;
 const pollMillis = 5;
+const sleeper = new Int32Array(new SharedArrayBuffer(4));
+const subscriptions = [];
 let activeContext;
 
 function sleep(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-async function waitFor(fileName) {
+function sleepNow(milliseconds) {
+  Atomics.wait(sleeper, 0, 0, milliseconds);
+}
+
+async function waitFor(fileName, inListener) {
   const path = join(runDirectory, fileName);
   const startedAt = Date.now();
   while (!existsSync(path)) {
     if (Date.now() - startedAt > boundMillis) {
       throw new Error(fileName + " did not appear within " + boundMillis + " ms");
     }
-    await sleep(pollMillis);
+    if (inListener) {
+      sleepNow(pollMillis);
+    } else {
+      await sleep(pollMillis);
+    }
   }
 }
 
@@ -142,6 +229,63 @@ async function callScoped(context, id) {
   await info(context, id + " answered " + (await echo.plugin_name()));
 }
 
+function events(context) {
+  const offered = service(context, "weivel.events");
+  if (offered === undefined) {
+    throw new Error("no weivel.events was offered to this plugin");
+  }
+  return offered;
+}
+
+function refused(context, operation, topic) {
+  return info(context, "refused " + operation + " " + context.manifest.importName + " " + topic);
+}
+
+function payloadText(payload) {
+  return payload === undefined ? "none" : JSON.stringify(payload);
+}
+
+function hear(context, topic, step) {
+  return (event) => {
+    if (step.quiet !== true) {
+      info(context, "heard " + context.manifest.importName + " " + event.topic + " from " + event.publisher + " " + payloadText(event.payload) + " dropped " + event.dropped);
+    }
+    for (const heardStep of step.onHear ?? []) {
+      Promise.resolve(runStep(context, heardStep, true)).catch(() => undefined);
+    }
+  };
+}
+
+function subscribe(context, step) {
+  const offered = events(context);
+  try {
+    subscriptions.push({ topic: step.subscribe, subscription: offered.subscribe(step.subscribe, hear(context, step.subscribe, step)) });
+  } catch {
+    return refused(context, "subscribe", step.subscribe);
+  }
+}
+
+function publish(context, step) {
+  const offered = events(context);
+  for (let time = 0; time < (step.times ?? 1); time += 1) {
+    try {
+      offered.publish(step.topic, step.payload);
+    } catch {
+      return refused(context, "publish", step.topic);
+    }
+  }
+}
+
+function release(context, topic) {
+  events(context);
+  const held = subscriptions.findIndex((candidate) => candidate.topic === topic);
+  if (held < 0) {
+    return refused(context, "release", topic);
+  }
+  const [{ subscription }] = subscriptions.splice(held, 1);
+  subscription.release();
+}
+
 async function provide(context, id) {
   try {
     context.provide(context.capability(id), methodsOf(implementations[id] ?? {}));
@@ -152,29 +296,222 @@ async function provide(context, id) {
   await info(context, "provided " + id);
 }
 
-async function runStep(context, step) {
+const relayType = { id: relayCapability };
+const tickets = new Map();
+let relayStopped = false;
+
+function refusal(detail) {
+  const error = new Error(detail);
+  error.detail = detail;
+  return error;
+}
+
+function relayProvided(context) {
+  const plugin = context.manifest.importName;
+  return {
+    async greet({ name }) {
+      if (name === null || name === "") {
+        throw refusal(plugin + " greets no one nameless");
+      }
+      return { text: "hello " + name + " from " + plugin };
+    },
+    async count({ from, to }) {
+      return { from, to, at: from };
+    },
+    async next({ run }) {
+      if (run.at >= run.to) {
+        return { value: 0, ended: 1 };
+      }
+      return { value: run.at++, ended: 0 };
+    },
+    release_run(run) {
+      void info(context, "released run " + run.from + " " + run.to);
+    },
+    async wait({ ticket }) {
+      await info(context, "waiting " + ticket);
+      const reason = await new Promise((resolve) => {
+        if (relayStopped) {
+          resolve("the provider stopped");
+          return;
+        }
+        const timer = setTimeout(() => {
+          tickets.delete(ticket);
+          resolve("ticket " + ticket + " was never cancelled");
+        }, 10_000);
+        tickets.set(ticket, (why) => {
+          clearTimeout(timer);
+          tickets.delete(ticket);
+          resolve(why);
+        });
+      });
+      throw refusal(reason);
+    },
+    async cancel({ ticket }) {
+      const waiting = tickets.get(ticket);
+      if (waiting === undefined) {
+        return 0;
+      }
+      waiting("ticket " + ticket + " was cancelled");
+      await info(context, "cancelled " + ticket);
+      return 1;
+    },
+  };
+}
+
+function stopRelay() {
+  relayStopped = true;
+  for (const waiting of [...tickets.values()]) {
+    waiting("the provider stopped");
+  }
+}
+
+function relayOf(context) {
+  return context.capabilities.all(relayType)[0];
+}
+
+function detailOf(error) {
+  return error?.detail ?? null;
+}
+
+async function greet(context, relay, name) {
+  try {
+    const greeting = await relay.greet({ name });
+    await info(context, "greeted " + greeting.text);
+  } catch (error) {
+    await info(context, "refused greet " + (detailOf(error) ?? String(error?.message)));
+  }
+}
+
+async function count(context, relay, { from, to, read }) {
+  const run = await relay.count({ from, to });
+  let said = "counted";
+  let ended = false;
+  for (let reads = 0; read === undefined || reads < read; reads++) {
+    const next = await relay.next({ run });
+    if (next.ended === 1) {
+      said += " end";
+      ended = true;
+      break;
+    }
+    said += " " + next.value;
+  }
+  await info(context, said);
+  if (ended) {
+    relay.release_run(run);
+  }
+}
+
+async function wait(context, relay, ticket, noDetailWords) {
+  try {
+    await relay.wait({ ticket });
+    await info(context, "waited " + ticket + " ok");
+  } catch (error) {
+    const detail = detailOf(error);
+    if (noDetailWords) {
+      await info(context, "waited " + ticket + " refused " + (detail === null || detail === "" ? "no-detail" : "detail"));
+    } else {
+      await info(context, "waited " + ticket + (detail === null || detail === "" ? " refused" : " refused: " + detail));
+    }
+  }
+}
+
+async function waitAndCancel(context, relay, ticket) {
+  const waiting = wait(context, relay, ticket, false);
+  const startedAt = Date.now();
+  let reached = false;
+  while (!reached && Date.now() - startedAt < 10_000) {
+    await sleep(10);
+    reached = (await relay.cancel({ ticket })) === 1;
+  }
+  await waiting;
+  await info(context, (reached ? "cancel reached " : "cancel never reached ") + ticket);
+}
+
+async function awaitWithdrawn(context) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < 10_000) {
+    if (relayOf(context) === undefined) {
+      await info(context, "relay withdrawn");
+      return;
+    }
+    await sleep(10);
+  }
+  await info(context, "relay still provided");
+}
+
+async function runRelayStep(context, step) {
+  if ("awaitWithdrawn" in step) {
+    return awaitWithdrawn(context);
+  }
+  const relay = relayOf(context);
+  if (relay === undefined) {
+    return info(context, "relay absent");
+  }
+  if ("greet" in step) {
+    return greet(context, relay, step.greet);
+  }
+  if ("count" in step) {
+    return count(context, relay, step.count);
+  }
+  if ("wait" in step) {
+    return wait(context, relay, step.wait, false);
+  }
+  if ("waitForTheEnd" in step) {
+    return wait(context, relay, step.waitForTheEnd, true);
+  }
+  return waitAndCancel(context, relay, step.waitAndCancel);
+}
+
+async function logSetting(context, key) {
+  const answer = await service(context, "weivel.config").get({ key });
+  await info(context, key + "=" + settingText(answer));
+}
+
+/**
+ * Runs one step, every call it makes reaching its provider before it returns: inside a listener, which runs it
+ * without waiting, a wait or a pause holds the thread, as the listener's own call does.
+ */
+function runStep(context, step, inListener) {
   if ("log" in step) {
-    await info(context, step.log);
-  } else if ("logSetting" in step) {
-    const answer = await service(context, "weivel.config").get({ key: step.logSetting });
-    await info(context, step.logSetting + "=" + settingText(answer));
-  } else if ("set" in step) {
-    await service(context, "weivel.config").set({ key: step.set, value: settingOf(step.to) });
-  } else if ("absent" in step) {
+    return info(context, step.log);
+  }
+  if ("logSetting" in step) {
+    return logSetting(context, step.logSetting);
+  }
+  if ("set" in step) {
+    return service(context, "weivel.config").set({ key: step.set, value: settingOf(step.to) });
+  }
+  if ("absent" in step) {
     if (service(context, step.absent) !== undefined) {
       throw new Error(step.absent + " answered this plugin something");
     }
-  } else if ("callScoped" in step) {
-    await callScoped(context, step.callScoped);
-  } else if ("waitFor" in step) {
-    await waitFor(step.waitFor);
-  } else if ("pause" in step) {
-    await sleep(step.pause);
-  } else if ("provide" in step) {
-    await provide(context, step.provide);
-  } else {
-    throw new Error(step.throw);
+    return undefined;
   }
+  if ("callScoped" in step) {
+    return callScoped(context, step.callScoped);
+  }
+  if ("waitFor" in step) {
+    return waitFor(step.waitFor, inListener);
+  }
+  if ("pause" in step) {
+    return inListener ? sleepNow(step.pause) : sleep(step.pause);
+  }
+  if ("provide" in step) {
+    return provide(context, step.provide);
+  }
+  if ("subscribe" in step) {
+    return subscribe(context, step);
+  }
+  if ("publish" in step) {
+    return publish(context, step.publish);
+  }
+  if ("release" in step) {
+    return release(context, step.release);
+  }
+  if (["greet", "count", "wait", "waitForTheEnd", "waitAndCancel", "awaitWithdrawn"].some((kind) => kind in step)) {
+    return runRelayStep(context, step);
+  }
+  throw new Error(step.throw);
 }
 
 function answerOf(action) {
@@ -196,7 +533,7 @@ function actionOf(action) {
   const answer = answerOf(action);
   return async (actionArguments) => {
     for (const step of action.steps ?? []) {
-      await runStep(activeContext, step);
+      await runStep(activeContext, step, false);
     }
     return answer(actionArguments);
   };
@@ -212,9 +549,15 @@ export default {
     for (const [id, methods] of Object.entries(provides)) {
       context.services.register(context.service(id), methodsOf(methods));
     }
-    for (const step of steps) {
-      await runStep(context, step);
+    if (relay === "provides") {
+      context.provide(relayType, relayProvided(context));
     }
+    for (const step of steps) {
+      await runStep(context, step, false);
+    }
+  },
+  deactivate() {
+    stopRelay();
   },
   actions: methodsOf(actions),
 };
@@ -235,6 +578,8 @@ export function hostVectorEntrySource(plugin: HostVectorPlugin, runDirectory: st
     `const actions = ${JSON.stringify(plugin.actions ?? {})};`,
     `const provides = ${JSON.stringify(plugin.provides ?? {})};`,
     `const implementations = ${JSON.stringify(plugin.implements ?? {})};`,
+    `const relay = ${JSON.stringify(plugin.relay ?? null)};`,
+    `const relayCapability = ${JSON.stringify(relayCapability)};`,
     entryRuntime,
   ].join("\n");
 }
@@ -249,6 +594,8 @@ export function hostVectorManifest(
   consumes: readonly string[] = consumedServiceIds,
   provides: readonly string[] = [],
   implemented: readonly string[] = [],
+  events?: HostVectorPlugin["events"],
+  relay?: HostVectorPlugin["relay"],
 ): Readonly<Record<string, NativeValue>> {
   const services: Record<string, NativeValue> = { consumes: [...consumes] };
   if (provides.length > 0) {
@@ -261,8 +608,12 @@ export function hostVectorManifest(
     entry: entryFileName,
     services,
   };
-  if (implemented.length > 0) {
-    manifest.capabilities = { provides: [...implemented] };
+  const provided = relay === "provides" ? [...implemented, relayCapability] : [...implemented];
+  if (provided.length > 0 || relay === "consumes") {
+    manifest.capabilities = { ...(provided.length > 0 ? { provides: provided } : {}), ...(relay === "consumes" ? { consumes: [relayCapability] } : {}) };
+  }
+  if (events !== undefined) {
+    manifest.events = events as NativeValue;
   }
   return manifest;
 }

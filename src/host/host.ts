@@ -281,6 +281,11 @@ export class Host {
     return this.#destroyed ? undefined : this.#contexts.registeredBy(plugin, id);
   }
 
+  /** The implementation the plugin under `plugin` itself provided of the capability `id` and still provides, or undefined. */
+  capabilityProvidedBy(plugin: bigint, id: string): object | undefined {
+    return this.#destroyed ? undefined : this.#contexts.providedBy(plugin, id);
+  }
+
   /**
    * Registers a service the host itself supplies under WEIVEL_HOST; the answer unregisters it.
    *
@@ -360,7 +365,7 @@ export class Host {
    * plugin's provide of its capability is checked against its description.
    *
    * An id `options.withheld` names is bound as any other and registered for no plugin, so only the caller reaches it,
-   * through the answer.
+   * through the answer; it is not the library's among the plugins, so the host may offer that id to a plugin itself.
    *
    * Unloading unregisters every service at once and refuses every later bytes call; the binary is closed once every
    * definition service has had every holding of it released, or once the host is destroyed.
@@ -382,10 +387,10 @@ export class Host {
     refuseMisdeclared(declaration);
     const withheld = new Set(options.withheld ?? []);
     this.#refuseHeldIds(declaration, withheld);
-    const bound = bindLibrary(libraryPath, declaration, () => this.#openBinaries.delete(bound), this.#options.descriptionCheck);
+    const bound = bindLibrary(libraryPath, declaration, () => this.#openBinaries.delete(bound), this.#options.descriptionCheck, this.#options.blockingCalls);
     this.#openBinaries.add(bound);
     const unregisters: (() => void)[] = [];
-    const ids = [...bound.services.keys(), ...bound.definitions.keys()];
+    const ids = [...bound.services.keys(), ...bound.definitions.keys()].filter((id) => !withheld.has(id));
     const unload = (): void => {
       if (!this.#libraryUnloads.delete(unload)) {
         return;
@@ -405,7 +410,7 @@ export class Host {
       unload();
       throw error;
     }
-    return { declaration, services: bound.services, definitions: bound.definitions, described: bound.described, unload };
+    return { declaration, services: bound.services, definitions: bound.definitions, described: bound.described, contracts: bound.contracts, unload };
   }
 
   #registerLibraryServices(bound: BoundLibrary, unregisters: (() => void)[], withheld: ReadonlySet<string>): void {

@@ -2,6 +2,7 @@ import koffi from "koffi";
 import { EmbeddedNulError } from "../../core/text.js";
 import type { CallArena } from "./arena.js";
 import type { DescribedHandle, HandleHoldings } from "./handles.js";
+import type { HandedInDefinition } from "./handed-in.js";
 import { DescribedKind } from "./layout.js";
 import type { DescribedLayouts, LaidOutType, MemberPlan, ReachPlan } from "./layouts.js";
 import { none } from "./outcome.js";
@@ -39,11 +40,17 @@ export type DescribedDefinitionBinder = (pointer: object, description: object | 
  */
 export class Carried {
   readonly handles: DescribedHandle[] = [];
+  /** The definitions the caller handed the call, which every handle it answered keeps callable until its release. */
+  readonly handedIn: readonly HandedInDefinition[];
   readonly definitions: CarriedDefinition[] = [];
   /** How many definitions described beside them the answer holds, each bound into `definitions` once it is read. */
   describedDefinitions = 0;
   /** Set once the answer is released, after which no definition described in it is bound. */
   released = false;
+
+  constructor(handedIn: readonly HandedInDefinition[] = []) {
+    this.handedIn = handedIn;
+  }
 
   /** Whether the answer must be kept until its caller releases it, since a definition it carries lives that long. */
   get keepsAnswer(): boolean {
@@ -550,7 +557,14 @@ export class StructWriter {
   }
 
   #hold(pointer: object, type: string, release: string | null, carried: Carried): DescribedHandle {
-    const handle = this.context.holdings.hold(pointer, type, (held) => this.context.freeHandle(release, held));
+    const lettingGo = carried.handedIn.map((definition) => definition.hold());
+    const handle = this.context.holdings.hold(pointer, type, (held) => {
+      try {
+        this.context.freeHandle(release, held);
+      } finally {
+        lettingGo.forEach((letGo) => letGo());
+      }
+    });
     carried.handles.push(handle);
     return handle;
   }
