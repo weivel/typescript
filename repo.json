@@ -14,7 +14,7 @@
       "standards": [
         {
           "name": "kit",
-          "version": 4
+          "version": 10
         }
       ]
     },
@@ -38,7 +38,8 @@
       "standards": [
         {
           "name": "standard",
-          "version": 3
+          "version": 4,
+          "pinned": "S-102"
         }
       ]
     }
