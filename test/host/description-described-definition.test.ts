@@ -77,6 +77,8 @@ interface Lending {
   /** The walker's description, the mirror's, a fresh copy of the walker's per loan, one the check refuses, or null to lend none. */
   readonly description?: "walker" | "mirror" | "copied" | "malformed" | null;
   readonly blockingCalls?: BlockingCalls;
+  /** Where the lender records what it does; a list of its own when absent. */
+  readonly events?: string[];
 }
 
 interface Lender {
@@ -118,7 +120,7 @@ function lenderOf(lending: Lending = {}, withCheck = true): Lender {
   };
   const describe = (): object | null => (lending.description === null ? null : lentDescriptions[lending.description ?? "walker"]());
   const lentDescription = describe();
-  const events: string[] = [];
+  const events = lending.events ?? [];
   const lend = koffi.register((_context: unknown, loan: object) => {
     koffi.encode(loan, pointerSize, "void *", lending.description === "copied" ? describe() : lentDescription);
     koffi.encode(loan, 2 * pointerSize, "void *", lentDefinition);
@@ -258,7 +260,7 @@ describe("definitions described beside them by one description", () => {
 });
 
 /** The standard's pool, recording the address of each description it prepares the calls of and the calls it releases. */
-function recordedPool(): { blockingCalls: BlockingCalls; prepared: { description: bigint; calls: bigint }[]; released: bigint[] } {
+function recordedPool(events: string[] = []): { blockingCalls: BlockingCalls; prepared: { description: bigint; calls: bigint }[]; released: bigint[] } {
   const pool = standardBlockingCalls(realStandard())!;
   const prepared: { description: bigint; calls: bigint }[] = [];
   const released: bigint[] = [];
@@ -271,6 +273,7 @@ function recordedPool(): { blockingCalls: BlockingCalls; prepared: { description
     call: (calls, definition, operation, argumentsAddress) => pool.call(calls, definition, operation, argumentsAddress),
     release: (calls) => {
       released.push(calls);
+      events.push("calls released");
       pool.release(calls);
     },
   };
@@ -293,8 +296,9 @@ describe("a blocking operation of a definition described beside it, on the stand
   });
 
   it("is prepared at its first call alone, and its calls are freed once the running one returned, before the answer is", async () => {
-    const { blockingCalls, prepared, released } = recordedPool();
-    const { lender, events } = lenderOf({ blockingCalls });
+    const order: string[] = [];
+    const { blockingCalls, prepared, released } = recordedPool(order);
+    const { lender } = lenderOf({ blockingCalls, events: order });
     const loan = (await lender.lend!()) as Loan;
     const walker = loan.walker!;
     expect(prepared).toEqual([]);
@@ -307,7 +311,49 @@ describe("a blocking operation of a definition described beside it, on the stand
 
     expect(prepared).toHaveLength(1);
     expect(released).toEqual([prepared[0]!.calls]);
-    expect(events).toEqual(["lent", "loan released"]);
+    expect(order).toEqual(["lent", "calls released", "loan released"]);
+  });
+
+  it("keeps its answer until it returned when reading its input releases that answer", async () => {
+    const order: string[] = [];
+    const { blockingCalls } = recordedPool(order);
+    const { lender } = lenderOf({ blockingCalls, events: order });
+    const whileReading = (await lender.lend!()) as Loan;
+    const whileListing = (await lender.lend!()) as Loan;
+    const releasedByAGetter = {
+      get ticks() {
+        whileReading.release();
+        return 4;
+      },
+    };
+    const releasedByItsKeys = new Proxy({ ticks: 5 }, {
+      ownKeys: (target) => {
+        whileListing.release();
+        return Reflect.ownKeys(target);
+      },
+    });
+
+    expect(await whileReading.walker!.wait!(releasedByAGetter)).toBe(4);
+    expect(await whileListing.walker!.wait!(releasedByItsKeys)).toBe(5);
+
+    expect(order).toEqual(["lent", "lent", "calls released", "loan released", "calls released", "loan released"]);
+  });
+
+  it("is released though freeing its calls fails", async () => {
+    const order: string[] = [];
+    const { blockingCalls } = recordedPool(order);
+    const failing: BlockingCalls = {
+      ...blockingCalls,
+      release: () => {
+        throw new Error("the calls could not be freed");
+      },
+    };
+    const { lender } = lenderOf({ blockingCalls: failing, events: order });
+    const loan = (await lender.lend!()) as Loan;
+    await loan.walker!.wait!({ ticks: 1 });
+
+    expect(() => loan.release()).toThrow("the calls could not be freed");
+    expect(order).toEqual(["lent", "loan released"]);
   });
 });
 

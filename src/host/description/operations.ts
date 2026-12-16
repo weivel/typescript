@@ -309,12 +309,11 @@ export class OperationCall {
     if (target.functionPointer === null) {
       throw new OperationNotOfferedError(this.definition, this.name);
     }
-    refuseUnknownNames(input, this.inputNames, `${this.name}'s input`);
-    if (!this.blocking) {
-      return this.#invokeHere(input, target, target.functionPointer);
+    if (this.blocking && this.#poolable) {
+      return this.#invokeCounted(input, target, target.functionPointer);
     }
-    const poolCall = this.#poolable ? target.poolCall : undefined;
-    return poolCall !== undefined ? this.#invokeOnPool(input, target, poolCall) : this.#invokeOnWorker(input, target, target.functionPointer);
+    refuseUnknownNames(input, this.inputNames, `${this.name}'s input`);
+    return this.blocking ? this.#invokeOnWorker(input, target, target.functionPointer) : this.#invokeHere(input, target, target.functionPointer);
   }
 
   #invokeHere(input: OperationInput, target: OperationTarget, functionPointer: object): unknown {
@@ -377,6 +376,23 @@ export class OperationCall {
         }
       });
     });
+  }
+
+  /**
+   * Calls a blocking operation the pool can take, on the pool where one was given.
+   *
+   * @implNote The call counts as running before its input is read: reading it runs the caller's code, which may release
+   * the very answer that holds the definition and the calls prepared for it.
+   */
+  async #invokeCounted(input: OperationInput, target: OperationTarget, functionPointer: object): Promise<unknown> {
+    target.calls.begin();
+    try {
+      refuseUnknownNames(input, this.inputNames, `${this.name}'s input`);
+      const { poolCall } = target;
+      return await (poolCall === undefined ? this.#invokeOnWorker(input, target, functionPointer) : this.#invokeOnPool(input, target, poolCall));
+    } finally {
+      target.calls.end();
+    }
   }
 
   /**

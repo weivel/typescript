@@ -411,8 +411,11 @@ class DescribedBinding {
       bound: this.#boundObject(pointer, this.#targetsOf(pointer, environment, carriedCalls), parent.library, refusal),
       end: (then) =>
         scope.close(() => {
-          carriedCalls?.release();
-          then();
+          try {
+            carriedCalls?.release();
+          } finally {
+            then();
+          }
         }),
     };
   }
