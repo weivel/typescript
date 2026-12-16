@@ -4,7 +4,8 @@ import { bindDescribed } from "../../src/host/description/definition.ts";
 import { HandleHoldings } from "../../src/host/description/handles.ts";
 import { DescribedKind, DescribedReturn, DescribedRole, descriptionStructs } from "../../src/host/description/layout.ts";
 import type { DescribedParameter, Description } from "../../src/host/description/reader.ts";
-import type { BoundDefinition, DescriptionCheck } from "../../src/host/index.ts";
+import type { BlockingCalls, BoundDefinition, DescriptionCheck } from "../../src/host/index.ts";
+import { standardBlockingCalls } from "../../src/program/wire/blocking.ts";
 import { realStandard } from "../real-standard.ts";
 import { describedLibraryPath } from "./world.ts";
 
@@ -73,8 +74,9 @@ function lenderDescription(): Description {
 interface Lending {
   /** The walker's struct, the mirror's, or null to lend none. */
   readonly definition?: "walker" | "mirror" | null;
-  /** The walker's description, the mirror's, a copy of the walker's the check refuses, or null to lend none. */
-  readonly description?: "walker" | "mirror" | "malformed" | null;
+  /** The walker's description, the mirror's, a fresh copy of the walker's per loan, one the check refuses, or null to lend none. */
+  readonly description?: "walker" | "mirror" | "copied" | "malformed" | null;
+  readonly blockingCalls?: BlockingCalls;
 }
 
 interface Lender {
@@ -87,14 +89,19 @@ function symbolOf(binary: koffi.IKoffiLib, name: string): object {
   return (binary.func(name, "void *", []) as () => object)();
 }
 
-/** A copy of `description` whose `definition` names a struct it does not hold, which the check refuses. */
-function malformedCopyOf(description: object): object {
+/** A copy of `description`, at an address of its own, with `changed` in place of its fields. */
+function copyOf(description: object, changed: Record<string, unknown> = {}): object {
   const type = descriptionStructs.weivel_standard_description;
   const fields = koffi.decode(description, type) as Record<string, unknown>;
   const copy = koffi.alloc(type, 1) as object;
   blocks.push(copy);
-  koffi.encode(copy, type, { ...fields, definition: "described_unheld" });
+  koffi.encode(copy, type, { ...fields, ...changed });
   return copy;
+}
+
+/** A copy of `description` whose `definition` names a struct it does not hold, which the check refuses. */
+function malformedCopyOf(description: object): object {
+  return copyOf(description, { definition: "described_unheld" });
 }
 
 function lenderOf(lending: Lending = {}, withCheck = true): Lender {
@@ -106,12 +113,14 @@ function lenderOf(lending: Lending = {}, withCheck = true): Lender {
   const lentDescriptions = {
     walker: () => walkerDescription,
     mirror: () => symbolOf(binary, "described_mirror_description"),
+    copied: () => copyOf(walkerDescription),
     malformed: () => malformedCopyOf(walkerDescription),
   };
-  const lentDescription = lending.description === null ? null : lentDescriptions[lending.description ?? "walker"]();
+  const describe = (): object | null => (lending.description === null ? null : lentDescriptions[lending.description ?? "walker"]());
+  const lentDescription = describe();
   const events: string[] = [];
   const lend = koffi.register((_context: unknown, loan: object) => {
-    koffi.encode(loan, pointerSize, "void *", lentDescription);
+    koffi.encode(loan, pointerSize, "void *", lending.description === "copied" ? describe() : lentDescription);
     koffi.encode(loan, 2 * pointerSize, "void *", lentDefinition);
     events.push("lent");
     return 0;
@@ -138,6 +147,7 @@ function lenderOf(lending: Lending = {}, withCheck = true): Lender {
     holdings: new HandleHoldings(),
     isOpen: () => true,
     ...(withCheck ? { check } : {}),
+    ...(lending.blockingCalls === undefined ? {} : { blockingCalls: lending.blockingCalls }),
   });
   return { lender, events, checked };
 }
@@ -244,6 +254,60 @@ describe("definitions described beside them by one description", () => {
     expect(prototypes).not.toHaveBeenCalled();
     structs.mockRestore();
     prototypes.mockRestore();
+  });
+});
+
+/** The standard's pool, recording the address of each description it prepares the calls of and the calls it releases. */
+function recordedPool(): { blockingCalls: BlockingCalls; prepared: { description: bigint; calls: bigint }[]; released: bigint[] } {
+  const pool = standardBlockingCalls(realStandard())!;
+  const prepared: { description: bigint; calls: bigint }[] = [];
+  const released: bigint[] = [];
+  const blockingCalls: BlockingCalls = {
+    prepare: (description) => {
+      const calls = pool.prepare(description);
+      prepared.push({ description: koffi.address(description), calls: calls! });
+      return calls;
+    },
+    call: (calls, definition, operation, argumentsAddress) => pool.call(calls, definition, operation, argumentsAddress),
+    release: (calls) => {
+      released.push(calls);
+      pool.release(calls);
+    },
+  };
+  return { blockingCalls, prepared, released };
+}
+
+describe("a blocking operation of a definition described beside it, on the standard's pool", () => {
+  it("is prepared from the description of its own answer, never from an earlier answer's that may be gone", async () => {
+    const { blockingCalls, prepared } = recordedPool();
+    const { lender, checked } = lenderOf({ description: "copied", blockingCalls });
+
+    for (let read = 0; read < 3; read += 1) {
+      const loan = (await lender.lend!()) as Loan;
+      expect(await loan.walker!.wait!({ ticks: read })).toBe(read);
+      loan.release();
+    }
+
+    expect(new Set(prepared.map(({ description }) => description)).size).toBe(3);
+    expect(prepared.map(({ description }) => description)).toEqual(checked.map(({ description }) => koffi.address(description)));
+  });
+
+  it("is prepared at its first call alone, and its calls are freed once the running one returned, before the answer is", async () => {
+    const { blockingCalls, prepared, released } = recordedPool();
+    const { lender, events } = lenderOf({ blockingCalls });
+    const loan = (await lender.lend!()) as Loan;
+    const walker = loan.walker!;
+    expect(prepared).toEqual([]);
+
+    const first = walker.wait!({ ticks: 20 });
+    const second = walker.wait!({ ticks: 30 });
+    loan.release();
+    expect(released).toEqual([]);
+    expect(await Promise.all([first, second])).toEqual([20, 30]);
+
+    expect(prepared).toHaveLength(1);
+    expect(released).toEqual([prepared[0]!.calls]);
+    expect(events).toEqual(["lent", "loan released"]);
   });
 });
 

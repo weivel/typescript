@@ -159,6 +159,11 @@ export class Standard {
     return status === Status.Ok && made[0] !== null ? koffi.address(made[0] as object) : undefined;
   }
 
+  /** Frees what prepareCalls made, once no call through it runs or may still start. */
+  releaseCalls(calls: bigint): void {
+    this.#functions.weivel_standard_calls_release(calls);
+  }
+
   /** The address of weivel_standard_calls_invoke, which the addon calls on the standard's pool. */
   callsInvokeAddress(): bigint {
     return koffi.address(this.#native.symbol("weivel_standard_calls_invoke", "uint8_t"));

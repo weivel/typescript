@@ -313,7 +313,8 @@ export class OperationCall {
     if (!this.blocking) {
       return this.#invokeHere(input, target, target.functionPointer);
     }
-    return target.poolCall !== undefined && this.#poolable ? this.#invokeOnPool(input, target, target.poolCall) : this.#invokeOnWorker(input, target, target.functionPointer);
+    const poolCall = this.#poolable ? target.poolCall : undefined;
+    return poolCall !== undefined ? this.#invokeOnPool(input, target, poolCall) : this.#invokeOnWorker(input, target, target.functionPointer);
   }
 
   #invokeHere(input: OperationInput, target: OperationTarget, functionPointer: object): unknown {
