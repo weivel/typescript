@@ -28,7 +28,7 @@ export interface WireMirror {
   readonly capabilities: readonly { readonly capability: string; readonly entry: number; readonly implementation: object }[];
 }
 
-/** A handle another program answered, released across by the release its operation names, or by `release()`. */
+/** A handle another program answered, released across by its own `release()`, once however often that is called. */
 export interface WireHandle {
   readonly reference: number;
   release(): void;
