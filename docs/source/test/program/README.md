@@ -13,7 +13,7 @@ Tests of the host program, in process and as a child process, and the helpers th
 - [staged-vectors.test.ts](../../../../test/program/staged-vectors.test.ts) - the staged form's writer and reader held to the kit's staged vectors on the probe contracts
 - [stop-request.test.ts](../../../../test/program/stop-request.test.ts) - a run's wait for its next tick, its stop request or a wake
 - [wire-worker.ts](../../../../test/program/wire-worker.ts) - a worker holding two open wires, which the teardown test terminates without closing
-- [wire.test.ts](../../../../test/program/wire.test.ts) - two JavaScript programs over the wire: an empty part, an answer that does not stage, a close with calls waiting, a u32 out of range, a listener that throws
+- [wire.test.ts](../../../../test/program/wire.test.ts) - two JavaScript programs over the wire: an empty part, an answer that does not stage, a close with calls waiting, a u32 out of range, a listener that throws; a mirror's surface held to a bound definition's, and a handle it answered released once
 - [worker-only.ts](../../../../test/program/worker-only.ts) - a process whose main thread never loads the addon, ending the workers that alone loaded it
 - [world.ts](../../../../test/program/world.ts) - the kit's `stub-host`, a host vector laid out, run and judged, and its bound
 <!-- end generated -->

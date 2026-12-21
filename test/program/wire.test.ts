@@ -124,6 +124,29 @@ describe("the wire between two JavaScript programs", () => {
   });
 });
 
+describe("a mirror's surface", () => {
+  it("offers the operations a bound C definition of its contract offers, and no release", async () => {
+    let entry = 0;
+    const { importer, probe: mirror } = pair({ scalars }, { mirror: (offered) => (entry = offered.capabilities[0]!.entry) });
+    const offered = await mirror;
+    const bound = bindDefinitionSynchronously(pointerAt(importer.standIn(entry)!), (koffi.load(probeContract.library).func(probeContract.symbol, "void *", []) as () => object)());
+    expect(Object.keys(offered).sort()).toEqual(Object.keys(bound).sort());
+    expect(Object.keys(offered).filter((name) => name.startsWith("release_"))).toEqual([]);
+  });
+
+  it("frees a handle it was answered once that handle is released, and only once", async () => {
+    const released: unknown[] = [];
+    const cursor = { walk: "the provider's cursor" };
+    const { probe: mirror } = pair({ open: () => cursor, release_cursor: (handle: unknown) => released.push(handle) });
+    const opened = (await (await mirror).open!({ label: "walk" })) as { release(): void };
+    opened.release();
+    opened.release();
+    await vi.waitFor(() => expect(released).toEqual([cursor]));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(released).toEqual([cursor]);
+  });
+});
+
 /** A pointer object for `address`, as koffi reads one back from memory. */
 function pointerAt(address: bigint): object {
   const slot = koffi.alloc("uint64_t", 1) as object;

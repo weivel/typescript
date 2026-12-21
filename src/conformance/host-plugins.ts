@@ -397,7 +397,7 @@ async function count(context, relay, { from, to, read }) {
   }
   await info(context, said);
   if (ended) {
-    relay.release_run(run);
+    run.release();
   }
 }
 
