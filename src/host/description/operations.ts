@@ -1,5 +1,6 @@
 import koffi from "koffi";
 import { Status } from "../../core/constants.js";
+import { resolvedAnswer } from "./absent.js";
 import { CallArena } from "./arena.js";
 import { DescribedKind, DescribedRole } from "./layout.js";
 import type { HandedInDefinition, HandedInShape } from "./handed-in.js";
@@ -505,7 +506,7 @@ export class OperationCall {
     let kept = false;
     try {
       if (status === Status.Ok) {
-        const answer = this.#answer(this.#answers.map((slot, index) => [slot.parameter.name, this.#readAnswer(writer, slot, blocks.answers[index]!, carried)] as const));
+        const answer = resolvedAnswer(this.#answers.map((slot, index) => ({ name: slot.parameter.name, kind: slot.parameter.kind, value: this.#readAnswer(writer, slot, blocks.answers[index]!, carried) })));
         if (carried.handles.length === 0) {
           handedIn.forEach((definition) => target.structs.holdings.keep(definition.hold()));
         }
@@ -577,16 +578,6 @@ export class OperationCall {
     }
   }
 
-  #answer(answers: readonly (readonly [string, unknown])[]): unknown {
-    if (answers.length === 1) {
-      return answers[0]![1];
-    }
-    if (answers.length === 0) {
-      return undefined;
-    }
-    return Object.fromEntries(answers);
-  }
-
   #readAnswer(writer: StructWriter, slot: AnswerSlot, block: AnswerBlock, carried: Carried): unknown {
     const { parameter } = slot;
     if (slot.type !== undefined) {
@@ -598,7 +589,7 @@ export class OperationCall {
     if (isScalarKind(parameter.kind)) {
       return scalarAt(block.view, 0, parameter.kind);
     }
-    return writer.readReached(slot.plan, block.block, 0, isNullPointer(block.view), 0, carried) ?? null;
+    return writer.readReached(slot.plan, block.block, 0, isNullPointer(block.view), 0, carried);
   }
 
   /** A struct or tree answer is freed through what was handed in; the check lets no scalar or text answer name a release. */

@@ -56,8 +56,8 @@ not offer. The code is in [src/host/description/](../source/src/host/description
 - A method resolves on OK with the answer copied into JavaScript values: a single answer parameter as its value, more
   than one as an object keyed by parameter name, none as `undefined`. A struct answers every member but its leading
   `size`, its counts, its context and storage, a NULL pointer, a NULL handle and a value of kind NONE; an integer of
-  64 bits answers as a number within 2^53 and a bigint beyond; a NULL counted array, texts or bytes answers empty
-beside a count of 0, and beside a count above 0 is the provider's fault and rejects with an `Error`. On
+  64 bits answers as a number within 2^53 and a bigint beyond; a NULL text answers null; a NULL counted array, texts or
+  bytes answers empty beside a count of 0, and beside a count above 0 is the provider's fault and rejects with an `Error`. On
   NONE it resolves with `none`, a symbol of the host module. On any other status it rejects with a
   `DescribedCallError` carrying the `operation`, the `status`, and the refusal's `detail` and `fix` for REFUSED, both
   null otherwise. Every answer and the refusal are released in a `finally` through the release the description names

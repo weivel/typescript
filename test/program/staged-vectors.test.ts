@@ -48,6 +48,9 @@ function hex(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("hex");
 }
 
+/** NULL as null whatever its kind, so a part writes back as it was read: the form keeps NULL apart from empty. */
+const keptApart = (): null => null;
+
 describe("the kit's staged vectors", () => {
   it("are read", () => {
     expect(stagedVectors.length).toBeGreaterThanOrEqual(14);
@@ -57,7 +60,7 @@ describe("the kit's staged vectors", () => {
     const description = contract(vector.given.contract);
     const operation = description.operations.findIndex((candidate) => candidate.name === vector.given.operation);
     const staged = Buffer.from(vector.given.staged, "hex");
-    const read = (): Record<string, unknown> => readStagedPart(description, operation, vector.given.part, new StagedReader(staged), references);
+    const read = (): Record<string, unknown> => readStagedPart(description, operation, vector.given.part, new StagedReader(staged), references, true, keptApart);
     if (vector.then.refused) {
       expect(read).toThrow(StagedFormError);
       return;

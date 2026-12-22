@@ -77,7 +77,8 @@ was read whole and every mirror it named settled, the import ended, or a stop wa
 Each provider another program lists is stood as one mirror plugin of its import name and identity, providing each
 capability the list names for it: an object holding one method per status operation of the contract, each a call that
 crosses at once and resolves as a bound definition's method does (an answer, several answers keyed by name, `none`, or a
-`DescribedCallError` carrying the provider's refusal). Like a bound definition it offers no release operation: a handle
+`DescribedCallError` carrying the provider's refusal). What NULL answers as is one function for both, so an answer read
+through a mirror is an input of a bound definition as it is, and the other way round. Like a bound definition it offers no release operation: a handle
 it answers frees itself with `release()`, once, however often that is called.
 Once the plan's plugins are activated, each activated plugin's implementation of a capability an export names is
 served from the engine's SERVE records on the event loop: the method of the operation's name is called with the inputs
