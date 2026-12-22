@@ -1,5 +1,6 @@
 import koffi from "koffi";
 import { EmbeddedNulError } from "../../core/text.js";
+import { absentValue, isCounted, setMember } from "./absent.js";
 import type { CallArena } from "./arena.js";
 import type { DescribedHandle, HandleHoldings } from "./handles.js";
 import type { HandedInDefinition } from "./handed-in.js";
@@ -420,8 +421,7 @@ export class StructWriter {
   }
 
   /**
-   * Reads what the pointer stored at `at` of `holder` reaches; undefined for a NULL pointer or handle, an empty array
-   * for a NULL counted one.
+   * Reads what the pointer stored at `at` of `holder` reaches, a NULL one as `absentValue` states.
    */
   readReached(plan: ReachPlan, holder: object, at: number, isNull: boolean, count: number, carried: Carried): unknown {
     return this.#reading(() => this.#readReached(plan, holder, at, isNull, count, 0, carried));
@@ -457,10 +457,7 @@ export class StructWriter {
         this.#deferDescribedDefinition(read, plan, plan.describedBy);
         continue;
       }
-      const value = this.#readMember(read, plan);
-      if (value !== undefined) {
-        read.into[plan.member.name] = value;
-      }
+      setMember(read.into, plan.member.name, this.#readMember(read, plan));
     }
     reverseFrom(this.#reads, pushedFrom);
   }
@@ -524,21 +521,24 @@ export class StructWriter {
 
   #readReached(plan: ReachPlan, holder: object, at: number, isNull: boolean, count: number, depth: number, carried: Carried): unknown {
     const { kind, release, type } = plan.reached;
+    if (isNull || (count === 0 && isCounted(kind))) {
+      return absentValue(kind);
+    }
     switch (kind) {
       case DescribedKind.Text:
-        return isNull ? null : (koffi.decode(holder, at, "const char *") as string);
+        return koffi.decode(holder, at, "const char *") as string;
       case DescribedKind.Texts:
-        return isNull || count === 0 ? [] : readTexts(pointerAt(holder, at), count);
+        return readTexts(pointerAt(holder, at), count);
       case DescribedKind.Bytes:
-        return isNull || count === 0 ? new Uint8Array(0) : (koffi.decode(pointerAt(holder, at), 0, "uint8_t", count) as Uint8Array).slice();
+        return (koffi.decode(pointerAt(holder, at), 0, "uint8_t", count) as Uint8Array).slice();
       case DescribedKind.Pointer:
-        return isNull ? undefined : this.#readElements(plan, pointerAt(holder, at), 1, depth, carried)[0];
+        return this.#readElements(plan, pointerAt(holder, at), 1, depth, carried)[0];
       case DescribedKind.Array:
-        return isNull || count === 0 ? [] : this.#readElements(plan, pointerAt(holder, at), count, depth, carried);
+        return this.#readElements(plan, pointerAt(holder, at), count, depth, carried);
       case DescribedKind.Handle:
-        return isNull ? undefined : this.#hold(pointerAt(holder, at), type!, release, carried);
+        return this.#hold(pointerAt(holder, at), type!, release, carried);
       case DescribedKind.Definition:
-        return isNull ? undefined : this.#bindCarried(pointerAt(holder, at), type!, carried);
+        return this.#bindCarried(pointerAt(holder, at), type!, carried);
       default:
         return undefined;
     }

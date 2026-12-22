@@ -8,7 +8,9 @@ import koffi from "koffi";
 import { build } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executableFileName, sharedLibraryFileName, Status } from "../../src/core/index.ts";
-import { bindDefinitionSynchronously, DescribedCallError } from "../../src/host/index.ts";
+import { bindDefinitionSynchronously, DescribedCallError, none } from "../../src/host/index.ts";
+import { scalarTypes } from "../../src/host/description/scalars.ts";
+import { DescribedRole } from "../../src/host/description/layout.ts";
 import { readDescription } from "../../src/host/description/reader.ts";
 import { defaultWireAddonPath, loadWireAddon } from "../../src/program/wire/addon.ts";
 import { Wire, type WireListener, type WireMirror } from "../../src/program/wire/wire.ts";
@@ -196,6 +198,17 @@ describe("a C caller in a JavaScript program", () => {
   }, 30_000);
 });
 
+type Probe = Record<string, (inputs?: object) => Promise<unknown>>;
+
+function probeDescriptionPointer(): object {
+  return (koffi.load(probeContract.library).func(probeContract.symbol, "void *", []) as () => object)();
+}
+
+/** The C definition the engine stands for a mirror's entry, bound as any C definition is: the same provider, both ways. */
+function boundStandIn(importer: Wire, entry: number): Probe {
+  return bindDefinitionSynchronously(pointerAt(importer.standIn(entry)!), probeDescriptionPointer()) as unknown as Probe;
+}
+
 /** The kit's `serve-probe` peer, a C exporter of the whole probe, with each line it printed for a call or release. */
 function probePeer(at: string, secret: Buffer) {
   const peer = spawn(join(testNative, executableFileName("weivel-benchmark-cross-process")), ["serve-probe", at], {
@@ -232,8 +245,8 @@ async function mirrorOfPeer(at: string, secret: Buffer) {
   );
   await vi.waitFor(() => expect(typeof importer.connect(at, secret)).toBe("number"), { timeout: 10_000, interval: 50 });
   const offered = await mirror;
-  const probe = offered.capabilities.find((capability) => capability.capability === "probe")!.implementation as Record<string, (inputs?: object) => Promise<unknown>>;
-  return { id: offered.id, probe, withdrawn };
+  const { entry, implementation } = offered.capabilities.find((capability) => capability.capability === "probe")!;
+  return { id: offered.id, probe: implementation as Probe, bound: () => boundStandIn(importer, entry), withdrawn };
 }
 
 describe("a JavaScript consumer of a C provider in another program", () => {
@@ -278,8 +291,8 @@ describe("a JavaScript consumer of a C provider in another program", () => {
 
   it("hands an outline across through its next and content and is answered it whole", async () => {
     const { probe, lines } = await connected();
-    const inside = { label: "inside", depth: 1, next: null, content: [] };
-    const node = { label: "root", depth: 0, next: { label: "after", depth: 0, next: null, content: [inside] }, content: [inside] };
+    const inside = { label: "inside", depth: 1, content: [] };
+    const node = { label: "root", depth: 0, next: { label: "after", depth: 0, content: [inside] }, content: [inside] };
     expect(await probe.outline!({ node })).toEqual({ root: node });
     await vi.waitFor(() => expect(lines).toEqual(expect.arrayContaining(["called outline root", "released outline"])));
   }, 30_000);
@@ -402,3 +415,94 @@ describe("a wire's life", () => {
   }, 120_000);
 });
 
+/** A sample's member of each kind the contract has, left out, empty and holding something. */
+const membersByKind: Readonly<Record<string, readonly object[]>> = {
+  "a text": [{}, { label: "" }, { label: "a" }],
+  texts: [{}, { tags: [] }, { tags: ["a", null, ""] }],
+  bytes: [{}, { bytes: new Uint8Array(0) }, { bytes: new Uint8Array([0, 255]) }],
+  "a struct": [{}, { origin: {} }, { origin: { label: "o", x: 1, y: 1.5 } }],
+  "a pointer to a struct": [{}, { best: {} }, { best: { label: "b", x: 2, y: 2.5 } }],
+  "an array of structs": [{}, { points: [] }, { points: [{}, { label: "p", x: 3, y: 3.5 }] }],
+  "an array of u32": [{}, { numbers: [] }, { numbers: [0, 7] }],
+  "an array of f64": [{}, { ratios: [] }, { ratios: [0.5] }],
+  "a value": [{}, { held: null }, { held: [] }, { held: {} }, { held: { list: [null, ""], record: {} } }],
+  "a pointer to a value": [{}, { extra: none }, { extra: null }, { extra: "x" }],
+  "an array of values": [{}, { values: [] }, { values: [null, 0, "", [], {}] }],
+  scalars: [{}, { shade: 1, big: 2 ** 40, delta: -1, ratio: 0.5, amount: 2 }],
+};
+
+describe("an answer read through a mirror and through a bound C definition of one provider", () => {
+  const peers: ReturnType<typeof spawn>[] = [];
+  afterEach(() => {
+    peers.splice(0).forEach((peer) => peer.kill());
+  });
+
+  async function connected() {
+    const at = endpoint();
+    const secret = randomBytes(32);
+    const { peer } = probePeer(at, secret);
+    peers.push(peer);
+    const { probe, bound } = await mirrorOfPeer(at, secret);
+    return { mirror: probe, bound: bound() };
+  }
+
+  it.each(Object.entries(membersByKind))("is the same for %s, and each is an input of the other", async (_kind, samples) => {
+    const { mirror, bound } = await connected();
+    for (const sample of samples) {
+      const mirrored = (await mirror.reflect!({ sample })) as { sample: object };
+      const read = (await bound.reflect!({ sample })) as { sample: object };
+      expect(mirrored).toStrictEqual(read);
+      expect(await bound.reflect!({ sample: mirrored.sample })).toStrictEqual(read);
+      expect(await mirror.reflect!({ sample: read.sample })).toStrictEqual(mirrored);
+    }
+  }, 30_000);
+
+  it("is the same for a struct pointing at its own kind, however deep its NULLs lie", async () => {
+    const { mirror, bound } = await connected();
+    for (const node of [{}, { next: {}, content: [] }, { label: "a", depth: 1, next: { content: [{ next: {} }] }, content: [{}, { label: "" }] }]) {
+      const mirrored = (await mirror.outline!({ node })) as { root: object };
+      expect(mirrored).toStrictEqual(await bound.outline!({ node }));
+      expect(await bound.outline!({ node: mirrored.root })).toStrictEqual(mirrored);
+    }
+  }, 30_000);
+
+  it("is the same for a record holding the key __proto__", async () => {
+    const { mirror, bound } = await connected();
+    const value = JSON.parse('{"__proto__": {"a": 1}, "b": 2}') as object;
+    const mirrored = await mirror.tree!({ value });
+    expect(Object.keys(mirrored as object)).toEqual(["__proto__", "b"]);
+    expect(mirrored).toStrictEqual(await bound.tree!({ value }));
+  }, 30_000);
+});
+
+describe("an operation answering OK and leaving its answer as it was handed", () => {
+  const registered: koffi.IKoffiRegisteredCallback[] = [];
+  const blocks: object[] = [];
+  afterEach(() => {
+    registered.splice(0).forEach((callback) => koffi.unregister(callback));
+    blocks.splice(0).forEach((block) => koffi.free(block));
+  });
+
+  /** A C definition of the probe whose every operation answers OK and writes nothing, bound. */
+  function untouching(): Probe {
+    const { description } = contractOf(probeContract);
+    const { size } = description.types.find((type) => type.name === description.definition)!;
+    const block = koffi.alloc("uint8_t", size) as object;
+    blocks.push(block);
+    koffi.encode(block, 0, "uint8_t", new Uint8Array(size), size);
+    koffi.encode(block, 0, "uint32_t", size);
+    for (const operation of description.operations) {
+      const types = operation.parameters.map((parameter) => (parameter.role === DescribedRole.Input ? scalarTypes[parameter.kind] : undefined) ?? "void *");
+      const callback = koffi.register(() => 0, koffi.pointer(koffi.proto("int", types)));
+      registered.push(callback);
+      koffi.encode(block, operation.offset, "void *", callback);
+    }
+    return bindDefinitionSynchronously(block, probeDescriptionPointer()) as unknown as Probe;
+  }
+
+  it.each(["reflect", "tree", "find", "scalars", "open", "step", "outline"])("%s resolves with the same through a mirror and through a bound C definition", async (operation) => {
+    const { probe } = pair({ [operation]: () => undefined });
+    const mirror = await probe;
+    expect(await mirror[operation]!({})).toStrictEqual(await untouching()[operation]!({}));
+  });
+});

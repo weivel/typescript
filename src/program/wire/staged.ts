@@ -1,6 +1,8 @@
+import { absentValue, setMember } from "../../host/description/absent.js";
 import { DescribedKind, DescribedRole } from "../../host/description/layout.js";
+import { none } from "../../host/description/outcome.js";
 import type { DescribedParameter, DescribedType, Description } from "../../host/description/reader.js";
-import type { NativeValue } from "../../host/description/values.js";
+import { setEntry, type NativeValue } from "../../host/description/values.js";
 
 /** WEIVEL_STANDARD_WIRE_STAGED_NULL: a TEXT, BYTES or TEXTS length standing for NULL. */
 const stagedNull = 0xffffffff;
@@ -365,7 +367,7 @@ class PartWriter {
     if (slot.element === DescribedKind.Struct) {
       this.struct(typeNamed(this.description, slot.type, path), value, path, depth + 1);
     } else if (slot.element === DescribedKind.Value) {
-      this.value(value, path, depth + 1);
+      this.value(value === none ? undefined : value, path, depth + 1);
     } else {
       this.#scalar(slot.element, value, path);
     }
@@ -399,7 +401,7 @@ class PartWriter {
         this.struct(typeNamed(this.description, slot.type, path), value, path, depth + 1);
         return;
       case DescribedKind.Pointer:
-        if (value === null || value === undefined) {
+        if (value === undefined || (value === null && slot.element !== DescribedKind.Value)) {
           this.out.u8(0);
           return;
         }
@@ -440,17 +442,20 @@ class PartWriter {
   }
 }
 
+const kindsOfReferences = { handle: DescribedKind.Handle, definition: DescribedKind.Definition, description: DescribedKind.Description } as const;
+
 /** Reads the staged form of one description into JavaScript values. */
 class PartReader {
   constructor(
     readonly description: Description,
     readonly from: StagedReader,
     readonly references: StagedReferences | undefined,
+    readonly absent: (kind: number) => unknown,
   ) {}
 
   #object(kind: "handle" | "definition" | "description", reference: bigint, type: string | null, path: string, definition?: StagedDefinition): unknown {
     if (reference === 0n) {
-      return null;
+      return this.absent(kindsOfReferences[kind]);
     }
     if (this.references === undefined) {
       throw new StagedFormError(path, `a ${kind} crosses and nothing names references`);
@@ -491,6 +496,15 @@ class PartReader {
     }
   }
 
+  /** A node below a tree's root, where NONE may not stand. */
+  #below(path: string, depth: number): NativeValue {
+    const node = this.value(path, depth + 1);
+    if (node === undefined) {
+      throw new StagedFormError(path, "a value tree holds NONE below its root");
+    }
+    return node;
+  }
+
   value(path: string, depth: number): NativeValue | undefined {
     if (depth > depthLimit) {
       throw new StagedFormError(path, "a value tree nests too deep");
@@ -523,7 +537,7 @@ class PartReader {
         return text;
       }
       case ValueKind.List:
-        return Array.from({ length: this.from.u32(path) }, (_, at) => this.value(joined(path, at), depth + 1) ?? null);
+        return Array.from({ length: this.from.u32(path) }, (_, at) => this.#below(joined(path, at), depth));
       case ValueKind.Record: {
         const record: Record<string, NativeValue> = {};
         const count = this.from.u32(path);
@@ -532,7 +546,7 @@ class PartReader {
           if (key === null || Object.hasOwn(record, key)) {
             throw new StagedFormError(path, "a record's key is NULL or given twice");
           }
-          record[key] = this.value(joined(path, key), depth + 1) ?? null;
+          setEntry(record, key, this.#below(joined(path, key), depth));
         }
         return record;
       }
@@ -544,7 +558,7 @@ class PartReader {
   #definition(slot: Slot, path: string): unknown {
     const reference = this.from.u64(path);
     if (reference === 0n) {
-      return null;
+      return this.absent(slot.kind);
     }
     const operationCount = this.from.u32(path);
     const offered = this.from.raw(Math.ceil(operationCount / 8), path);
@@ -557,7 +571,7 @@ class PartReader {
     }
     const fields: Record<string, unknown> = {};
     for (const member of crossingMembers(type)) {
-      fields[member.name] = this.slot(member, joined(path, member.name), depth);
+      setMember(fields, member.name, this.slot(member, joined(path, member.name), depth));
     }
     return fields;
   }
@@ -567,7 +581,7 @@ class PartReader {
       return this.struct(typeNamed(this.description, slot.type, path), path, depth + 1);
     }
     if (slot.element === DescribedKind.Value) {
-      return this.value(path, depth + 1) ?? null;
+      return this.value(path, depth + 1);
     }
     return this.#scalar(slot.element, path);
   }
@@ -578,11 +592,11 @@ class PartReader {
         return this.#text(path);
       case DescribedKind.Texts: {
         const count = this.from.u32(path);
-        return count === stagedNull ? null : Array.from({ length: count }, (_, at) => this.#text(joined(path, at)));
+        return count === stagedNull ? this.absent(slot.kind) : Array.from({ length: count }, (_, at) => this.#text(joined(path, at)));
       }
       case DescribedKind.Bytes: {
         const length = this.from.u32(path);
-        return length === stagedNull ? null : this.from.raw(length, path);
+        return length === stagedNull ? this.absent(slot.kind) : this.from.raw(length, path);
       }
       case DescribedKind.Struct:
         return this.struct(typeNamed(this.description, slot.type, path), path, depth + 1);
@@ -591,7 +605,7 @@ class PartReader {
         if (present > 1) {
           throw new StagedFormError(path, "a pointer's presence is neither 0 nor 1");
         }
-        return present === 0 ? null : this.#element(slot, path, depth);
+        return present === 0 ? this.absent(slot.kind) : this.#element(slot, path, depth);
       }
       case DescribedKind.Array:
         return Array.from({ length: this.from.u32(path) }, (_, at) => this.#element(slot, joined(path, at), depth));
@@ -644,6 +658,8 @@ export function writeStagedPart(
  * Reads the staged part of `operation` from `from`, keyed by parameter name.
  *
  * @param whole when set, a part that does not fill `from` to its end is refused.
+ * @param absent what NULL reads as by the kind it stands for, as a bound definition answers it unless a caller keeps it
+ * apart from an empty one.
  * @throws StagedFormError for bytes that are not the part.
  */
 export function readStagedPart(
@@ -653,8 +669,9 @@ export function readStagedPart(
   from: StagedReader,
   references?: StagedReferences,
   whole = true,
+  absent: (kind: number) => unknown = absentValue,
 ): Record<string, unknown> {
-  const reader = new PartReader(description, from, references);
+  const reader = new PartReader(description, from, references, absent);
   const values: Record<string, unknown> = {};
   for (const parameter of partParameters(description, operation, part)) {
     values[parameter.name] = part === "inputs" ? reader.slot(parameter, parameter.name, 0) : reader.answer(parameter, parameter.name);

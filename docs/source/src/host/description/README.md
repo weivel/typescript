@@ -1,6 +1,7 @@
 Binding a definition from the description its library answers: the description read once at the load, every struct it names laid out as a koffi struct and checked against it, and one method per operation. The walks that write and read structs keep their own stack rather than recursing. What a bound method takes, answers and refuses is in [descriptions.md](../../../../modules/descriptions.md).
 
 <!-- generated: source-children -->
+- [absent.ts](../../../../../src/host/description/absent.ts) - what NULL answers as by its kind, and what a call resolves with, for a bound definition and a mirror alike
 - [arena.ts](../../../../../src/host/description/arena.ts) - the native memory one call writes into, freed together once the call is done
 - [definition.ts](../../../../../src/host/description/definition.ts) - `bindDescribed`: the bound object of one method per operation, and the blocking operations it names
 - [enums.ts](../../../../../src/host/description/enums.ts) - a description's enums by name, `weivel_status` beside them

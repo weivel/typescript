@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { Status } from "../../core/constants.js";
+import { resolvedAnswer } from "../../host/description/absent.js";
 import { DescribedKind, DescribedReturn } from "../../host/description/layout.js";
 import { bracketSynchronousCalls } from "../../host/description/operations.js";
 import { DescribedCallError, none, OperationNotOfferedError } from "../../host/description/outcome.js";
@@ -73,13 +74,9 @@ function reachesDefinitions(description: Description, type: string | null, seen 
   return (struct?.members ?? []).some((member) => member.kind >= DescribedKind.Definition || reachesDefinitions(description, member.type, seen));
 }
 
-/** The answer a bound call resolves with: one parameter as its value, several keyed by name, none as undefined. */
+/** The answer a bound call resolves with. */
 function answerOf(description: Description, operation: number, values: Record<string, unknown>): unknown {
-  const names = partParameters(description, operation, "answers").map((parameter) => parameter.name);
-  if (names.length === 0) {
-    return undefined;
-  }
-  return names.length === 1 ? values[names[0]!] : values;
+  return resolvedAnswer(partParameters(description, operation, "answers").map(({ name, kind }) => ({ name, kind, value: values[name] })));
 }
 
 function answerValues(description: Description, operation: number, answered: unknown): Record<string, unknown> {

@@ -191,6 +191,11 @@ function readList(base: object, offset: number, depth: number): NativeValue[] {
   return Array.from({ length: count }, (_, index) => readValue(block, index * valueNodeSize, depth + 1)!);
 }
 
+/** Gives a record the entry of `key`, whatever the key: assigning `__proto__` would set the record's prototype. */
+export function setEntry(record: Record<string, NativeValue>, key: string, value: NativeValue): void {
+  Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
 function readRecord(base: object, offset: number, depth: number): Record<string, NativeValue> {
   const { block, count } = countAndBlock(base, offset, field.entries);
   const record: Record<string, NativeValue> = {};
@@ -200,7 +205,7 @@ function readRecord(base: object, offset: number, depth: number): Record<string,
     if (Object.hasOwn(record, key)) {
       throw new Error(`The provider answered a record holding the key ${JSON.stringify(key)} twice, where value.h holds each key once.`);
     }
-    Object.defineProperty(record, key, { value: readValue(block, at + entryField.value, depth + 1), enumerable: true, writable: true, configurable: true });
+    setEntry(record, key, readValue(block, at + entryField.value, depth + 1)!);
   }
   return record;
 }
