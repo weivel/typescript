@@ -53,8 +53,8 @@ export interface DefinitionToBind {
   readonly calls?: CallTracking;
   /** The standard's check, run over a description carried beside a definition before it is bound; none when absent. */
   readonly check?: DescriptionCheck;
-  /** The standard's pool for `@blocking` operations; koffi's worker when absent. */
-  readonly blockingCalls?: BlockingCalls;
+  /** The library's calls on the standard's pool, for `@blocking` operations; koffi's worker when absent. */
+  readonly libraryCalls?: LibraryCalls;
 }
 
 /**
@@ -99,6 +99,43 @@ class CarriedCalls {
   }
 }
 
+/**
+ * The prepared calls of the definitions one library serves, and of those these nest, each made at its first pool call
+ * from the library's own description of it.
+ *
+ * @implNote Freeing them reads that description, and none may be freed while a call through it may still start, so they
+ * go once the library is closed to calls and the last has returned, just before its binary is unmapped.
+ */
+export class LibraryCalls {
+  readonly #prepared = new Map<Description, bigint | undefined>();
+
+  constructor(readonly blockingCalls: BlockingCalls) {}
+
+  get(description: Description): bigint | undefined {
+    if (!this.#prepared.has(description)) {
+      const pointer = descriptionPointerOf(description);
+      this.#prepared.set(description, pointer === undefined ? undefined : this.blockingCalls.prepare(pointer));
+    }
+    return this.#prepared.get(description);
+  }
+
+  release(): void {
+    const prepared = [...this.#prepared.values()];
+    this.#prepared.clear();
+    prepared.forEach((calls) => {
+      if (calls !== undefined) {
+        this.blockingCalls.release(calls);
+      }
+    });
+  }
+}
+
+/** A definition's description where its struct lies now, and the calls prepared for it when an answer carried both. */
+interface DescribedHere {
+  readonly description: Description;
+  readonly carriedCalls?: CarriedCalls;
+}
+
 /** What one bound definition shares with what it was got from: a library, or the answer that carried it. */
 interface BindingEnvironment {
   /** The import name of the library, or undefined for a definition a host bound itself. */
@@ -109,7 +146,7 @@ interface BindingEnvironment {
   readonly canRelease: () => boolean;
   readonly calls: CallTracking;
   readonly check: DescriptionCheck | undefined;
-  readonly blockingCalls?: BlockingCalls;
+  readonly libraryCalls?: LibraryCalls;
 }
 
 /**
@@ -186,8 +223,8 @@ function functionAt(pointer: object, offset: number, answeredSize: number): obje
 const answerRelease = "release";
 
 /**
- * One description, bound: its layouts, one call per operation and the bindings of the definitions it nests, built
- * once, and every definition struct it describes bound through them.
+ * What one description says, bound: its layouts, one call per operation and the bindings of the definitions it nests,
+ * built once, and every definition struct described so bound through them, whichever library serves it.
  *
  * @implNote A definition an answer carries reuses the description's layouts and prototypes, and has its functions,
  * context and releases read afresh from its struct on every answer, since a provider may free a definition it lent
@@ -201,7 +238,6 @@ class DescribedBinding {
   readonly #calls: readonly OperationCall[];
   readonly #nested: ReadonlyMap<string, DescribedBinding>;
   readonly #handedInShapes = new Map<string, HandedInShape>();
-  readonly #prepared = new WeakMap<BlockingCalls, bigint | undefined>();
 
   /** @throws DescriptionLayoutError for a description whose layout this platform disagrees with, or that names what this binding cannot marshal. */
   constructor(description: Description) {
@@ -284,23 +320,8 @@ class DescribedBinding {
     return answered;
   }
 
-  /**
-   * The standard's calls of a description a library's service declares, which lives as long as the library, prepared
-   * once per pool.
-   */
-  #preparedCalls(blockingCalls: BlockingCalls): bigint | undefined {
-    const pointer = descriptionPointerOf(this.#description);
-    if (pointer === undefined) {
-      return undefined;
-    }
-    if (!this.#prepared.has(blockingCalls)) {
-      this.#prepared.set(blockingCalls, blockingCalls.prepare(pointer));
-    }
-    return this.#prepared.get(blockingCalls);
-  }
-
   /** Every operation's target for the definition struct at `pointer`: its functions, its context and its releases. */
-  #targetsOf(pointer: object, environment: BindingEnvironment, carriedCalls?: CarriedCalls): ReadonlyMap<string, OperationTarget> {
+  #targetsOf(pointer: object, environment: BindingEnvironment, here: DescribedHere): ReadonlyMap<string, OperationTarget> {
     const answeredSize = this.#answeredSizeOf(pointer);
     const context = contextOf(pointer, answeredSize, this.layouts.type(this.#description.definition));
     const releases = new Map(
@@ -317,21 +338,24 @@ class DescribedBinding {
           releases.get(release)?.free(held);
         }
       },
-      bindCarried: (type, carried) => this.#nestedBinding(type).bindCarried(carried, environment, carriedCalls?.description.definitions.find((nested) => nested.definition === type)),
+      bindCarried: (type, carried) => {
+        const nested = here.description.definitions.find((candidate) => candidate.definition === type)!;
+        return this.#nestedBinding(type).bindCarried(carried, environment, nested, here.carriedCalls !== undefined);
+      },
       bindDescribedCarried: (carried, description) => {
         const { binding, read } = describedBindingOf(description, environment.check);
-        return binding.bindCarried(carried, environment, read);
+        return binding.bindCarried(carried, environment, read, true);
       },
     };
     const offsets = new Map(this.#description.operations.map((operation) => [operation.name, operation.offset] as const));
     const definition = koffi.address(pointer);
-    const { blockingCalls } = environment;
+    const { libraryCalls } = environment;
     const poolCall = (): OperationTarget["poolCall"] => {
-      if (blockingCalls === undefined) {
+      if (libraryCalls === undefined) {
         return undefined;
       }
-      const prepared = carriedCalls === undefined ? this.#preparedCalls(blockingCalls) : carriedCalls.get();
-      return prepared === undefined ? undefined : (operation, argumentsAddress) => blockingCalls.call(prepared, definition, operation, argumentsAddress);
+      const prepared = here.carriedCalls === undefined ? libraryCalls.get(here.description) : here.carriedCalls.get();
+      return prepared === undefined ? undefined : (operation, argumentsAddress) => libraryCalls.blockingCalls.call(prepared, definition, operation, argumentsAddress);
     };
     return new Map(
       this.#calls.map((call) => [
@@ -384,21 +408,24 @@ class DescribedBinding {
     return bound;
   }
 
-  /** The definition struct at `pointer` as its frozen bound object. */
-  bind(pointer: object, environment: BindingEnvironment, synchronous = false): BoundDefinition {
+  /** The definition struct at `pointer`, described by `description` where it lies now, as its frozen bound object. */
+  bind(pointer: object, description: Description, environment: BindingEnvironment, synchronous = false): BoundDefinition {
     const refusal = (symbol: string): Error | undefined => (environment.isOpen() ? undefined : new LibraryUnloadedError(symbol));
-    return Object.freeze(this.#boundObject(pointer, this.#targetsOf(pointer, environment), environment.library, refusal, synchronous)) as BoundDefinition;
+    return Object.freeze(this.#boundObject(pointer, this.#targetsOf(pointer, environment, { description }), environment.library, refusal, synchronous)) as BoundDefinition;
   }
 
   /**
    * The definition struct at `pointer`, which an answer got through `parent` carried, as a bound object living, with
    * everything got through it, until `end`; the answer freezes it once it has been given its own `release()`.
    *
-   * @param described the description that answer holds for it, when it is none a library's service declares.
+   * @param described its description where it lies now.
+   * @param answered whether the answer holds that description too, rather than the library, so what is prepared for it
+   * is freed with the answer.
    */
-  bindCarried(pointer: object, parent: BindingEnvironment, described?: Description): CarriedDefinition {
+  bindCarried(pointer: object, parent: BindingEnvironment, described: Description, answered: boolean): CarriedDefinition {
     const scope = new CarriedScope(parent.calls, parent.holdings);
-    const carriedCalls = described === undefined || parent.blockingCalls === undefined ? undefined : new CarriedCalls(described, parent.blockingCalls);
+    const carriedCalls = !answered || parent.libraryCalls === undefined ? undefined : new CarriedCalls(described, parent.libraryCalls.blockingCalls);
+    const here: DescribedHere = { description: described, ...(carriedCalls === undefined ? {} : { carriedCalls }) };
     const environment: BindingEnvironment = { ...parent, holdings: scope.holdings, calls: scope };
     const definition = this.#description.definition;
     const refusal = (symbol: string): Error | undefined => {
@@ -408,7 +435,7 @@ class DescribedBinding {
       return parent.isOpen() ? undefined : new LibraryUnloadedError(symbol);
     };
     return {
-      bound: this.#boundObject(pointer, this.#targetsOf(pointer, environment, carriedCalls), parent.library, refusal),
+      bound: this.#boundObject(pointer, this.#targetsOf(pointer, environment, here), parent.library, refusal),
       end: (then) =>
         scope.close(() => {
           try {
@@ -422,13 +449,25 @@ class DescribedBinding {
 }
 
 /**
- * Every binding made for a definition described beside it, by the content of its description.
+ * Every binding made, by the content of its description.
  *
  * @implNote Keyed by what the description says rather than where it lies, since a provider may free a description and
  * make another at the same address; koffi frees no type it has made, so a binding per read would grow without bound
- * on a host that opens scopes again and again, where one per distinct description stays as small as they are few.
+ * on a host that opens scopes again and again and on a program that starts hosts again and again, where one per
+ * distinct description stays as small as they are few.
  */
 const describedBindings = new Map<string, DescribedBinding>();
+
+/** The binding of everything that says what `description` does, made at the first. @throws DescriptionLayoutError */
+function bindingOf(description: Description): DescribedBinding {
+  const key = JSON.stringify(description);
+  let binding = describedBindings.get(key);
+  if (binding === undefined) {
+    binding = new DescribedBinding(description);
+    describedBindings.set(key, binding);
+  }
+  return binding;
+}
 
 /**
  * The description beside a definition, read, and the binding it shares with every one that says the same, once the standard's check alone passed
@@ -440,13 +479,7 @@ const describedBindings = new Map<string, DescribedBinding>();
  */
 function describedBindingOf(description: object | null, check: DescriptionCheck | undefined): { readonly binding: DescribedBinding; readonly read: Description } {
   const read = readDescription(checkedCarriedDescription(description, check));
-  const key = JSON.stringify(read);
-  let binding = describedBindings.get(key);
-  if (binding === undefined) {
-    binding = new DescribedBinding(read);
-    describedBindings.set(key, binding);
-  }
-  return { binding, read };
+  return { binding: bindingOf(read), read };
 }
 
 /** @throws as describedBindingOf does for a description it cannot pass. */
@@ -470,7 +503,8 @@ function checkedCarriedDescription(description: object | null, check: Descriptio
 
 /**
  * Builds a library definition's bound object from its description: the koffi layout of every struct it names, checked
- * against the description, and one prototype per operation, each built once here and reused by every call.
+ * against the description, and one prototype per operation, each built once per distinct description and reused by
+ * every call.
  *
  * @throws DescriptionLayoutError, the caller's mistake, for a description whose layout this platform disagrees with
  * or that names what this binding cannot marshal.
@@ -483,9 +517,9 @@ export function bindDescribed(bind: DefinitionToBind): BoundDefinition {
     canRelease: bind.canRelease ?? bind.isOpen,
     calls: bind.calls ?? noTracking,
     check: bind.check,
-    ...(bind.blockingCalls === undefined ? {} : { blockingCalls: bind.blockingCalls }),
+    ...(bind.libraryCalls === undefined ? {} : { libraryCalls: bind.libraryCalls }),
   };
-  return new DescribedBinding(bind.description).bind(bind.definition.pointer, environment);
+  return bindingOf(bind.description).bind(bind.definition.pointer, bind.description, environment);
 }
 
 /**
@@ -503,7 +537,8 @@ export function bindDescribed(bind: DefinitionToBind): BoundDefinition {
  * @throws DescriptionLayoutError, the caller's mistake, for a description this platform or this binding cannot bind.
  */
 export function bindDefinition(pointer: object, description: object, check?: DescriptionCheck): BoundDefinition {
-  return new DescribedBinding(readDescription(description)).bind(pointer, hostEnvironment(check));
+  const read = readDescription(description);
+  return bindingOf(read).bind(pointer, read, hostEnvironment(check));
 }
 
 /**
@@ -511,7 +546,8 @@ export function bindDefinition(pointer: object, description: object, check?: Des
  * mark blocking answers, or throws, before it returns, so a caller whose interface is synchronous presents it as such.
  */
 export function bindDefinitionSynchronously(pointer: object, description: object, check?: DescriptionCheck): SynchronousBoundDefinition {
-  return new DescribedBinding(readDescription(description)).bind(pointer, hostEnvironment(check), true) as SynchronousBoundDefinition;
+  const read = readDescription(description);
+  return bindingOf(read).bind(pointer, read, hostEnvironment(check), true) as SynchronousBoundDefinition;
 }
 
 /** What a definition a host bound itself is bound in: no library, so nothing is released for its caller. */

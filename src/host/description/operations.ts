@@ -171,10 +171,10 @@ export interface OperationOptions {
  * binds.
  *
  * @implNote An operation that runs on the calling thread and whose answer carries no definition hands its provider
- * the same blocks on every call: a call runs to its end there, the provider calls back into nothing, and every answer
- * is copied out and released before the call returns. A blocking operation allocates its blocks per call, since
- * calls may overlap on the worker thread, and so does an operation whose answer may carry a definition, since that
- * answer lives until its caller releases it.
+ * the same blocks on every call: a call runs to its end there, and every answer is copied out and released before the
+ * call returns. A call made while another holds them, from a getter of its input or a function handed in, gets blocks of
+ * its own. A blocking operation allocates its blocks per call, since calls may overlap on the worker thread, and so
+ * does an operation whose answer may carry a definition, since that answer lives until its caller releases it.
  */
 export class OperationCall {
   readonly name: string;
@@ -285,9 +285,9 @@ export class OperationCall {
     };
   }
 
-  /** Blocks emptied for one call: the operation's own fixed ones, or ones allocated for this call alone. */
-  #blocksForCall(): CallBlocks {
-    const blocks = this.#fixed ?? this.#allocateBlocks(true);
+  /** Blocks emptied for one call: the operation's own fixed ones unless a call holds them, or ones for this call alone. */
+  #blocksForCall(fixedAreHeld = false): CallBlocks {
+    const blocks = (fixedAreHeld ? undefined : this.#fixed) ?? this.#allocateBlocks(true);
     blocks.answers.forEach((block) => block.empty());
     blocks.refusal?.empty();
     return blocks;
@@ -318,12 +318,10 @@ export class OperationCall {
   }
 
   #invokeHere(input: OperationInput, target: OperationTarget, functionPointer: object): unknown {
-    if (this.#calling) {
-      throw new Error(`${this.name} was called while a call of it was still running, which its answer blocks cannot hold.`);
-    }
-    this.#calling = this.#fixed !== undefined;
+    const nested = this.#calling;
+    this.#calling = true;
     const arena = new CallArena();
-    const blocks = this.#blocksForCall();
+    const blocks = this.#blocksForCall(nested);
     const handedIn: HandedInDefinition[] = [];
     let prepared = false;
     try {
@@ -338,7 +336,7 @@ export class OperationCall {
       }
       handedIn.forEach((definition) => definition.end());
       arena.free();
-      this.#calling = false;
+      this.#calling = nested;
     }
   }
 

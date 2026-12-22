@@ -739,5 +739,6 @@ export async function benchmarkEngineInvoke(options: EngineInvokeOptions): Promi
   } finally {
     await pooled.host.destroy();
     await worker.host.destroy();
+    blockingCalls.close();
   }
 }
