@@ -311,8 +311,10 @@ describe("a JavaScript consumer of a C provider in another program", () => {
     const exited = once(peer, "exit");
     peer.kill();
     await exited;
-    await expect(probe.scalars!({ flags: 1, big: 0, delta: 0, ratio: 0, amount: 0 })).rejects.toThrow();
+    const ended = "the connection to the program providing it ended";
+    await expect(probe.find!({ key: "b", keys: ["b"], bytes: new Uint8Array() })).rejects.toThrow(ended);
     await vi.waitFor(() => expect(withdrawn).toEqual([id]), { timeout: 10_000 });
+    await expect(probe.find!({ key: "b", keys: ["b"], bytes: new Uint8Array() })).rejects.toThrow(ended);
   }, 30_000);
 });
 

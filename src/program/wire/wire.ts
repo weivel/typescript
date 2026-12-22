@@ -35,6 +35,13 @@ export interface WireHandle {
   release(): void;
 }
 
+/** Why the engine took no call, in the words a C caller's stand-in answers for the same outcome. */
+function uncalledReason(outcome: number): string {
+  if (outcome === EngineOutcome.Ended) return "the connection to the program providing it ended";
+  if (outcome === EngineOutcome.Refused) return "too many things are held or in flight across this connection";
+  return `the call could not be made, outcome ${outcome}`;
+}
+
 interface Contract {
   readonly description: Description;
   readonly pointer: bigint;
@@ -377,6 +384,11 @@ export class Wire {
     return Object.freeze(methods);
   }
 
+  /** Whether the engine let go of a mirror's entry, which it answers as a wrong call, not as one that ended. */
+  #isGone(target: number): boolean {
+    return this.#addon.standIn(target) === null;
+  }
+
   #call(target: number, description: Description, operation: number, inputs: Readonly<Record<string, unknown>>, connection: number): Promise<unknown> {
     let staged: number;
     try {
@@ -387,7 +399,7 @@ export class Wire {
     const call = this.#addon.call(target, operation, staged, withinOn(this.#addon));
     if (call < 0) {
       const name = description.operations[operation]!.name;
-      return Promise.reject(new DescribedCallError(name, Status.Refused, `the call could not be made, outcome ${-call}`, null));
+      return Promise.reject(new DescribedCallError(name, Status.Refused, uncalledReason(this.#isGone(target) ? EngineOutcome.Ended : -call), null));
     }
     return new Promise((resolve, reject) => this.#pending.set(call, { description, operation, connection, resolve, reject }));
   }
