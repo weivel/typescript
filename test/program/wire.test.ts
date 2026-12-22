@@ -1,4 +1,5 @@
 import { execSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { Worker } from "node:worker_threads";
@@ -124,6 +125,29 @@ describe("the wire between two JavaScript programs", () => {
   });
 });
 
+describe("a mirror's surface", () => {
+  it("offers the operations a bound C definition of its contract offers, and no release", async () => {
+    let entry = 0;
+    const { importer, probe: mirror } = pair({ scalars }, { mirror: (offered) => (entry = offered.capabilities[0]!.entry) });
+    const offered = await mirror;
+    const bound = bindDefinitionSynchronously(pointerAt(importer.standIn(entry)!), (koffi.load(probeContract.library).func(probeContract.symbol, "void *", []) as () => object)());
+    expect(Object.keys(offered).sort()).toEqual(Object.keys(bound).sort());
+    expect(Object.keys(offered).filter((name) => name.startsWith("release_"))).toEqual([]);
+  });
+
+  it("frees a handle it was answered once that handle is released, and only once", async () => {
+    const released: unknown[] = [];
+    const cursor = { walk: "the provider's cursor" };
+    const { probe: mirror } = pair({ open: () => cursor, release_cursor: (handle: unknown) => released.push(handle) });
+    const opened = (await (await mirror).open!({ label: "walk" })) as { release(): void };
+    opened.release();
+    opened.release();
+    await vi.waitFor(() => expect(released).toEqual([cursor]));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(released).toEqual([cursor]);
+  });
+});
+
 /** A pointer object for `address`, as koffi reads one back from memory. */
 function pointerAt(address: bigint): object {
   const slot = koffi.alloc("uint64_t", 1) as object;
@@ -169,6 +193,113 @@ describe("a C caller in a JavaScript program", () => {
     } finally {
       server.kill();
     }
+  }, 30_000);
+});
+
+/** The kit's `serve-probe` peer, a C exporter of the whole probe, with each line it printed for a call or release. */
+function probePeer(at: string, secret: Buffer) {
+  const peer = spawn(join(testNative, executableFileName("weivel-benchmark-cross-process")), ["serve-probe", at], {
+    env: { ...process.env, WEIVEL_BENCHMARK_CROSS_PROCESS_SECRET: secret.toString("hex") },
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  const lines: string[] = [];
+  let partial = "";
+  peer.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    const read = (partial + chunk).split(/\r?\n/);
+    partial = read.pop()!;
+    lines.push(...read);
+  });
+  return { peer, lines };
+}
+
+/** A JavaScript importer connected to the peer at `at`, its mirror of the probe, and each mirror it saw withdrawn. */
+async function mirrorOfPeer(at: string, secret: Buffer) {
+  const withdrawn: number[] = [];
+  let mirrored: (mirror: WireMirror) => void = () => {};
+  const mirror = new Promise<WireMirror>((resolve) => (mirrored = resolve));
+  const importer: Wire = wire(
+    {
+      mirror: (offered) => {
+        importer.mirrored(offered.id, true);
+        mirrored(offered);
+      },
+      withdrawn: (id) => {
+        withdrawn.push(id);
+        importer.forget(id);
+      },
+    },
+    probeContract,
+  );
+  await vi.waitFor(() => expect(typeof importer.connect(at, secret)).toBe("number"), { timeout: 10_000, interval: 50 });
+  const offered = await mirror;
+  const probe = offered.capabilities.find((capability) => capability.capability === "probe")!.implementation as Record<string, (inputs?: object) => Promise<unknown>>;
+  return { id: offered.id, probe, withdrawn };
+}
+
+describe("a JavaScript consumer of a C provider in another program", () => {
+  const peers: ReturnType<typeof spawn>[] = [];
+  afterEach(() => {
+    peers.splice(0).forEach((peer) => peer.kill());
+  });
+
+  async function connected() {
+    const at = endpoint();
+    const secret = randomBytes(32);
+    const { peer, lines } = probePeer(at, secret);
+    peers.push(peer);
+    return { peer, lines, ...(await mirrorOfPeer(at, secret)) };
+  }
+
+  it("calls scalars and hears each answered", async () => {
+    const { probe, lines } = await connected();
+    expect(await probe.scalars!({ flags: 5, big: 4, delta: -7, ratio: 9, amount: 2 })).toEqual({ inverted: ~5 >>> 0, doubled: 8, negated: 7, half: 4.5, grown: 3 });
+    await vi.waitFor(() => expect(lines).toContain("called scalars"));
+  }, 30_000);
+
+  it("hands a value tree across and is answered the same tree", async () => {
+    const { probe, lines } = await connected();
+    const value = { name: "tree", items: [1, "two", null, false, { deep: [true] }] };
+    expect(await probe.tree!({ value })).toEqual(value);
+    await vi.waitFor(() => expect(lines).toEqual(expect.arrayContaining(["called tree", "released tree"])));
+  }, 30_000);
+
+  it("opens a cursor, steps it and releases it, the peer hearing the release once", async () => {
+    const { probe, lines } = await connected();
+    const cursor = (await probe.open!({ label: "walk" })) as { release(): void };
+    expect(await probe.step!({ cursor, points: [{ label: "a", x: 1, y: 1.5 }, { label: "b", x: 2, y: 2.5 }] })).toBe(2);
+    expect(await probe.step!({ cursor, points: [{ label: "c", x: 3, y: 3.5 }] })).toBe(3);
+    cursor.release();
+    cursor.release();
+    await vi.waitFor(() => expect(lines).toContain("released cursor walk"));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(lines.filter((line) => line.startsWith("released cursor"))).toEqual(["released cursor walk"]);
+    expect(lines.filter((line) => line === "called step walk")).toHaveLength(2);
+  }, 30_000);
+
+  it("hands an outline across through its next and content and is answered it whole", async () => {
+    const { probe, lines } = await connected();
+    const inside = { label: "inside", depth: 1, next: null, content: [] };
+    const node = { label: "root", depth: 0, next: { label: "after", depth: 0, next: null, content: [inside] }, content: [inside] };
+    expect(await probe.outline!({ node })).toEqual({ root: node });
+    await vi.waitFor(() => expect(lines).toEqual(expect.arrayContaining(["called outline root", "released outline"])));
+  }, 30_000);
+
+  it("rejects a call the peer refuses with its detail and fix", async () => {
+    const { probe, lines } = await connected();
+    expect(await probe.find!({ key: "b", keys: ["a", "b"], bytes: new Uint8Array() })).toBe("b");
+    const refused = await probe.find!({ key: "z", keys: ["a"], bytes: new Uint8Array() }).then(() => undefined, (error: unknown) => error);
+    expect(refused).toBeInstanceOf(DescribedCallError);
+    expect(refused).toMatchObject({ operation: "find", status: Status.Refused, detail: "the key is not among the keys", fix: "hand a key the keys hold" });
+    await vi.waitFor(() => expect(lines).toEqual(expect.arrayContaining(["called find b", "called find z", "released refusal"])));
+  }, 30_000);
+
+  it("rejects a call made once the peer was killed, and withdraws the mirror", async () => {
+    const { peer, probe, id, withdrawn } = await connected();
+    const exited = once(peer, "exit");
+    peer.kill();
+    await exited;
+    await expect(probe.scalars!({ flags: 1, big: 0, delta: 0, ratio: 0, amount: 0 })).rejects.toThrow();
+    await vi.waitFor(() => expect(withdrawn).toEqual([id]), { timeout: 10_000 });
   }, 30_000);
 });
 

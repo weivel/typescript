@@ -28,7 +28,7 @@ export interface WireMirror {
   readonly capabilities: readonly { readonly capability: string; readonly entry: number; readonly implementation: object }[];
 }
 
-/** A handle another program answered, released across by the release its operation names, or by `release()`. */
+/** A handle another program answered, released across by its own `release()`, once however often that is called. */
 export interface WireHandle {
   readonly reference: number;
   release(): void;
@@ -364,7 +364,7 @@ export class Wire {
     return reference;
   }
 
-  /** The object a JavaScript consumer calls a mirrored capability through: one method per operation, each a call. */
+  /** The object a JavaScript consumer calls a mirrored capability through: one method per status operation, each a call; a handle it answers frees itself with `release()`, as a bound definition's does. */
   #mirrorObject(entry: number, capability: string, offered: Uint8Array, connection: number): object | undefined {
     const contract = this.#contracts.get(capability);
     if (contract === undefined) {
@@ -375,12 +375,6 @@ export class Wire {
       if (operation.returns === DescribedReturn.Status) {
         methods[operation.name] = (inputs: Readonly<Record<string, unknown>> = {}) =>
           offers(offered, index) ? this.#call(entry, contract.description, index, inputs, connection) : Promise.reject(new OperationNotOfferedError(capability, operation.name));
-      } else {
-        methods[operation.name] = (answered: unknown) => {
-          if (answered !== null && typeof answered === "object" && this.#handleReference(answered) !== undefined) {
-            (answered as WireHandle).release();
-          }
-        };
       }
     });
     return Object.freeze(methods);

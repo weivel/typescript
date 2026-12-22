@@ -75,9 +75,10 @@ an import or a contract the engine refuses and going on. It activates the plan's
 was read whole and every mirror it named settled, the import ended, or a stop was requested.
 
 Each provider another program lists is stood as one mirror plugin of its import name and identity, providing each
-capability the list names for it: an object holding one method per operation of the contract, each a call that crosses
-at once and resolves as a bound definition's method does (an answer, several answers keyed by name, `none`, or a
-`DescribedCallError` carrying the provider's refusal), a release operation releasing the handle it is handed across.
+capability the list names for it: an object holding one method per status operation of the contract, each a call that
+crosses at once and resolves as a bound definition's method does (an answer, several answers keyed by name, `none`, or a
+`DescribedCallError` carrying the provider's refusal). Like a bound definition it offers no release operation: a handle
+it answers frees itself with `release()`, once, however often that is called.
 Once the plan's plugins are activated, each activated plugin's implementation of a capability an export names is
 served from the engine's SERVE records on the event loop: the method of the operation's name is called with the inputs
 read by the contract, its answer or its throw crossing back as a provider's answer or refusal, and a handle it answers
