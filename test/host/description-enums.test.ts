@@ -115,7 +115,7 @@ describe("an enum the plugin requires", () => {
 });
 
 function describing(enums: readonly DescribedEnum[]): Description {
-  return { definition: "listing", types: [], enums, operations: [], blocking: [], definitions: [] };
+  return { definition: "listing", types: [], enums, operations: [], blocking: [], borrowing: [], definitions: [] };
 }
 
 describe("a description that lists weivel_status itself", () => {

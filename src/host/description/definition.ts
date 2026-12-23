@@ -253,6 +253,7 @@ class DescribedBinding {
       }
       return new OperationCall(description.definition, operation, this.layouts, {
         blocking: blocking.has(operation.name),
+        borrows: description.borrowing.includes(operation.name),
         index: description.operations.indexOf(operation),
         handedIn: (definition) => this.#handedInShape(definition),
       });

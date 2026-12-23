@@ -105,4 +105,29 @@ describe("a blocking described operation given the standard's pool", () => {
     expect(await outer.visit!({ visit })).toBe(123);
     expect(await nested).toBe(8);
   });
+
+  it("frees every block of a nested call that could not be made", async () => {
+    const [outer, inner] = [walkerThrough(false), walkerThrough(false)];
+    const outerCursor = await outer.open!({ label: "walk", start: 100 });
+    const innerCursor = await inner.open!({ label: "walk", start: 7 });
+    let nested: Promise<unknown> | undefined;
+    const visit = {
+      cursor: outerCursor,
+      get skip() {
+        vi.spyOn(koffi, "call").mockImplementationOnce(() => {
+          throw new Error("the call could not be made");
+        });
+        nested = inner.visit!({ visit: { cursor: innerCursor, skip: 1, steps: [] } });
+        nested.catch(() => undefined);
+        return 20;
+      },
+      steps: [3],
+    };
+    const allocated = vi.spyOn(koffi, "alloc");
+    const freed = vi.spyOn(koffi, "free");
+    expect(await outer.visit!({ visit })).toBe(123);
+    await expect(nested).rejects.toThrow("the call could not be made");
+    const blocks = allocated.mock.results.map(({ value }) => value as object);
+    expect(blocks.filter((block) => !freed.mock.calls.some(([given]) => given === block))).toEqual([]);
+  });
 });

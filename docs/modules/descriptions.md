@@ -88,9 +88,12 @@ not offer. The code is in [src/host/description/](../source/src/host/description
   function is a koffi registered callback, which the provider may call later: it takes one object of its inputs by
   parameter name, read through the nested description as an answer is, and answers the status it returns, OK when it
   returns nothing, and REFUSED when it throws, which it is left to catch itself to report. The callbacks are let go
-  once the call refused, or, when it answered OK, once every handle it answered is released, a release from inside one
-  of the callbacks taking effect when that callback returns; a call answering OK and no handle keeps them until the
-  unload. An operation of a handed-in definition that answers, refuses, or takes a handle or a definition refuses the
+  when the standard ends the definition's life ("How long a definition handed in lives" in its
+  `docs/descriptions.md`): at the answer when the call refused or the description's `borrowing` names the operation,
+  else once every handle it answered is released, a release from inside one of the callbacks taking effect when that
+  callback returns, and with no handle answered only once what was called is released, at the latest at the unload.
+  koffi holds at most 8192 callbacks in a process, so an operation called without end that neither borrows nor
+  answers a handle fails in the end: its header names it `@borrows`, or it answers a handle. An operation of a handed-in definition that answers, refuses, or takes a handle or a definition refuses the
   load, since nothing hands one in yet that needs it.
 - `bindDefinitionSynchronously` binds as `bindDefinition` does, each method answering, or throwing, as its call
   does, so an interface whose calls wait for nothing, as `weivel.events`, can be offered as synchronous; a blocking

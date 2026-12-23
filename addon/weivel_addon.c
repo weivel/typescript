@@ -141,8 +141,8 @@ static void *detached_entry(void *context) {
 #endif
 }
 
-/** Runs `work` on a thread of its own that nothing joins, so the caller never waits for it; without one, it never runs. */
-static void runs_detached(void (*work)(void *), void *argument) {
+/** Runs `work` on a thread of its own that nothing joins, so the caller never waits for it; 0 when no thread started. */
+static int runs_detached(void (*work)(void *), void *argument) {
     detached_work *made = malloc(sizeof *made);
 #ifdef _WIN32
     HANDLE thread;
@@ -151,7 +151,7 @@ static void runs_detached(void (*work)(void *), void *argument) {
     pthread_attr_t attributes;
 #endif
     if (made == NULL) {
-        return;
+        return 0;
     }
     made->work = work;
     made->argument = argument;
@@ -159,18 +159,19 @@ static void runs_detached(void (*work)(void *), void *argument) {
     thread = CreateThread(NULL, 0, detached_entry, made, 0, NULL);
     if (thread != NULL) {
         CloseHandle(thread);
-        return;
+        return 1;
     }
 #else
     pthread_attr_init(&attributes);
     pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
     if (pthread_create(&thread, &attributes, detached_entry, made) == 0) {
         pthread_attr_destroy(&attributes);
-        return;
+        return 1;
     }
     pthread_attr_destroy(&attributes);
 #endif
     free(made);
+    return 0;
 }
 
 static void wake(void *context) {
@@ -405,7 +406,7 @@ static void stops_and_frees(void *context) {
 /**
  * The environment's teardown: wake becomes a no-op at once, and every connection ends and the wire is freed on a
  * thread of its own, so a thread still inside a provider is never waited for here (spec 10.6); what it holds is freed
- * once it returns, or ends with the process.
+ * once it returns, or ends with the process, as all of it does when no thread can be started.
  *
  * @implNote A wire's state, some hundred bytes, lives until here, closed or not, since its functions may still be
  * called after close; what it held is let go of as it closes.
@@ -1083,7 +1084,7 @@ static void frees_blocking_pool(blocking_pool *owner) {
     free(owner);
 }
 
-/** Off the environment's thread: joins the pool's threads, once their calls returned, and frees the pool. */
+/** Joins the pool's threads, once their calls returned, and frees the pool. */
 static void empties_blocking_pool(void *context) {
     blocking_pool *owner = context;
     int orphaned;
@@ -1099,7 +1100,8 @@ static void empties_blocking_pool(void *context) {
 }
 
 /**
- * Lets a closed pool's threads end, no call of theirs waiting to be settled.
+ * Lets a closed pool's threads end, no call of theirs waiting to be settled, so joining them here waits for none when
+ * no thread can be started for it.
  *
  * @implNote The lock is taken first, since the thread whose answer was settled last may still be leaving the
  * thread-safe function it told the loop through.
@@ -1111,7 +1113,9 @@ static void ends_closed_pool(blocking_pool *owner) {
     napi_release_threadsafe_function(owner->settled, napi_tsfn_release);
     owner->settled = NULL;
     owner->emptying = 1;
-    runs_detached(empties_blocking_pool, owner);
+    if (!runs_detached(empties_blocking_pool, owner)) {
+        empties_blocking_pool(owner);
+    }
 }
 
 /** One call less waits: the loop is unreferenced after the last, and a pool closed meanwhile ends. */
@@ -1210,25 +1214,32 @@ static napi_value close_blocking_pool(napi_env env, napi_callback_info info) {
 
 /**
  * At the environment's teardown no call settles any more, and the pool is joined and freed on a thread of its own,
- * so a `@blocking` operation that never returns never holds the teardown (spec 10.6).
+ * so a `@blocking` operation that never returns never holds the teardown (spec 10.6). When no thread can be started, it
+ * is joined here if none of its calls runs, and left to the process's end otherwise.
  *
- * @implNote A closed pool's state lives until here too, since its functions may still be called.
+ * @implNote A closed pool's state lives until here too, since its functions may still be called. Once the lock is given
+ * back with `orphaned` set, the thread emptying the pool may free `owner` at any moment.
  */
 static void stops_blocking_pool(void *context) {
     blocking_pool *owner = context;
     int emptied;
+    int emptying;
     LOCK_TAKE(owner->closing_lock);
     owner->closing = 1;
     owner->orphaned = 1;
     emptied = owner->emptied;
+    emptying = owner->emptying;
     LOCK_GIVE(owner->closing_lock);
     if (emptied) {
         frees_blocking_pool(owner);
         return;
     }
-    if (!owner->emptying) {
-        napi_release_threadsafe_function(owner->settled, napi_tsfn_abort);
-        runs_detached(empties_blocking_pool, owner);
+    if (emptying) {
+        return;
+    }
+    napi_release_threadsafe_function(owner->settled, napi_tsfn_abort);
+    if (!runs_detached(empties_blocking_pool, owner) && owner->pending == 0) {
+        empties_blocking_pool(owner);
     }
 }
 

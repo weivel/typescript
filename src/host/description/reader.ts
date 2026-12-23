@@ -51,6 +51,8 @@ export interface Description {
   readonly operations: readonly DescribedOperation[];
   /** The operations that may block, in the description's order; none for a description whose `size` ends before them. */
   readonly blocking: readonly string[];
+  /** The operations that keep a definition handed to them for the call alone; none when `size` ends before them. */
+  readonly borrowing: readonly string[];
   /** The description of every definition a DEFINITION member or parameter names, each by its own `definition`. */
   readonly definitions: readonly Description[];
 }
@@ -145,7 +147,7 @@ function arrayOfPointers<Item>(items: unknown, count: unknown, type: string): It
 /**
  * Reads a description the standard's check has passed, so every array it names is as long as its count says, every
  * name it requires is set, and its nested descriptions hold no cycle. A field past the `size` it answered is read as
- * none, so a description of an earlier shape reads as blocking nothing and nesting nothing.
+ * none, so a description of an earlier shape reads as blocking, borrowing and nesting nothing.
  */
 export function readDescription(pointer: object): Description {
   const answeredSize = koffi.decode(pointer, "uint32_t") as number;
@@ -156,6 +158,7 @@ export function readDescription(pointer: object): Description {
     enums: elementsOf(field("enums"), field("enum_count"), "weivel_standard_described_enum").map(readEnum),
     operations: elementsOf(field("operations"), field("operation_count"), "weivel_standard_described_operation").map(readOperation),
     blocking: arrayOfPointers<string>(field("blocking"), field("blocking_count"), "const char *"),
+    borrowing: arrayOfPointers<string>(field("borrowing"), field("borrowing_count"), "const char *"),
     definitions: arrayOfPointers<object>(field("definitions"), field("definition_count"), "void *").map(readDescription),
   };
   pointersRead.set(read, pointer);
