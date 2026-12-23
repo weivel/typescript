@@ -71,8 +71,8 @@ class LaidOut implements LaidOutType {
 }
 
 /**
- * @implNote Every load registers one globally named koffi struct per described struct and never frees it: koffi
- * needs a name for a struct to point at itself, and frees no type it has registered.
+ * @implNote Every distinct description registers one globally named koffi struct per described struct and never frees
+ * it: koffi needs a name for a struct to point at itself, and frees no type it has registered.
  */
 let callTypeSequence = 0;
 

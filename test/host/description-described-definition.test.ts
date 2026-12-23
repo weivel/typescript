@@ -1,6 +1,6 @@
 import koffi from "koffi";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bindDescribed } from "../../src/host/description/definition.ts";
+import { bindDescribed, LibraryCalls } from "../../src/host/description/definition.ts";
 import { HandleHoldings } from "../../src/host/description/handles.ts";
 import { DescribedKind, DescribedReturn, DescribedRole, descriptionStructs } from "../../src/host/description/layout.ts";
 import type { DescribedParameter, Description } from "../../src/host/description/reader.ts";
@@ -67,6 +67,7 @@ function lenderDescription(): Description {
       { name: "release_loan", offset: 3 * pointerSize, returns: DescribedReturn.Nothing, parameters: [parameter("context", DescribedKind.Context, DescribedRole.Input), loan] },
     ],
     blocking: [],
+    borrowing: [],
     definitions: [],
   };
 }
@@ -149,7 +150,7 @@ function lenderOf(lending: Lending = {}, withCheck = true): Lender {
     holdings: new HandleHoldings(),
     isOpen: () => true,
     ...(withCheck ? { check } : {}),
-    ...(lending.blockingCalls === undefined ? {} : { blockingCalls: lending.blockingCalls }),
+    ...(lending.blockingCalls === undefined ? {} : { libraryCalls: new LibraryCalls(lending.blockingCalls) }),
   });
   return { lender, events, checked };
 }

@@ -141,8 +141,8 @@ static void *detached_entry(void *context) {
 #endif
 }
 
-/** Runs `work` on a thread of its own that nothing joins, so the caller never waits for it; without one, it never runs. */
-static void runs_detached(void (*work)(void *), void *argument) {
+/** Runs `work` on a thread of its own that nothing joins, so the caller never waits for it; 0 when no thread started. */
+static int runs_detached(void (*work)(void *), void *argument) {
     detached_work *made = malloc(sizeof *made);
 #ifdef _WIN32
     HANDLE thread;
@@ -151,7 +151,7 @@ static void runs_detached(void (*work)(void *), void *argument) {
     pthread_attr_t attributes;
 #endif
     if (made == NULL) {
-        return;
+        return 0;
     }
     made->work = work;
     made->argument = argument;
@@ -159,18 +159,19 @@ static void runs_detached(void (*work)(void *), void *argument) {
     thread = CreateThread(NULL, 0, detached_entry, made, 0, NULL);
     if (thread != NULL) {
         CloseHandle(thread);
-        return;
+        return 1;
     }
 #else
     pthread_attr_init(&attributes);
     pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
     if (pthread_create(&thread, &attributes, detached_entry, made) == 0) {
         pthread_attr_destroy(&attributes);
-        return;
+        return 1;
     }
     pthread_attr_destroy(&attributes);
 #endif
     free(made);
+    return 0;
 }
 
 static void wake(void *context) {
@@ -300,19 +301,35 @@ static weivel_standard_wire_engine_area loop_area(const addon *state, size_t sta
     return area;
 }
 
+static void lets_go(napi_env env, napi_ref *kept) {
+    if (*kept != NULL) {
+        napi_delete_reference(env, *kept);
+        *kept = NULL;
+    }
+}
+
 static int takes_buffer(napi_env env, napi_value value, uint8_t **bytes, size_t *capacity, napi_ref *kept) {
     void *data = NULL;
     size_t length = 0;
     if (napi_get_arraybuffer_info(env, value, &data, &length) != napi_ok) {
         return 0;
     }
-    if (*kept != NULL) {
-        napi_delete_reference(env, *kept);
-    }
+    lets_go(env, kept);
     napi_create_reference(env, value, 1, kept);
     *bytes = data;
     *capacity = length;
     return 1;
+}
+
+/** Lets go of the wire's callback and buffers, which hold all that JavaScript reaches from them, its host included. */
+static void lets_go_of_javascript(napi_env env, addon *state) {
+    state->staging = NULL;
+    state->staging_capacity = 0;
+    state->records = NULL;
+    state->records_capacity = 0;
+    lets_go(env, &state->staging_buffer);
+    lets_go(env, &state->records_buffer);
+    lets_go(env, &state->on_records);
 }
 
 /** Calls onRecords(length), or onRecords(-needed) when the next record needs a larger area; 0 once it threw. */
@@ -389,9 +406,10 @@ static void stops_and_frees(void *context) {
 /**
  * The environment's teardown: wake becomes a no-op at once, and every connection ends and the wire is freed on a
  * thread of its own, so a thread still inside a provider is never waited for here (spec 10.6); what it holds is freed
- * once it returns, or ends with the process.
+ * once it returns, or ends with the process, as all of it does when no thread can be started.
  *
- * @implNote A wire's state lives until here, closed or not, since its functions may still be called after close.
+ * @implNote A wire's state, some hundred bytes, lives until here, closed or not, since its functions may still be
+ * called after close; what it held is let go of as it closes.
  */
 static void tears_down(void *context) {
     addon *state = context;
@@ -418,7 +436,12 @@ static napi_value throws(napi_env env, const char *message) {
 }
 
 static napi_value wire_object(napi_env env, addon *state);
-static void destroys_closed(addon *state);
+static void destroys_closed(napi_env env, addon *state);
+
+static napi_value refuses_to_open(napi_env env, addon *state, const char *message) {
+    lets_go_of_javascript(env, state);
+    return throws(env, message);
+}
 
 /**
  * open(engineTable, pumpTable, poolTable, refusalRelease, staging, records, onRecords, withdrawalMilliseconds?): a
@@ -453,19 +476,19 @@ static napi_value open_wire(napi_env env, napi_callback_info info) {
     }
     if (!takes_buffer(env, arguments[4], &state->staging, &state->staging_capacity, &state->staging_buffer) ||
         !takes_buffer(env, arguments[5], &state->records, &state->records_capacity, &state->records_buffer)) {
-        return throws(env, "open takes two ArrayBuffers");
+        return refuses_to_open(env, state, "open takes two ArrayBuffers");
     }
     napi_create_reference(env, arguments[6], 1, &state->on_records);
     napi_create_string_utf8(env, "weivel wire wake", NAPI_AUTO_LENGTH, &name);
     if (napi_create_threadsafe_function(env, NULL, NULL, name, 0, 1, NULL, NULL, state, woken_on_the_loop,
                                         &state->wake_function) != napi_ok) {
-        return throws(env, "the wake could not be made");
+        return refuses_to_open(env, state, "the wake could not be made");
     }
     napi_unref_threadsafe_function(env, state->wake_function);
     memset(&pool_options, 0, sizeof pool_options);
     pool_options.size = (uint32_t)sizeof pool_options;
     if (state->pooling->create(&pool_options, &state->pool) != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
-        return throws(env, "the standard's pool could not be made");
+        return refuses_to_open(env, state, "the standard's pool could not be made");
     }
     memset(&options, 0, sizeof options);
     options.size = (uint32_t)sizeof options;
@@ -479,18 +502,22 @@ static napi_value open_wire(napi_env env, napi_callback_info info) {
     if (state->pumping->create(&options, &state->pump) != WEIVEL_STANDARD_WIRE_ENGINE_DONE) {
         state->pooling->destroy(state->pool);
         state->pool = NULL;
-        return throws(env, "the standard's pump could not be made");
+        return refuses_to_open(env, state, "the standard's pump could not be made");
     }
     state->engine = state->pumping->engine(state->pump);
     state->api->mark_thread(state->engine, 1);
     return wire_object(env, state);
 }
 
-/** setStaging(buffer) and setRecords(buffer): a larger area in place of the one held. */
+/** setStaging(buffer) and setRecords(buffer): a larger area in place of the one held; a closed wire takes none. */
 static napi_value set_staging(napi_env env, napi_callback_info info) {
     napi_value argument;
     addon *state;
-    if (arguments_of(env, info, &argument, 1, &state) < 1 ||
+    size_t given = arguments_of(env, info, &argument, 1, &state);
+    if (state->pump == NULL) {
+        return undefined_of(env);
+    }
+    if (given < 1 ||
         !takes_buffer(env, argument, &state->staging, &state->staging_capacity, &state->staging_buffer)) {
         return throws(env, "setStaging takes an ArrayBuffer");
     }
@@ -500,7 +527,11 @@ static napi_value set_staging(napi_env env, napi_callback_info info) {
 static napi_value set_records(napi_env env, napi_callback_info info) {
     napi_value argument;
     addon *state;
-    if (arguments_of(env, info, &argument, 1, &state) < 1 ||
+    size_t given = arguments_of(env, info, &argument, 1, &state);
+    if (state->pump == NULL) {
+        return undefined_of(env);
+    }
+    if (given < 1 ||
         !takes_buffer(env, argument, &state->records, &state->records_capacity, &state->records_buffer)) {
         return throws(env, "setRecords takes an ArrayBuffer");
     }
@@ -918,7 +949,7 @@ static napi_value leave_serve(napi_env env, napi_callback_info info) {
     state->api->leave_serve(state->engine, previous);
     if (--state->entered == 0 && state->destroy_waits) {
         state->destroy_waits = 0;
-        destroys_closed(state);
+        destroys_closed(env, state);
     }
     return undefined_of(env);
 }
@@ -955,13 +986,14 @@ static napi_value stand_in(napi_env env, napi_callback_info info) {
     return address_of(env, definition);
 }
 
-/** Destroys a stopped wire's pump, engine and pool. */
-static void destroys_closed(addon *state) {
+/** Destroys a stopped wire's pump, engine and pool, and lets go of what it held of JavaScript, which none reads now. */
+static void destroys_closed(napi_env env, addon *state) {
     state->pumping->destroy(state->pump);
     state->pooling->destroy(state->pool);
     state->pump = NULL;
     state->pool = NULL;
     state->engine = NULL;
+    lets_go_of_javascript(env, state);
 }
 
 /**
@@ -991,7 +1023,7 @@ static napi_value close_wire(napi_env env, napi_callback_info info) {
     if (state->entered > 0) {
         state->destroy_waits = 1;
     } else {
-        destroys_closed(state);
+        destroys_closed(env, state);
     }
     return undefined_of(env);
 }
@@ -999,15 +1031,24 @@ static napi_value close_wire(napi_env env, napi_callback_info info) {
 typedef weivel_status (*calls_invoke_function)(const weivel_standard_calls *calls, const void *definition,
                                                size_t operation, void **arguments, weivel_status *answered);
 
-/** The standard's pool for `@blocking` C operations, one per environment, and how their answers reach the loop. */
+/**
+ * The standard's pool for a host's `@blocking` C operations, and how their answers reach the loop. `closed`, set on the
+ * loop, refuses every new call, and `emptying` that its threads are being ended; `emptied`, that they have, and
+ * `orphaned`, that the environment is gone, are read and set under the lock by the loop and the thread ending them, the
+ * later of which frees this.
+ */
 typedef struct blocking_pool {
     const weivel_standard_wire_pool_functions *pooling;
     weivel_standard_wire_pool *pool;
     calls_invoke_function invoke;
     napi_threadsafe_function settled;
     uint32_t pending;
+    int closed;
+    int emptying;
     addon_lock closing_lock;
     int closing;
+    int emptied;
+    int orphaned;
 } blocking_pool;
 
 typedef struct blocking_job {
@@ -1038,7 +1079,66 @@ static void runs_blocking(weivel_standard_wire_pool_job *pooled) {
     }
 }
 
-/** On the loop: settles the call's promise with the status the operation answered, and unrefs the loop when idle. */
+static void frees_blocking_pool(blocking_pool *owner) {
+    LOCK_FREE(owner->closing_lock);
+    free(owner);
+}
+
+/** Joins the pool's threads, once their calls returned, and frees the pool. */
+static void empties_blocking_pool(void *context) {
+    blocking_pool *owner = context;
+    int orphaned;
+    owner->pooling->stop(owner->pool);
+    owner->pooling->destroy(owner->pool);
+    LOCK_TAKE(owner->closing_lock);
+    owner->emptied = 1;
+    orphaned = owner->orphaned;
+    LOCK_GIVE(owner->closing_lock);
+    if (orphaned) {
+        frees_blocking_pool(owner);
+    }
+}
+
+/**
+ * Lets a closed pool's threads end, no call of theirs waiting to be settled, so joining them here waits for none when
+ * no thread can be started for it.
+ *
+ * @implNote The lock is taken first, since the thread whose answer was settled last may still be leaving the
+ * thread-safe function it told the loop through.
+ */
+static void ends_closed_pool(blocking_pool *owner) {
+    LOCK_TAKE(owner->closing_lock);
+    owner->closing = 1;
+    LOCK_GIVE(owner->closing_lock);
+    napi_release_threadsafe_function(owner->settled, napi_tsfn_release);
+    owner->settled = NULL;
+    owner->emptying = 1;
+    if (!runs_detached(empties_blocking_pool, owner)) {
+        empties_blocking_pool(owner);
+    }
+}
+
+/** One call less waits: the loop is unreferenced after the last, and a pool closed meanwhile ends. */
+static void settles_one(napi_env env, blocking_pool *owner) {
+    if (--owner->pending > 0) {
+        return;
+    }
+    napi_unref_threadsafe_function(env, owner->settled);
+    if (owner->closed) {
+        ends_closed_pool(owner);
+    }
+}
+
+static napi_value rejected(napi_env env, napi_deferred deferred, napi_value promise, const char *why) {
+    napi_value message;
+    napi_value error;
+    napi_create_string_utf8(env, why, NAPI_AUTO_LENGTH, &message);
+    napi_create_error(env, NULL, message, &error);
+    napi_reject_deferred(env, deferred, error);
+    return promise;
+}
+
+/** On the loop: settles the call's promise with the status the operation answered. */
 static void blocking_settled(napi_env env, napi_value callback, void *context, void *data) {
     blocking_job *job = data;
     blocking_pool *owner = context;
@@ -1054,14 +1154,12 @@ static void blocking_settled(napi_env env, napi_value callback, void *context, v
             napi_create_error(env, NULL, message, &value);
             napi_reject_deferred(env, job->deferred, value);
         }
-        if (--owner->pending == 0) {
-            napi_unref_threadsafe_function(env, owner->settled);
-        }
+        settles_one(env, owner);
     }
     free(job);
 }
 
-/** poolCall(calls, definition, operation, arguments): a promise of the status, the call made on the standard's pool. */
+/** call(calls, definition, operation, arguments): a promise of the status, the call made on the standard's pool. */
 static napi_value pool_call(napi_env env, napi_callback_info info) {
     napi_value arguments[4];
     napi_value promise;
@@ -1074,7 +1172,7 @@ static napi_value pool_call(napi_env env, napi_callback_info info) {
     job = calloc(1, sizeof *job);
     if (count < 4 || job == NULL) {
         free(job);
-        return throws(env, "poolCall takes the calls, the definition, the operation and the arguments");
+        return throws(env, "a pool's call takes the calls, the definition, the operation and the arguments");
     }
     job->pooled.run = runs_blocking;
     job->owner = owner;
@@ -1083,49 +1181,73 @@ static napi_value pool_call(napi_env env, napi_callback_info info) {
     job->operation = (size_t)number_from(env, arguments[2]);
     job->arguments = address_from(env, arguments[3]);
     napi_create_promise(env, &job->deferred, &promise);
+    if (owner->closed) {
+        rejected(env, job->deferred, promise, "the pool was closed");
+        free(job);
+        return promise;
+    }
     if (owner->pending++ == 0) {
         napi_ref_threadsafe_function(env, owner->settled);
     }
     if (!owner->pooling->submit(owner->pool, &job->pooled, 0)) {
-        napi_value message;
-        napi_value error;
-        napi_create_string_utf8(env, "the standard's pool is at its thread ceiling", NAPI_AUTO_LENGTH, &message);
-        napi_create_error(env, NULL, message, &error);
-        napi_reject_deferred(env, job->deferred, error);
+        rejected(env, job->deferred, promise, "the standard's pool is at its thread ceiling");
         free(job);
-        if (--owner->pending == 0) {
-            napi_unref_threadsafe_function(env, owner->settled);
-        }
+        settles_one(env, owner);
     }
     return promise;
 }
 
-/** Off the environment's thread: joins the pool, once its calls returned, and frees it. */
-static void frees_blocking_pool(void *context) {
-    blocking_pool *owner = context;
-    owner->pooling->stop(owner->pool);
-    owner->pooling->destroy(owner->pool);
-    LOCK_FREE(owner->closing_lock);
-    free(owner);
+/** close(): refuses every call from now on, and ends the pool's threads once each running one was answered. */
+static napi_value close_blocking_pool(napi_env env, napi_callback_info info) {
+    void *data = NULL;
+    blocking_pool *owner;
+    napi_get_cb_info(env, info, NULL, NULL, NULL, &data);
+    owner = data;
+    if (!owner->closed) {
+        owner->closed = 1;
+        if (owner->pending == 0) {
+            ends_closed_pool(owner);
+        }
+    }
+    return undefined_of(env);
 }
 
 /**
  * At the environment's teardown no call settles any more, and the pool is joined and freed on a thread of its own,
- * so a `@blocking` operation that never returns never holds the teardown (spec 10.6).
+ * so a `@blocking` operation that never returns never holds the teardown (spec 10.6). When no thread can be started, it
+ * is joined here if none of its calls runs, and left to the process's end otherwise.
+ *
+ * @implNote A closed pool's state lives until here too, since its functions may still be called. Once the lock is given
+ * back with `orphaned` set, the thread emptying the pool may free `owner` at any moment.
  */
 static void stops_blocking_pool(void *context) {
     blocking_pool *owner = context;
+    int emptied;
+    int emptying;
     LOCK_TAKE(owner->closing_lock);
     owner->closing = 1;
+    owner->orphaned = 1;
+    emptied = owner->emptied;
+    emptying = owner->emptying;
     LOCK_GIVE(owner->closing_lock);
+    if (emptied) {
+        frees_blocking_pool(owner);
+        return;
+    }
+    if (emptying) {
+        return;
+    }
     napi_release_threadsafe_function(owner->settled, napi_tsfn_abort);
-    runs_detached(frees_blocking_pool, owner);
+    if (!runs_detached(empties_blocking_pool, owner) && owner->pending == 0) {
+        empties_blocking_pool(owner);
+    }
 }
 
-/** blockingPool(poolTable, callsInvoke): a pool for `@blocking` C operations and its `poolCall`. */
+/** blockingPool(poolTable, callsInvoke): a pool for `@blocking` C operations, as its `call` and its `close`. */
 static napi_value blocking_pool_of(napi_env env, napi_callback_info info) {
     napi_value arguments[2];
     napi_value name;
+    napi_value pool;
     napi_value function;
     weivel_standard_wire_pool_options options;
     blocking_pool *owner = calloc(1, sizeof *owner);
@@ -1150,8 +1272,12 @@ static napi_value blocking_pool_of(napi_env env, napi_callback_info info) {
     napi_create_threadsafe_function(env, NULL, NULL, name, 0, 1, NULL, NULL, owner, blocking_settled, &owner->settled);
     napi_unref_threadsafe_function(env, owner->settled);
     napi_add_env_cleanup_hook(env, stops_blocking_pool, owner);
-    napi_create_function(env, "poolCall", NAPI_AUTO_LENGTH, pool_call, owner, &function);
-    return function;
+    napi_create_object(env, &pool);
+    napi_create_function(env, "call", NAPI_AUTO_LENGTH, pool_call, owner, &function);
+    napi_set_named_property(env, pool, "call", function);
+    napi_create_function(env, "close", NAPI_AUTO_LENGTH, close_blocking_pool, owner, &function);
+    napi_set_named_property(env, pool, "close", function);
+    return pool;
 }
 
 static napi_value nothing(napi_env env, napi_callback_info info) {

@@ -77,6 +77,7 @@ function listerDescription(counted: CountedKind): Description {
       { name: "release_listed", offset: 3 * pointerSize, returns: DescribedReturn.Nothing, parameters: [parameter("context", DescribedKind.Context, DescribedRole.Input), listed] },
     ],
     blocking: [],
+    borrowing: [],
     definitions: [],
   };
 }

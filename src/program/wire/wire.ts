@@ -35,6 +35,13 @@ export interface WireHandle {
   release(): void;
 }
 
+/** Why the engine took no call, in the words a C caller's stand-in answers for the same outcome. */
+function uncalledReason(outcome: number): string {
+  if (outcome === EngineOutcome.Ended) return "the connection to the program providing it ended";
+  if (outcome === EngineOutcome.Refused) return "too many things are held or in flight across this connection";
+  return `the call could not be made, outcome ${outcome}`;
+}
+
 interface Contract {
   readonly description: Description;
   readonly pointer: bigint;
@@ -143,6 +150,9 @@ export class Wire {
   /** The connection each held handle came over, so its end forgets them; the answer being read names it. */
   readonly #handleConnections = new Map<number, number>();
   #readingConnection = 0;
+  readonly #exports: number[] = [];
+  /** Connections whose end was told and that the pump may still list, since a pool thread tells the pump. */
+  readonly #endedButListed = new Set<number>();
   readonly #staging: StagedWriter;
   #records: ArrayBuffer;
   #recordBytes: Uint8Array;
@@ -192,6 +202,7 @@ export class Wire {
     if (exportId < 0) {
       return `the engine refused the export, outcome ${-exportId}`;
     }
+    this.#exports.push(exportId);
     return this.#addon.listen(exportId, endpoint, secret) ?? exportId;
   }
 
@@ -205,8 +216,21 @@ export class Wire {
     this.#addon.end(connection);
   }
 
+  /** The connections accepted for the export whose end the listener was not told. */
   accepted(exportId: number): number[] {
-    return this.#addon.accepted(exportId);
+    return this.#addon.accepted(exportId).filter((connection) => !this.#endedButListed.has(connection));
+  }
+
+  #noteEnded(connection: number): void {
+    const listed = new Set(this.#exports.flatMap((exportId) => this.#addon.accepted(exportId)));
+    for (const ended of this.#endedButListed) {
+      if (!listed.has(ended)) {
+        this.#endedButListed.delete(ended);
+      }
+    }
+    if (listed.has(connection)) {
+      this.#endedButListed.add(connection);
+    }
   }
 
   /**
@@ -377,6 +401,11 @@ export class Wire {
     return Object.freeze(methods);
   }
 
+  /** Whether the engine let go of a mirror's entry, which it answers as a wrong call, not as one that ended. */
+  #isGone(target: number): boolean {
+    return this.#addon.standIn(target) === null;
+  }
+
   #call(target: number, description: Description, operation: number, inputs: Readonly<Record<string, unknown>>, connection: number): Promise<unknown> {
     let staged: number;
     try {
@@ -387,7 +416,7 @@ export class Wire {
     const call = this.#addon.call(target, operation, staged, withinOn(this.#addon));
     if (call < 0) {
       const name = description.operations[operation]!.name;
-      return Promise.reject(new DescribedCallError(name, Status.Refused, `the call could not be made, outcome ${-call}`, null));
+      return Promise.reject(new DescribedCallError(name, Status.Refused, uncalledReason(this.#isGone(target) ? EngineOutcome.Ended : -call), null));
     }
     return new Promise((resolve, reject) => this.#pending.set(call, { description, operation, connection, resolve, reject }));
   }
@@ -448,6 +477,7 @@ export class Wire {
         const connection = record.id();
         const why = record.u32();
         const detail = record.text();
+        this.#noteEnded(connection);
         this.#addon.ended(connection);
         this.#forgetHandlesOf(connection);
         this.#listener.ended?.(connection, why, detail);

@@ -65,6 +65,7 @@ function lenderDescription(walker: Description): Description {
       { name: "release_loan", offset: 3 * pointerSize, returns: DescribedReturn.Nothing, parameters: [parameter("context", DescribedKind.Context, DescribedRole.Input), loan] },
     ],
     blocking: [],
+    borrowing: [],
     definitions: [walker],
   };
 }

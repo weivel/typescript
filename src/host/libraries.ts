@@ -5,7 +5,7 @@ import { optionalTextForC, textForC } from "../core/text.js";
 import { FunctionKind } from "../standard/constants.js";
 import type { PublishedContract } from "../context/state.js";
 import type { LibraryDeclaration, LibraryFunction as DeclaredFunction } from "../standard/index.js";
-import { bindDescribed, type BlockingCalls, type BoundDefinition } from "./description/definition.js";
+import { bindDescribed, LibraryCalls, type BlockingCalls, type BoundDefinition } from "./description/definition.js";
 import { HandleHoldings } from "./description/handles.js";
 import { DescribedReturn } from "./description/layout.js";
 import { enumsByName } from "./description/enums.js";
@@ -295,7 +295,7 @@ function bindDescribedDefinitions(
   declaration: LibraryDeclaration,
   definitions: ReadonlyMap<string, LibraryDefinition>,
   check: DescriptionCheck | undefined,
-  binding: { holdings: HandleHoldings; state: LoadState; blockingCalls: BlockingCalls | undefined },
+  binding: { holdings: HandleHoldings; state: LoadState; libraryCalls: LibraryCalls | undefined },
 ): Map<string, BoundDefinition> {
   const bound = new Map<string, BoundDefinition>();
   for (const service of declaration.services) {
@@ -315,7 +315,7 @@ function bindDescribedDefinitions(
         canRelease: () => binding.state.mapped,
         calls: callTrackingOf(binding.state),
         check,
-        ...(binding.blockingCalls === undefined ? {} : { blockingCalls: binding.blockingCalls }),
+        ...(binding.libraryCalls === undefined ? {} : { libraryCalls: binding.libraryCalls }),
       }),
     );
   }
@@ -374,6 +374,7 @@ class BinaryClosing {
     readonly library: koffi.IKoffiLib,
     readonly state: LoadState,
     readonly holdings: HandleHoldings,
+    readonly libraryCalls: LibraryCalls | undefined,
     readonly onClosed: () => void,
   ) {}
 
@@ -410,6 +411,7 @@ class BinaryClosing {
   #unmap(): void {
     this.state.whenIdle = undefined;
     this.state.mapped = false;
+    this.libraryCalls?.release();
     this.library.unload();
     this.onClosed();
   }
@@ -457,6 +459,7 @@ export function bindLibrary(
   const library = koffi.load(path);
   const state: LoadState = { openToCalls: true, binaryOpen: true, mapped: true, running: 0, whenIdle: undefined };
   const holdings = new HandleHoldings();
+  const libraryCalls = blockingCalls === undefined ? undefined : new LibraryCalls(blockingCalls);
   let services: Map<string, LibraryService>;
   let definitions: Map<string, LibraryDefinition>;
   let described: Map<string, BoundDefinition>;
@@ -470,13 +473,13 @@ export function bindLibrary(
       throw new Error(`The C library at ${path} does not export every symbol ${declaration.importName} declares.`, { cause: error });
     }
     definitions = readDefinitions(declaration.importName, resolved);
-    described = bindDescribedDefinitions(library, declaration, definitions, check, { holdings, state, blockingCalls });
+    described = bindDescribedDefinitions(library, declaration, definitions, check, { holdings, state, libraryCalls });
     contracts = readContracts(library, declaration, check);
   } catch (error) {
     library.unload();
     throw error;
   }
-  const closing = new BinaryClosing(library, state, holdings, onClosed);
+  const closing = new BinaryClosing(library, state, holdings, libraryCalls, onClosed);
   return {
     services,
     definitions,

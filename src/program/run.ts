@@ -1,13 +1,13 @@
 import { consoleLogger, type Logger } from "../context/index.js";
 import { EdgeSource } from "../core/index.js";
 import { messageOf } from "../host/activation-failure.js";
-import { DescribedCallError, Host, type BlockingCalls, type LoadedLibrary } from "../host/index.js";
+import { DescribedCallError, Host, type LoadedLibrary } from "../host/index.js";
 import { HostMode, loadStandard, type Standard } from "../standard/index.js";
 import { letTheLoopTurn, RunEvents } from "./events.js";
 import { loadDeclaredLibrary, loadHostLibrary } from "./libraries.js";
 import { failedRunExit, isSet, type ActionEnding, type HostOutcome, type HostPlan, type RunHostOptions, type RunningHost } from "./model.js";
 import { Crossing } from "./crossing.js";
-import { standardBlockingCalls } from "./wire/blocking.js";
+import { standardBlockingCalls, type PooledCalls } from "./wire/blocking.js";
 import { PluginRun } from "./plugins.js";
 import { HostProvider } from "./provider.js";
 import { StopRequest } from "./stop-request.js";
@@ -25,12 +25,6 @@ function logEnding(log: Logger, during: string, error: unknown): void {
 function namesItsMethodMalformedly(plan: HostPlan): boolean {
   const { action_service: service, action_method: method } = plan;
   return service === "" || method === "" || isSet(service) !== isSet(method);
-}
-
-/** The standard's pool for the host's blocking calls, when the addon is there. */
-function blockingCallsOf(standard: Standard, wireAddonPath: string | undefined): { blockingCalls?: BlockingCalls } {
-  const blockingCalls = standardBlockingCalls(standard, wireAddonPath);
-  return blockingCalls === undefined ? {} : { blockingCalls };
 }
 
 /** Destroys the run's host, logging what goes wrong, so the run still answers its exit code. */
@@ -243,13 +237,15 @@ async function runToTheEnd(options: RunHostOptions, stopSignal: AbortSignal, sta
   const log = options.log ?? consoleLogger;
   const stop = new StopRequest(stopSignal);
   let host: Host | undefined;
+  let blockingCalls: PooledCalls | undefined;
   try {
     const standard = loadStandard(options.standardLibraryPath);
+    blockingCalls = standardBlockingCalls(standard, options.wireAddonPath);
     host = Host.create({
       edgeSource: EdgeSource.Capabilities,
       ...(options.coreLibraryPath === undefined ? {} : { coreLibraryPath: options.coreLibraryPath }),
       descriptionCheck: (description, definition) => standard.checkDescription(description, definition),
-      ...blockingCallsOf(standard, options.wireAddonPath),
+      ...(blockingCalls === undefined ? {} : { blockingCalls }),
       log,
     });
     const hostLibrary = loadHostLibrary(host, standard, options.hostLibraryPath);
@@ -268,6 +264,7 @@ async function runToTheEnd(options: RunHostOptions, stopSignal: AbortSignal, sta
   } finally {
     stop.dispose();
     await destroyQuietly(host, log);
+    blockingCalls?.close();
   }
 }
 
