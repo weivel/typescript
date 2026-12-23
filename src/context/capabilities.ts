@@ -55,6 +55,19 @@ export function provideCapability(state: ContextState, plugin: bigint, id: strin
   }
 }
 
+/**
+ * @remarks A mirror is registered under the import name of the plugin it mirrors, so the ledger names that plugin for an
+ * implementation another program serves too.
+ */
+function providerOf(state: ContextState, plugin: bigint, implementation: unknown): string | undefined {
+  for (const [handle, offered] of state.implementations.entries()) {
+    if (offered.object === implementation && state.holdings.lookup(plugin, handle) !== undefined) {
+      return state.core.ledgerEntry(offered.owner).value?.importName ?? undefined;
+    }
+  }
+  return undefined;
+}
+
 /** The capabilities of a context; a call through a detached one throws DetachedError and reaches nothing. */
 export function createCapabilities(state: ContextState, attachment: Attachment): Capabilities {
   const plugin = attachment.plugin;
@@ -72,6 +85,10 @@ export function createCapabilities(state: ContextState, attachment: Attachment):
         () => state.core.watchCapability(plugin, type.id),
         listener as (implementation: unknown, change: string) => void,
       );
+    },
+    providerOf: (implementation) => {
+      ensureAttached(attachment);
+      return providerOf(state, plugin, implementation);
     },
     enumsOf: <Implementation>(type: CapabilityType<Implementation>) => state.contracts.get(type.id)?.enums,
   };

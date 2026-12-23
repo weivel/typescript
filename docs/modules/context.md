@@ -29,6 +29,9 @@ is in [src/context/](../source/src/context/README.md).
   [descriptions.md](descriptions.md) and [libraries.md](libraries.md) state. Neither reaches the core, so both answer
   after the context is detached, and `capabilities.enumsOf` answers for any capability, whether or not the manifest
   names it: enums are a description's facts, not something the core grants.
+- `capabilities.providerOf(implementation)` answers the import name of the plugin that provides an implementation this
+  plugin holds, from the core's ledger. For one another program serves it is the exporting program's plugin, whose name
+  its mirror is registered under. An implementation the plugin does not hold, or no longer, answers undefined.
 - `services.get` answers undefined only when nothing is registered under the id. A refused `get`, `services.ids`,
   `services.watch`, `capabilities.all` and `capabilities.watch` throw the core's `RefusalError`, or an `Error` naming
   the status alone where the core queued no refusal, as for a refusal of reach already reported once. A refusal of
