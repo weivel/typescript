@@ -150,6 +150,9 @@ export class Wire {
   /** The connection each held handle came over, so its end forgets them; the answer being read names it. */
   readonly #handleConnections = new Map<number, number>();
   #readingConnection = 0;
+  readonly #exports: number[] = [];
+  /** Connections whose end was told and that the pump may still list, since a pool thread tells the pump. */
+  readonly #endedButListed = new Set<number>();
   readonly #staging: StagedWriter;
   #records: ArrayBuffer;
   #recordBytes: Uint8Array;
@@ -199,6 +202,7 @@ export class Wire {
     if (exportId < 0) {
       return `the engine refused the export, outcome ${-exportId}`;
     }
+    this.#exports.push(exportId);
     return this.#addon.listen(exportId, endpoint, secret) ?? exportId;
   }
 
@@ -212,8 +216,21 @@ export class Wire {
     this.#addon.end(connection);
   }
 
+  /** The connections accepted for the export whose end the listener was not told. */
   accepted(exportId: number): number[] {
-    return this.#addon.accepted(exportId);
+    return this.#addon.accepted(exportId).filter((connection) => !this.#endedButListed.has(connection));
+  }
+
+  #noteEnded(connection: number): void {
+    const listed = new Set(this.#exports.flatMap((exportId) => this.#addon.accepted(exportId)));
+    for (const ended of this.#endedButListed) {
+      if (!listed.has(ended)) {
+        this.#endedButListed.delete(ended);
+      }
+    }
+    if (listed.has(connection)) {
+      this.#endedButListed.add(connection);
+    }
   }
 
   /**
@@ -460,6 +477,7 @@ export class Wire {
         const connection = record.id();
         const why = record.u32();
         const detail = record.text();
+        this.#noteEnded(connection);
         this.#addon.ended(connection);
         this.#forgetHandlesOf(connection);
         this.#listener.ended?.(connection, why, detail);

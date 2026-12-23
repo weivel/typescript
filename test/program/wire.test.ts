@@ -12,7 +12,7 @@ import { bindDefinitionSynchronously, DescribedCallError, none } from "../../src
 import { scalarTypes } from "../../src/host/description/scalars.ts";
 import { DescribedRole } from "../../src/host/description/layout.ts";
 import { readDescription } from "../../src/host/description/reader.ts";
-import { defaultWireAddonPath, loadWireAddon } from "../../src/program/wire/addon.ts";
+import { defaultWireAddonPath, loadWireAddon, type WireAddonModule } from "../../src/program/wire/addon.ts";
 import { Wire, type WireListener, type WireMirror } from "../../src/program/wire/wire.ts";
 import { realStandard, standardLibraryPath } from "../real-standard.ts";
 
@@ -46,12 +46,24 @@ function endpoint(): string {
   return join(directory, "w");
 }
 
-function wire(listener: WireListener, contract: Contract, withdrawalMilliseconds?: number): Wire {
-  const made = new Wire(loadWireAddon(defaultWireAddonPath()), realStandard(), listener, withdrawalMilliseconds);
+function wire(listener: WireListener, contract: Contract, withdrawalMilliseconds?: number, addon = loadWireAddon(defaultWireAddonPath())): Wire {
+  const made = new Wire(addon, realStandard(), listener, withdrawalMilliseconds);
   const read = contractOf(contract);
   made.contract(contract.capability, read.description, read.pointer);
   opened.push(made);
   return made;
+}
+
+/** The addon while none of its pool's threads is free: its pump is told of each end only once `tells` is called. */
+function addonTellingEndsLate(): { addon: WireAddonModule; tells: () => void } {
+  const real = loadWireAddon(defaultWireAddonPath());
+  const untold: (() => void)[] = [];
+  const open: WireAddonModule["open"] = (...given) => {
+    const opened = real.open(...given);
+    const ended = opened.ended;
+    return Object.assign(opened, { ended: (connection: number) => untold.push(() => ended(connection)) });
+  };
+  return { addon: Object.create(real, { open: { value: open } }) as WireAddonModule, tells: () => untold.splice(0).forEach((tell) => tell()) };
 }
 
 /** An exporting wire serving `provider` and an importing wire connected to it, resolving the importer's mirror. */
@@ -124,6 +136,41 @@ describe("the wire between two JavaScript programs", () => {
     await mirror;
     await vi.waitFor(() => expect(listed).toBe(true));
     expect(surfaced.map((error) => (error as Error).message)).toEqual(["listener threw"]);
+  });
+});
+
+describe("the connections an export accepted", () => {
+  it("leaves out one whose end was told, before the pump lets go of it and after", async () => {
+    const { addon, tells } = addonTellingEndsLate();
+    let ended: () => void = () => {};
+    let connected: () => void = () => {};
+    const exporter = wire({ ended: () => ended() }, probeContract, undefined, addon);
+    const at = endpoint();
+    const secret = randomBytes(32);
+    const exportId = exporter.listen([probeContract.capability], at, secret) as number;
+    const connect = async (): Promise<() => Promise<void>> => {
+      const listed = new Promise<void>((resolve) => (connected = resolve));
+      const importer = wire({ listed: () => connected() }, probeContract);
+      const connection = importer.connect(at, secret) as number;
+      await listed;
+      return async () => {
+        const told = new Promise<void>((resolve) => (ended = resolve));
+        importer.end(connection);
+        await told;
+      };
+    };
+    const endFirst = await connect();
+    const [first] = exporter.accepted(exportId);
+    const endSecond = await connect();
+
+    await endFirst();
+    const besideTheEnded = exporter.accepted(exportId);
+    expect(besideTheEnded).toHaveLength(1);
+    expect(besideTheEnded).not.toContain(first);
+
+    tells();
+    await endSecond();
+    expect(exporter.accepted(exportId)).toEqual([]);
   });
 });
 
