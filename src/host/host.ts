@@ -402,7 +402,7 @@ export class Host {
    * releases. Each contract the declaration publishes is published to the plugins' contexts until the unload, so a
    * plugin's provide of its capability is checked against its description.
    *
-   * An id `options.withheld` names is bound as any other and registered for no plugin, so only the caller reaches it,
+   * An id `options.withheld` names, and one of a service declared `hostOnly`, is bound as any other and registered for no plugin, so only the caller reaches it,
    * through the answer; it is not the library's among the plugins, so the host may offer that id to a plugin itself.
    *
    * Unloading unregisters every service at once and refuses every later bytes call; the binary is closed once every
@@ -423,7 +423,7 @@ export class Host {
       return hostDestroyed;
     }
     refuseMisdeclared(declaration);
-    const withheld = new Set(options.withheld ?? []);
+    const withheld = new Set([...(options.withheld ?? []), ...declaration.services.filter(({ hostOnly }) => hostOnly).map(({ id }) => id)]);
     this.#refuseHeldIds(declaration, withheld);
     const bound = bindLibrary(libraryPath, declaration, () => this.#openBinaries.delete(bound), this.#options.descriptionCheck, this.#options.blockingCalls);
     this.#openBinaries.add(bound);

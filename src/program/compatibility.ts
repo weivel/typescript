@@ -6,7 +6,7 @@ import { alive } from "./alive.js";
 /** The services `libraries` offer plugins, but the `withheld`, at the revision each declaration states. */
 export function offersOf(libraries: readonly LoadedLibrary[], withheld: readonly string[]): Contract[] {
   return libraries.flatMap((library) =>
-    library.declaration.services.filter((service) => !withheld.includes(service.id)).map(({ id, revision }) => ({ id, revision })),
+    library.declaration.services.filter((service) => service.hostOnly !== true && !withheld.includes(service.id)).map(({ id, revision }) => ({ id, revision })),
   );
 }
 

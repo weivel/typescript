@@ -248,6 +248,14 @@ describe("host/supports/an-optional-service-nobody-offers-is-absent", () => {
   it("runs as the vector states", () => judge("host/supports/an-optional-service-nobody-offers-is-absent"), hostTestTimeout);
 });
 
+describe("host/supports/a-plugin-needing-a-host-only-service-is-refused", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-needing-a-host-only-service-is-refused"), hostTestTimeout);
+});
+
+describe("host/supports/a-host-only-service-is-absent-for-a-plugin-wishing-for-it", () => {
+  it("runs as the vector states", () => judge("host/supports/a-host-only-service-is-absent-for-a-plugin-wishing-for-it"), hostTestTimeout);
+});
+
 describe("host/supports/a-plugin-before-a-provider-that-lacks-its-own-need-is-refused", () => {
   it("runs as the vector states", () => judge("host/supports/a-plugin-before-a-provider-that-lacks-its-own-need-is-refused"), hostTestTimeout);
 });

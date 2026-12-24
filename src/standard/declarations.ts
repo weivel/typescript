@@ -68,7 +68,7 @@ const weivel_standard_library_function = structOf({
   kind: "uint32_t",
   context: "uint32_t",
 });
-const weivel_standard_library_service = structOf({ id: text, functions: pointer, function_count: count, revision: "uint32_t" });
+const weivel_standard_library_service = structOf({ id: text, functions: pointer, function_count: count, revision: "uint32_t", host_only: "uint32_t" });
 const weivel_standard_library_contract = structOf({ capability: text, description: text, revision: "uint32_t" });
 const weivel_standard_library = structOf({
   ...sizeField,

@@ -85,6 +85,8 @@ export interface LibraryService {
   readonly functions: readonly LibraryFunction[];
   /** The revision of the service's contract the library serves, from 1. */
   readonly revision: number;
+  /** Whether the library offers it to the host that loads it and to no plugin; left out for one plugins may reach. */
+  readonly hostOnly?: true;
   /** The symbol answering the service's definition described; left out for a service that declares none. */
   readonly description?: string;
 }
@@ -210,6 +212,7 @@ function readLibraryService(fields: DecodedFields, description: string | null): 
       "weivel_standard_library_function",
     ).map(readLibraryFunction),
     revision: fields.revision as number,
+    ...(fields.host_only === 0 ? {} : { hostOnly: true as const }),
     ...(description === null ? {} : { description }),
   };
 }
