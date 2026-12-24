@@ -264,6 +264,10 @@ describe("host/a-scope-service-under-an-id-a-later-plugin-provides-refuses-its-p
   it("runs as the vector states", () => judge("host/a-scope-service-under-an-id-a-later-plugin-provides-refuses-its-plugin"), hostTestTimeout);
 });
 
+describe("host/a-plugin-providing-a-foreign-id-is-refused-and-costs-no-other-its-scope", () => {
+  it("runs as the vector states", () => judge("host/a-plugin-providing-a-foreign-id-is-refused-and-costs-no-other-its-scope"), hostTestTimeout);
+});
+
 describe("host/supports/a-plugin-needing-a-service-nobody-offers-is-refused", () => {
   it("runs as the vector states", () => judge("host/supports/a-plugin-needing-a-service-nobody-offers-is-refused"), hostTestTimeout);
 });

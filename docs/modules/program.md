@@ -16,17 +16,17 @@ plan's order, each entry's export `default` unless `entryExport` names another, 
 run or calls the named action in an ACTION run and tells `finished`, releases every plugin, then its scope, then
 forgets its events, destroys the event bus, and calls `stop` last, exiting with its code. It withholds `weivel.host`,
 `weivel.scope` and `weivel.events` of every library it loads from every plugin, and a withheld id is not the
-library's, so the program may offer it. Immediately before each activation it opens the plugin's scope from the first
-loaded library serving a described `weivel.scope`, the host library first, and offers that plugin alone each
-definition the scope answers under the standard's ids (`weivel.config`, `weivel.secrets`, `weivel.paths`,
-`weivel.log`), bound by its description, and then each further service the scope lists, when its provider wrote the
-list, under that service's own id, bound through the description beside it once `weivel_standard_description_check`
-alone passed it (a definition made for one plugin has no `answered_by` to call); with no such library it offers
-nothing, and a refused scope tells the plugin as `refused`, never activated. It reads the clock and passes it in;
-every other decision is the library's. A plugin that cannot be registered, its manifest unreadable or refused, is told
-as `refused` with why; an activation that throws, as `failed` with the reason its quarantine carries. Once `start`
-answered OK, whatever ends the run early, a refusal or a library that will not load, is logged and `stop` is still
-called. A tick answering a `has_next` other than 0 or 1 is malformed and ends the run the same way.
+library's, so the program may offer it. Before the first activation it opens each plugin's scope from the first loaded
+library serving a described `weivel.scope`, the host library first, and offers that plugin alone each definition the
+scope answers under the standard's ids (`weivel.config`, `weivel.secrets`, `weivel.paths`, `weivel.log`), bound by its
+description, and then each further service the scope lists, when its provider wrote the list, under that service's own
+id, bound through the description beside it once `weivel_standard_description_check` alone passed it (a definition
+made for one plugin has no `answered_by` to call); with no such library it offers nothing, and a refused scope tells
+the plugin as `refused`, never activated. It reads the clock and passes it in; every other decision is the library's.
+A plugin that cannot be registered, its manifest unreadable or refused, is told as `refused` with why; an activation
+that throws, as `failed` with the reason its quarantine carries. Once `start` answered OK, whatever ends the run
+early, a refusal or a library that will not load, is logged and `stop` is still called. A tick answering a `has_next`
+other than 0 or 1 is malformed and ends the run the same way.
 
 The run holds one event bus of the standard's (`weivel/event_bus.h`), made once the plan's libraries are loaded, each
 queue holding the plan's `event_queue_capacity`, 0 the standard's default; a capacity the bus refuses ends the run as
@@ -54,8 +54,8 @@ warning says so; its events are still opened for a plugin wishing for later ones
 answering a definition whose description states no revision is refused, as nothing could be judged by it. It names
 every other plugin that is activated or still to come beside that, with what that one is offered itself, and the core
 judges which of them will bring what they provide. That is everything the run has, so a needed service nobody brings
-refuses the plugin, a later contract of its name is named, and the order of the plan decides nothing. A capability of
-another plugin is not compared yet.
+refuses the plugin, a later contract of its name is named, and the order of the plan decides nothing but for a plugin
+whose activation fails. A capability of another plugin is not compared yet.
 
 A scope whose definitions cannot be offered, as when a loaded library declares one of the standard ids, tells that
 plugin as `refused` with why, every definition already offered withdrawn and the scope released, and the next plugin

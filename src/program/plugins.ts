@@ -175,6 +175,7 @@ export class PluginRun {
     }
   }
 
+  /** The program names no well-known service, so a manifest providing an id outside its own namespace is refused by V2. */
   #read(manifest: string): ReadManifest {
     let json: string;
     try {
@@ -182,7 +183,7 @@ export class PluginRun {
     } catch (error) {
       return { unread: `its manifest ${manifest} could not be read: ${messageOf(error)}` };
     }
-    const loaded = this.#standard.loadManifest(json);
+    const loaded = this.#standard.loadManifest(json, { wellKnownServices: [] });
     return loaded.value === undefined
       ? { unread: loaded.refusal?.detail ?? `the standard refused its manifest ${manifest}` }
       : { manifest: loaded.value };
