@@ -185,6 +185,26 @@ describe("a plugin's registration awaiting releases", () => {
     expect(owner.events).toEqual([{ kind: "holdings-released", id: "owner:feed", service }]);
   });
 
+  it("waits for no plugin the service was withheld from, however that plugin reached for it", async () => {
+    const world = createHostWorld();
+    const owner = holder(world, "owner", [], ["owner:feed"]);
+    const consumer = holder(world, "consumer", ["owner:feed"]);
+    const service = { feed: true };
+    const unregister = owner.context.services.register(owner.context.service("owner:feed"), service, { awaitReleases: true });
+    world.host.withholdFromPlugin(alive(world.host.ledger()).rows.find((row) => row.importName === "consumer")!.plugin, "owner:feed");
+    const type = consumer.context.service("owner:feed");
+    const heard: unknown[] = [];
+    consumer.context.services.watch(type, (_object, change) => heard.push(change));
+
+    expect(consumer.context.services.get(type)).toBeUndefined();
+    expect(await consumer.context.services.want(type)).toBeUndefined();
+    unregister();
+
+    expect(heard).toEqual([]);
+    expect(consumer.events).toEqual([]);
+    expect(owner.events).toEqual([{ kind: "holdings-released", id: "owner:feed", service }]);
+  });
+
   it("hands an owner the release event its own release queued, when nothing held the registration then", async () => {
     const world = createHostWorld();
     const owner = holder(world, "owner", [], ["owner:feed"]);

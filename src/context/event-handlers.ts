@@ -47,7 +47,7 @@ function settleWant(state: ContextState, event: WantSettledEvent): void {
 
 function hearService(state: ContextState, event: WatchEvent): void {
   const watching = state.watches.lookup(event.watch);
-  if (watching === undefined) {
+  if (watching === undefined || state.withholds(event.plugin, watching.id)) {
     return;
   }
   if (event.change === Change.Registered) {
@@ -78,6 +78,18 @@ function hearCapability(state: ContextState, event: CapabilityEvent): void {
 function nothingToRelease(): void {}
 
 /**
+ * Releases the holding the core counted for a plugin answered nothing under a withheld id, which has nothing to release
+ * itself, though the core waits for it where the registration awaits releases.
+ */
+function releaseWithheld(state: ContextState, event: RevokedEvent): void {
+  const offered = state.services.lookup(event.implementation);
+  if (offered?.awaitsReleases === true && state.withholds(event.plugin, offered.id)) {
+    state.keepRevokedHolding(event.plugin, event.implementation);
+    releaseHolding(state, event.plugin, event.implementation);
+  }
+}
+
+/**
  * Drops the holding a revocation names and tells its holder, handing it the release of a holding the core keeps past
  * the revocation.
  */
@@ -85,6 +97,7 @@ function revoke(state: ContextState, event: RevokedEvent): void {
   const held = state.holdings.lookup(event.plugin, event.implementation);
   state.holdings.apply(event);
   if (held === undefined) {
+    releaseWithheld(state, event);
     return;
   }
   let release = nothingToRelease;

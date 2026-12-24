@@ -276,6 +276,7 @@ export class PluginContexts {
     forgotten.attachment.detached = true;
     this.#state.dropRevokedHoldingsOf(plugin);
     this.#state.dropAwaitingReleasesOf(plugin);
+    this.#state.dropWithheldFrom(plugin);
     for (const handle of forgotten.handles) {
       this.#state.services.drop(handle);
       this.#state.implementations.drop(handle);

@@ -118,6 +118,7 @@ export function stopWatching(state: ContextState, watch: bigint): void {
 export function startWatching(
   state: ContextState,
   plugin: bigint,
+  id: string,
   call: string,
   watch: () => CallResult<bigint>,
   listener: (implementation: unknown, change: string) => void,
@@ -126,7 +127,7 @@ export function startWatching(
     const watched = watch();
     const handle = answered(watched);
     if (handle !== undefined) {
-      state.watches.add(handle, { plugin, listener });
+      state.watches.add(handle, { plugin, id, listener });
       state.rememberHandle(plugin, handle);
     }
     return watched;
@@ -160,7 +161,7 @@ function ids(state: ContextState, plugin: bigint): string[] {
   if (listed.status !== Status.Ok || listed.value === undefined) {
     throw failureOf("weivel_service_ids", listed);
   }
-  return listed.value;
+  return listed.value.filter((id) => !state.withholds(plugin, id));
 }
 
 function want(state: ContextState, attachment: Attachment, id: string, options: WantOptions): Want<unknown> {
@@ -240,6 +241,7 @@ export function createServices(state: ContextState, attachment: Attachment): Ser
       return startWatching(
         state,
         plugin,
+        type.id,
         "weivel_watch_service",
         () => state.core.watchService(plugin, type.id),
         listener as (implementation: unknown, change: string) => void,

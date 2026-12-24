@@ -49,7 +49,7 @@ function scopeWorld(refusedId: string, failingWithdrawal?: string, further: Furt
   const provider = { open: async () => answer };
   const library = { described: new Map([[ids.scope, provider]]) } as unknown as LoadedLibrary;
   const log = recordingLogger();
-  const scopes = new PluginScopes(host, ids, log.logger);
+  const scopes = new PluginScopes(host, ids, log.logger, () => 1);
   scopes.askOf([library]);
   return { events, scopes, log };
 }

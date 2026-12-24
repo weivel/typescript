@@ -65,11 +65,15 @@ const boundKinds: readonly number[] = [FunctionKind.Bytes, FunctionKind.Definiti
 /**
  * Refuses, as the caller's mistake, a declaration the standard's reader would refuse: one of neither a service nor a
  * contract, a kind of neither bytes nor definition, a definition beside another function or with context facts, or
- * bytes functions with no release.
+ * bytes functions with no release, or a service or contract of no revision.
  */
 function refuseMisdeclared(declaration: LibraryDeclaration): void {
   if (declaration.services.length === 0 && (declaration.contracts ?? []).length === 0) {
     throw new Error(`${declaration.importName} declares neither a service nor a contract.`);
+  }
+  const unrevised = [...declaration.services.map(({ id, revision }) => ({ id, revision })), ...(declaration.contracts ?? []).map(({ capability, revision }) => ({ id: capability, revision }))].find(({ revision }) => !(revision >= 1));
+  if (unrevised !== undefined) {
+    throw new Error(`${declaration.importName} declares ${unrevised.id} at no revision.`);
   }
   for (const service of declaration.services) {
     const unbound = service.functions.find((declared) => !boundKinds.includes(declared.kind));
@@ -289,8 +293,9 @@ export class Host {
   }
 
   /**
-   * Withholds the service `id` from one registered plugin, as from one built with a later revision than is offered: it is
-   * answered nothing under that id from now on, as if nobody offered it, while every other plugin reaches it.
+   * Withholds the service `id` from one registered plugin, as from one built with a later revision than is offered: from
+   * now on a get answers it nothing under that id, its list leaves the id out, a watch hears nothing of it and a want
+   * resolves with undefined at once, while every other plugin reaches it. What it holds already it keeps.
    *
    * @throws Error for a plugin the host never registered or has forgotten.
    */

@@ -128,8 +128,5 @@ export type PluginStatus = ValueOf<typeof PluginStatus> | number;
 /** WEIVEL_HOST: the reserved handle that stands for the host itself. */
 export const HOST: bigint = 0xffff_ffff_ffff_ffffn;
 
-/** WEIVEL_API_VERSION of the header these declarations follow. */
-export const API_VERSION = 2;
-
 /** WEIVEL_CORE_MAXIMUM_INITIAL_EVENT_CAPACITY. */
 export const MAXIMUM_INITIAL_EVENT_CAPACITY = 65536;

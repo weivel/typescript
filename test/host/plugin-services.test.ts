@@ -47,7 +47,9 @@ describe("a service the host offers one plugin", () => {
 
     expect(got(contexts.get("alpha")!)).toBeUndefined();
     expect(got(contexts.get("beta")!)).toBe(shared);
-    expect(heard.filter((object) => object !== undefined)).toEqual([]);
+    expect(heard).toEqual([]);
+    expect(contexts.get("alpha")!.services.ids()).not.toContain(id);
+    expect(contexts.get("beta")!.services.ids()).toContain(id);
     expect(() => world.host.withholdFromPlugin(999n, id)).toThrow("The host registered no plugin");
   });
 

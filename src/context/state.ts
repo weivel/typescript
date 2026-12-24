@@ -1,4 +1,4 @@
-import type { Core, CoreEvent, ReachKind } from "../core/index.js";
+import { ReachKind, type Core, type CoreEvent } from "../core/index.js";
 import { HandleTable, HoldingTable } from "../handles/index.js";
 import type { Description } from "../host/description/reader.js";
 import type { Clock } from "../timer/index.js";
@@ -70,6 +70,7 @@ export interface PendingWant {
 
 export interface Watching {
   readonly plugin: bigint;
+  readonly id: string;
   readonly listener: (implementation: unknown, change: string) => void;
 }
 
@@ -206,18 +207,30 @@ export class ContextState {
     this.#withheld.set(plugin, ids);
   }
 
+  withholds(plugin: bigint, id: string): boolean {
+    return this.#withheld.get(plugin)?.has(id) === true;
+  }
+
+  dropWithheldFrom(plugin: bigint): void {
+    this.#withheld.delete(plugin);
+  }
+
   /**
    * What `plugin` reaches through an offered service: its own object, where the host offers one per plugin, and nothing
    * under an id withheld from it.
    */
   objectFor(offered: Offered, plugin: bigint): unknown {
-    if (this.#withheld.get(plugin)?.has(offered.id) === true) {
+    if (this.withholds(plugin, offered.id)) {
       return undefined;
     }
     return offered.offeredTo === undefined ? offered.object : offered.offeredTo.get(plugin);
   }
 
+  /** Records what the plugin was handed; a withheld service hands it nothing, so its revocation is not the plugin's to hear. */
   hold(plugin: bigint, implementation: bigint, reach: ReachKind, offered: Offered): void {
+    if (reach === ReachKind.Service && this.withholds(plugin, offered.id)) {
+      return;
+    }
     this.holdings.hold(plugin, implementation, {
       reach,
       id: offered.id,

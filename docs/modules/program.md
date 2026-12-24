@@ -51,7 +51,8 @@ service a loaded library offers plugins at the revision its declaration states, 
 answers, each definition at the revision its description states, so the one its provider was built with
 (`revisionOf`). A plugin the core refuses is told as `refused` with the core's detail and its scope released. An optional
 service offered at an earlier revision is withheld from that plugin alone (`Host.withholdFromPlugin`), its get answering
-nothing, and a warning says so. A capability another plugin provides is not compared yet, since no provider's revision is
+nothing, and a warning says so; its events are still opened for a plugin wishing for later ones, which it never reaches.
+A scope answering a definition whose description states no revision is refused, as nothing could be judged by it. A capability another plugin provides is not compared yet, since no provider's revision is
 known before it activates.
 
 A scope whose definitions cannot be offered, as when a loaded library declares one of the standard ids,

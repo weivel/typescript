@@ -67,9 +67,10 @@ export class PluginRun {
   askScopesOf(libraries: readonly LoadedLibrary[]): void {
     this.#scopes.askOf(libraries);
     const { host, scope, events } = this.#standard.serviceIds;
+    const eventsRevision = readDescription(this.#standard.eventsDescription()).revision;
     this.#offered = [
       { id: typescriptContract, revision: typescriptContractRevision },
-      { id: events, revision: readDescription(this.#standard.eventsDescription()).revision },
+      ...(eventsRevision > 0 ? [{ id: events, revision: eventsRevision }] : []),
       ...offersOf(libraries, [host, scope, events]),
     ];
   }

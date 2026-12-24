@@ -7,7 +7,7 @@ import { alive } from "./alive.js";
 
 /** A plugin's scope once opened: its definitions offered to it alone, until `release` withdraws them and frees it. */
 export interface OpenedScope {
-  /** Each definition it answers, by id, at the revision its provider was built with; one that states none is left out. */
+  /** Each definition it answers, by id, at the revision its provider was built with. */
   readonly offers: readonly Contract[];
   release(): void;
 }
@@ -39,6 +39,14 @@ const scopeMembers: readonly ScopeMember[] = ["config", "secrets", "paths", "log
 interface ScopeOffer {
   readonly id: string;
   readonly definition: BoundDefinition;
+}
+
+/** @throws Error for a definition whose description states no revision, which nothing built with it can be judged by. */
+function stated(id: string, revision: number): number {
+  if (revision === 0) {
+    throw new Error(`its scope answers ${id} with a description that states no revision`);
+  }
+  return revision;
 }
 
 /**
@@ -78,12 +86,15 @@ export class PluginScopes {
   readonly #host: Host;
   readonly #ids: StandardServiceIds;
   readonly #log: Logger;
+  readonly #revisionOf: (definition: BoundDefinition) => number;
   #provider: BoundDefinition | undefined;
 
-  constructor(host: Host, ids: StandardServiceIds, log: Logger) {
+  /** @param revisionOfDefinition the revision a definition's provider was built with, as its description states it. */
+  constructor(host: Host, ids: StandardServiceIds, log: Logger, revisionOfDefinition: (definition: BoundDefinition) => number = revisionOf) {
     this.#host = host;
     this.#ids = ids;
     this.#log = log;
+    this.#revisionOf = revisionOfDefinition;
   }
 
   /** Asks every scope of the first of `libraries` that serves a described `weivel.scope`. */
@@ -125,7 +136,7 @@ export class PluginScopes {
     try {
       const further = this.#furtherOffers(answer.services ?? []);
       for (const offer of [...this.#standardOffers(answer), ...further]) {
-        offers.push({ id: offer.id, revision: revisionOf(offer.definition) });
+        offers.push({ id: offer.id, revision: stated(offer.id, this.#revisionOf(offer.definition)) });
         withdrawals.push(alive(this.#host.registerPluginService(plugin, { id: offer.id }, offer.definition)));
       }
     } catch (error) {
@@ -136,7 +147,7 @@ export class PluginScopes {
       }
       throw error;
     }
-    return { offers: offers.filter((offer) => offer.revision > 0), release: () => releaseFully(withdrawals, answer) };
+    return { offers, release: () => releaseFully(withdrawals, answer) };
   }
 
   #standardOffers(answer: ScopeAnswer): ScopeOffer[] {
