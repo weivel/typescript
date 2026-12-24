@@ -23,13 +23,13 @@ function declaration(services: LibraryDeclaration["services"], release: string |
   return { importName: "echo", version: "0.2.0", release, services };
 }
 
-const definitionOnly = declaration([{ id: "echo", functions: [definitionFunction()] }]);
+const definitionOnly = declaration([{ id: "echo", revision: 1, functions: [definitionFunction()] }]);
 
 /** A plugin opened on the host, consuming `ids`, with every event the host hands it recorded. */
 function holder(world: HostWorld, name: string, ids: readonly string[], provides: readonly string[] = []): { context: PluginContext; events: PluginEvent[] } {
   const services = { consumes: ids.map((id) => ({ id })), provides: provides.map((id) => ({ id })) };
   const entry = provides.length > 0 ? { entry: `${name}.ts` } : {};
-  const registered = alive(world.host.register({ importName: name, api: 1, services, ...entry }, { activate() {} }));
+  const registered = alive(world.host.register({ importName: name, services, ...entry }, { activate() {} }));
   const context = alive(world.host.open(registered.plugin!));
   const events: PluginEvent[] = [];
   context.events.listen((event) => void events.push(event));
@@ -71,9 +71,18 @@ describe("a definition service", () => {
     expect(koffi.decode(definition.pointer, "uint32_t")).toBe(koffi.sizeof(echoDefinition));
   });
 
+  it("is bound for the host and registered for nobody when the library keeps it for the host", () => {
+    const world = createHostWorld();
+    const kept = declaration([{ id: "echo", revision: 1, hostOnly: true, functions: [definitionFunction()] }]);
+    const library = alive(world.host.loadLibrary(kept, echoLibraryPath));
+
+    expect(library.definitions.get("echo")).toBeDefined();
+    expect(hostReaches(world, "echo")).toBe(false);
+  });
+
   it("is read by the standard as the definition kind, and needs no release when every service is one", () => {
     const read = realStandard().readLibrary(
-      JSON.stringify({ importName: "echo", version: "0.2.0", services: [{ id: "echo", functions: [{ name: "definition", symbol: "echo_service_definition", kind: "definition" }] }] }),
+      JSON.stringify({ importName: "echo", version: "0.2.0", services: [{ id: "echo", revision: 1, functions: [{ name: "definition", symbol: "echo_service_definition", kind: "definition" }] }] }),
     );
 
     expect(read.value?.release).toBeNull();
@@ -82,9 +91,9 @@ describe("a definition service", () => {
   });
 
   it.each([
-    ["beside another function", declaration([{ id: "echo", functions: [definitionFunction(), bytesFunction] }], "echo_release"), /beside another function/],
-    ["with context facts", declaration([{ id: "echo", functions: [{ ...definitionFunction(), context: ContextFact.Home }] }]), /reads context facts/],
-    ["with bytes functions and no release", declaration([{ id: "echo", functions: [bytesFunction] }]), /bytes functions and no release/],
+    ["beside another function", declaration([{ id: "echo", revision: 1, functions: [definitionFunction(), bytesFunction] }], "echo_release"), /beside another function/],
+    ["with context facts", declaration([{ id: "echo", revision: 1, functions: [{ ...definitionFunction(), context: ContextFact.Home }] }]), /reads context facts/],
+    ["with bytes functions and no release", declaration([{ id: "echo", revision: 1, functions: [bytesFunction] }]), /bytes functions and no release/],
   ])("refuses a declaration the caller built %s, registering nothing", (_case, built, message) => {
     const world = createHostWorld();
 
@@ -95,7 +104,7 @@ describe("a definition service", () => {
   it("is revoked at the unload while the binary stays open, and a bytes call made after it is still refused", () => {
     const world = createHostWorld();
     const library = alive(
-      world.host.loadLibrary(declaration([{ id: "echo-bytes", functions: [bytesFunction] }, { id: "echo", functions: [definitionFunction()] }], "echo_release"), echoLibraryPath),
+      world.host.loadLibrary(declaration([{ id: "echo-bytes", revision: 1, functions: [bytesFunction] }, { id: "echo", revision: 1, functions: [definitionFunction()] }], "echo_release"), echoLibraryPath),
     );
     const { context, events } = holder(world, "agenda", ["echo", "echo-bytes"]);
     const bytes = context.services.get(context.service<Record<string, (input: Uint8Array) => Uint8Array>>("echo-bytes"))!;
@@ -111,7 +120,7 @@ describe("a definition service", () => {
   it("closes the binary at the last definition release though a bytes answer is still held, since it was copied and released before its call answered", () => {
     const world = createHostWorld();
     const library = alive(
-      world.host.loadLibrary(declaration([{ id: "echo-bytes", functions: [bytesFunction] }, { id: "echo", functions: [definitionFunction()] }], "echo_release"), echoLibraryPath),
+      world.host.loadLibrary(declaration([{ id: "echo-bytes", revision: 1, functions: [bytesFunction] }, { id: "echo", revision: 1, functions: [definitionFunction()] }], "echo_release"), echoLibraryPath),
     );
     const { context, events } = holder(world, "agenda", ["echo", "echo-bytes"]);
     const unloads = countUnloads(context.services.get(context.service<LibraryDefinition>("echo"))!);
@@ -158,10 +167,10 @@ describe("a definition service", () => {
   it("is undone as a load that fails partway when the core refuses its registration, closing the binary", () => {
     const sunk: unknown[] = [];
     const world = createHostWorld({}, { onListenerError: (error) => void sunk.push(error) });
-    const first = alive(world.host.loadLibrary(declaration([{ id: "echo-first", functions: [definitionFunction()] }]), echoLibraryPath));
+    const first = alive(world.host.loadLibrary(declaration([{ id: "echo-first", revision: 1, functions: [definitionFunction()] }]), echoLibraryPath));
     const unloads = countUnloads(first.definitions.get("echo-first")!);
 
-    expect(() => world.host.loadLibrary(declaration([{ id: "echo-second", functions: [definitionFunction()] }, { id: "", functions: [definitionFunction("echo_other_service_definition")] }]), echoLibraryPath)).toThrow();
+    expect(() => world.host.loadLibrary(declaration([{ id: "echo-second", revision: 1, functions: [definitionFunction()] }, { id: "", revision: 1, functions: [definitionFunction("echo_other_service_definition")] }]), echoLibraryPath)).toThrow();
     expect(hostReaches(world, "echo-second")).toBe(false);
     first.unload();
 
@@ -185,6 +194,26 @@ describe("a plugin's registration awaiting releases", () => {
     expect(owner.events).toEqual([{ kind: "holdings-released", id: "owner:feed", service }]);
   });
 
+  it("waits for no plugin the service was withheld from, however that plugin reached for it", async () => {
+    const world = createHostWorld();
+    const owner = holder(world, "owner", [], ["owner:feed"]);
+    const consumer = holder(world, "consumer", ["owner:feed"]);
+    const service = { feed: true };
+    const unregister = owner.context.services.register(owner.context.service("owner:feed"), service, { awaitReleases: true });
+    world.host.withholdFromPlugin(alive(world.host.ledger()).rows.find((row) => row.importName === "consumer")!.plugin, "owner:feed");
+    const type = consumer.context.service("owner:feed");
+    const heard: unknown[] = [];
+    consumer.context.services.watch(type, (_object, change) => heard.push(change));
+
+    expect(consumer.context.services.get(type)).toBeUndefined();
+    expect(await consumer.context.services.want(type)).toBeUndefined();
+    unregister();
+
+    expect(heard).toEqual([]);
+    expect(consumer.events).toEqual([]);
+    expect(owner.events).toEqual([{ kind: "holdings-released", id: "owner:feed", service }]);
+  });
+
   it("hands an owner the release event its own release queued, when nothing held the registration then", async () => {
     const world = createHostWorld();
     const owner = holder(world, "owner", [], ["owner:feed"]);
@@ -201,7 +230,7 @@ describe("a plugin's registration awaiting releases", () => {
     const world = createHostWorld({}, { onListenerError: (error) => void sunk.push(error) });
     const registered = alive(
       world.host.register(
-        { importName: "owner", api: 1, entry: "owner.ts", services: { provides: [{ id: "owner:feed" }] }, capabilities: { provides: ["never-provided"], consumes: [] } },
+        { importName: "owner", entry: "owner.ts", services: { provides: [{ id: "owner:feed" }] }, capabilities: { provides: ["never-provided"], consumes: [] } },
         { activate() {} },
       ),
     );

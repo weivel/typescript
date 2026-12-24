@@ -14,6 +14,7 @@ import { alive, inertEntry, type BuiltPlugin, type DriverWorld } from "./world.j
 interface GivenService {
   readonly id: string;
   readonly description?: string;
+  readonly revision: number;
   readonly functions: readonly { readonly name: string; readonly symbol: string; readonly kind: string }[];
 }
 
@@ -81,6 +82,7 @@ function declarationOf(given: GivenDeclaration): LibraryDeclaration {
     release: null,
     services: (given.services ?? []).map((service) => ({
       id: service.id,
+      revision: service.revision,
       functions: service.functions.map((declared) => {
         if (declared.kind !== "definition") {
           throw new Error(`The declaration names the kind ${declared.kind}, and a description vector declares definitions alone.`);
@@ -268,7 +270,6 @@ class DescriptionRun {
     return {
       manifest: {
         importName: holder,
-        api: 1,
         entry: `${holder}.ts`,
         services: { consumes: this.#declaration.services.map((service) => ({ id: service.id })) },
         capabilities: { provides: [neverProvided], consumes: [] },

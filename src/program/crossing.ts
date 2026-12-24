@@ -250,7 +250,7 @@ export class Crossing {
       },
     };
     const registered = alive(
-      this.#host.register({ importName: mirror.importName, api: 1, identity: mirror.identity, capabilities: { provides: mirror.capabilities.map((offered) => offered.capability) } }, entry),
+      this.#host.register({ importName: mirror.importName, identity: mirror.identity, capabilities: { provides: mirror.capabilities.map((offered) => offered.capability) } }, entry),
     );
     if (registered.plugin === undefined) {
       this.#log.error(`The mirror of ${mirror.importName} could not be registered: ${registered.refusal.detail ?? "the core refused it"}`);

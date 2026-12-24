@@ -10,7 +10,7 @@ import { HandleHoldings } from "./description/handles.js";
 import { DescribedReturn } from "./description/layout.js";
 import { enumsByName } from "./description/enums.js";
 import type { CallTracking } from "./description/operations.js";
-import { readDescription, type Description } from "./description/reader.js";
+import { descriptionPointerOf, readDescription, type Description } from "./description/reader.js";
 import type { LibraryFunction, LibraryService } from "./model.js";
 
 type NativeFunction = (...parameters: unknown[]) => unknown;
@@ -228,7 +228,9 @@ interface AnsweredDefinition {
  *
  * @param subject what declares the description, as an error names it.
  * @param answered the service's definition, or null for a contract's description.
- * @throws Error, the caller's mistake, for no `check`, or a description that answers NULL or the check refuses;
+ * @param revision the revision the declaration states, which a plugin is told it is offered.
+ * @throws Error, the caller's mistake, for no `check`, or a description that answers NULL, the check refuses or states another
+ * revision;
  * OutOfMemoryError for a check answering OUT_OF_MEMORY.
  */
 function checkedDescription(
@@ -238,7 +240,8 @@ function checkedDescription(
   subject: string,
   check: DescriptionCheck | undefined,
   answered: AnsweredDefinition | null,
-): object {
+  revision: number,
+): Description {
   if (check === undefined) {
     throw new Error(`${importName}'s ${subject} declares a description, and the host was given no descriptionCheck.`);
   }
@@ -255,17 +258,26 @@ function checkedDescription(
     const describing = answered === null ? "" : ` for the definition ${answered.symbol}`;
     throw new Error(`${importName}'s description ${symbol}, which its ${subject} declares${describing}, was refused by the check, status ${checked.status}${where}.`);
   }
-  return description;
+  const read = readDescription(description);
+  if (read.revision !== revision) {
+    throw new Error(`${importName}'s ${subject} is declared at revision ${revision}, and its description ${symbol} says ${read.revision}.`);
+  }
+  return read;
 }
 
-/** The operations an implementation of a contract offers: every one answering a status, in the description's order, never a release. */
+/**
+ * The operations an implementation of a contract offers: every one of the first shape answering a status, in the
+ * description's order, never a release. One past the first shape was added by a later revision.
+ */
 function contractOperations(description: Description): readonly string[] {
-  return Object.freeze(description.operations.filter((operation) => operation.returns === DescribedReturn.Status).map((operation) => operation.name));
+  const firstShape = description.types.find((type) => type.name === description.definition)?.firstShape ?? 0;
+  const owed = description.operations.filter((operation) => operation.returns === DescribedReturn.Status && operation.offset < firstShape);
+  return Object.freeze(owed.map((operation) => operation.name));
 }
 
 /** A contract's description as the contexts publish it: its operations and its enums. */
-function publishedContract(description: Description, pointer: object): PublishedContract {
-  return { operations: contractOperations(description), enums: enumsByName(description), description, pointer };
+function publishedContract(description: Description): PublishedContract {
+  return { operations: contractOperations(description), enums: enumsByName(description), description, pointer: descriptionPointerOf(description)! };
 }
 
 /**
@@ -278,8 +290,8 @@ function readContracts(library: koffi.IKoffiLib, declaration: LibraryDeclaration
   const contracts = new Map<string, PublishedContract>();
   for (const contract of declaration.contracts ?? []) {
     const subject = `contract ${contract.capability}`;
-    const description = checkedDescription(library, declaration.importName, contract.description, subject, check, null);
-    contracts.set(contract.capability, publishedContract(readDescription(description), description));
+    const description = checkedDescription(library, declaration.importName, contract.description, subject, check, null, contract.revision);
+    contracts.set(contract.capability, publishedContract(description));
   }
   return contracts;
 }
@@ -304,12 +316,12 @@ function bindDescribedDefinitions(
     }
     const definition = definitions.get(service.id)!;
     const answered = { pointer: definition.pointer, symbol: definitionSymbolOf(service.functions)! };
-    const description = checkedDescription(library, declaration.importName, service.description, `service ${service.id}`, check, answered);
+    const description = checkedDescription(library, declaration.importName, service.description, `service ${service.id}`, check, answered, service.revision);
     bound.set(
       service.id,
       bindDescribed({
         definition,
-        description: readDescription(description),
+        description,
         holdings: binding.holdings,
         isOpen: () => binding.state.binaryOpen,
         canRelease: () => binding.state.mapped,

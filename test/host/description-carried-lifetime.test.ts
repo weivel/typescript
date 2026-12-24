@@ -34,6 +34,7 @@ function lenderDescription(walker: Description): Description {
   const loan = parameter("loan", DescribedKind.Pointer, DescribedRole.Answer, DescribedKind.Struct, "loan");
   return {
     definition: "lender",
+    revision: 0,
     types: [
       {
         name: "lender",

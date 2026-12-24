@@ -30,7 +30,7 @@ function loadContract(world: HostWorld): LoadedLibrary {
 }
 
 function providerContext(world: HostWorld): PluginContext {
-  const manifest = { importName: "provider", api: 1, capabilities: { provides: [tally, unpublished] } } as Manifest;
+  const manifest = { importName: "provider", capabilities: { provides: [tally, unpublished] } } as Manifest;
   const plugin = alive(world.host.register(manifest, { activate() {} })).plugin!;
   return alive(world.host.open(plugin));
 }
@@ -96,7 +96,7 @@ describe("a provide of a capability a loaded library publishes a contract for", 
   it("provides nothing once refused, so an activation that declared the capability is quarantined for not providing it", async () => {
     const world = checkingWorld();
     loadContract(world);
-    const manifest = { importName: "partial", api: 1, capabilities: { provides: [tally] } } as Manifest;
+    const manifest = { importName: "partial", capabilities: { provides: [tally] } } as Manifest;
     const entry = {
       activate(context: PluginContext) {
         mismatchOf(() => context.provide(context.capability(tally), implementation("count")));
@@ -149,6 +149,16 @@ describe("a library publishing a contract", () => {
 
     expect(realStandard().readLibrary(JSON.stringify({ importName: "neither", version: "1.0.0" })).value).toBeUndefined();
     expect(() => world.host.loadLibrary(neither, stubHostLibraryPath)).toThrow("declares neither a service nor a contract");
+  });
+
+  it("is refused at the load when a service or a contract is declared at no revision", () => {
+    const world = checkingWorld();
+    const declared = contractDeclaration();
+    const services = declared.services.map((service) => ({ ...service, revision: 0 }));
+    const contracts = declared.contracts!.map((contract) => ({ ...contract, revision: 0 }));
+
+    expect(() => world.host.loadLibrary({ ...declared, services }, stubHostLibraryPath)).toThrow("at no revision");
+    expect(() => world.host.loadLibrary({ ...declared, contracts }, stubHostLibraryPath)).toThrow(`declares ${tally} at no revision`);
   });
 
   it("is refused at the load while another live library publishes one for the same capability", () => {

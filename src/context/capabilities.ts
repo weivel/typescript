@@ -81,6 +81,7 @@ export function createCapabilities(state: ContextState, attachment: Attachment):
       return startWatching(
         state,
         plugin,
+        type.id,
         "weivel_watch_capability",
         () => state.core.watchCapability(plugin, type.id),
         listener as (implementation: unknown, change: string) => void,

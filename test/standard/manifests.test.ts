@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Choice, Status } from "../../src/core/index.ts";
 import { IdentityKind, StandardRefusalCode, identifiedManifest } from "../../src/standard/index.ts";
+import { contractsOf } from "../host/world.ts";
 import { createRecordedCore } from "../real-core.ts";
 import { directoryWith, realStandard } from "../real-standard.ts";
 
@@ -9,7 +10,7 @@ const standard = realStandard();
 
 const fullManifest = {
   importName: "clock",
-  api: 2,
+  contracts: { "weivel.typescript": 2, "clock.tick": 1, "clock.tock": 3, "clock:now": 1, "clock:zone": 1, "calendar:day": 1, "calendar:week": 1 },
   language: "typescript",
   entry: "clock.js",
   targets: ["node"],
@@ -23,7 +24,8 @@ const fullManifest = {
 };
 
 function manifestText(importName: string, extra: Record<string, unknown> = {}): string {
-  return JSON.stringify({ importName, api: 1, language: "typescript", ...extra });
+  const manifest = { importName, language: "typescript", ...extra };
+  return JSON.stringify({ contracts: contractsOf(manifest), ...manifest });
 }
 
 function identityText(id: string, name: string): string {
@@ -40,7 +42,6 @@ describe("loading a manifest", () => {
     expect(loaded.language).toBe("typescript");
     expect(loaded.value).toEqual({
       importName: "clock",
-      api: 2,
       entry: "clock.js",
       targets: ["node"],
       capabilities: { provides: ["clock.tick"], consumes: ["clock.tock"] },
@@ -63,6 +64,15 @@ describe("loading a manifest", () => {
       permissions: ["time"],
       identity: undefined,
       events: { publishes: ["clock.ticked"], subscribes: ["calendar.turned"] },
+      contracts: [
+        { id: "weivel.typescript", revision: 2 },
+        { id: "clock.tick", revision: 1 },
+        { id: "clock.tock", revision: 3 },
+        { id: "clock:now", revision: 1 },
+        { id: "clock:zone", revision: 1 },
+        { id: "calendar:day", revision: 1 },
+        { id: "calendar:week", revision: 1 },
+      ],
     });
   });
 
@@ -75,7 +85,7 @@ describe("loading a manifest", () => {
   });
 
   it("refuses a manifest that names no language, or one outside the grammar, at its path", () => {
-    const missing = standard.loadManifest(JSON.stringify({ importName: "clock", api: 1 }));
+    const missing = standard.loadManifest(JSON.stringify({ importName: "clock", contracts: { "weivel.typescript": 1 } }));
     const spaced = standard.loadManifest(manifestText("clock", { language: "Type Script" }));
 
     expect(missing).toMatchObject({

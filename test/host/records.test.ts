@@ -67,7 +67,7 @@ describe("the host's record of a plugin", () => {
     });
     const world = createHostWorld();
 
-    alive(world.host.register({ importName: "alpha", api: 1 }, { activate() {} }));
+    alive(world.host.register({ importName: "alpha" }, { activate() {} }));
 
     expect(world.hostLog.entries.filter((entry) => entry.level === "warn").map((entry) => entry.message)).toEqual([
       expect.stringMatching(/^alpha was refused/),
@@ -96,7 +96,7 @@ describe("a plugin's context", () => {
         },
       },
     );
-    const plugin = alive(world.host.register({ importName: "alpha", api: 1 }, { activate() {} })).plugin!;
+    const plugin = alive(world.host.register({ importName: "alpha" }, { activate() {} })).plugin!;
 
     await planned(world.host.activate([plugin])).outcomes;
 
@@ -115,7 +115,7 @@ describe("a plugin opened as the destroy began", () => {
     const created = createHostWorld({}, { pluginLog: destroyingAsTheContextIsBuilt });
     world.host = created.host;
     let activated = false;
-    const plugin = alive(created.host.register({ importName: "alpha", api: 1 }, { activate: () => void (activated = true) })).plugin!;
+    const plugin = alive(created.host.register({ importName: "alpha" }, { activate: () => void (activated = true) })).plugin!;
 
     const outcomes = await planned(created.host.activate([plugin])).outcomes;
     await Promise.all(destructions);
@@ -138,7 +138,7 @@ function track(promise: Promise<unknown>) {
 }
 
 function registered(world: HostWorld, importName: string, entry: Plugin, manifest: Record<string, unknown> = {}): bigint {
-  return alive(world.host.register({ importName, api: 1, ...manifest }, entry)).plugin!;
+  return alive(world.host.register({ importName, ...manifest }, entry)).plugin!;
 }
 
 describe("a want made after its plugin's release, inside a dispatch", () => {

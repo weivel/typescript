@@ -55,6 +55,8 @@ export interface Description {
   readonly borrowing: readonly string[];
   /** The description of every definition a DEFINITION member or parameter names, each by its own `definition`. */
   readonly definitions: readonly Description[];
+  /** The revision of the contract it describes, 0 for one that states none or whose `size` ends before it. */
+  readonly revision: number;
 }
 
 const pointersRead = new WeakMap<Description, object>();
@@ -160,6 +162,7 @@ export function readDescription(pointer: object): Description {
     blocking: arrayOfPointers<string>(field("blocking"), field("blocking_count"), "const char *"),
     borrowing: arrayOfPointers<string>(field("borrowing"), field("borrowing_count"), "const char *"),
     definitions: arrayOfPointers<object>(field("definitions"), field("definition_count"), "void *").map(readDescription),
+    revision: (field("revision") as number | undefined) ?? 0,
   };
   pointersRead.set(read, pointer);
   return read;

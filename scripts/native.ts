@@ -72,7 +72,7 @@ const nativeLibraries: NativeLibrary[] = [
       `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
       `-DLIBFFI_SOURCE_DIR=${join(siblingsDirectory, "libffi")}`,
     ],
-    companions: ["library.json", "library-declares-log.json", "library-declares-events.json", "library-declares-a-contract.json", "library-publishes-the-relay.json"].map((name) => ({ source: name, destination: join(stubHostDirectory, name) })),
+    companions: ["library.json", "library-declares-log.json", "library-declares-events.json", "library-declares-a-host-only-service.json", "library-declares-a-contract.json", "library-publishes-the-relay.json"].map((name) => ({ source: name, destination: join(stubHostDirectory, name) })),
   },
   {
     sibling: join("conformance", "benchmarks"),

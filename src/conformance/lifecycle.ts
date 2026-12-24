@@ -87,7 +87,6 @@ export function lifecycleEdgeSource(vector: LayerVector): EdgeSource {
 function manifestOf(plugin: GivenPlugin): Manifest {
   return {
     importName: plugin.id,
-    api: 1,
     services: { provides: plugin.provides.map((id) => ({ id })), consumes: plugin.consumes.map((id) => ({ id })) },
     ...(plugin.capabilities === undefined
       ? {}

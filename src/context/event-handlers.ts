@@ -13,10 +13,11 @@ import {
 import { answerCapacity } from "./capacity.js";
 import { RefusalError } from "./refusal.js";
 import { releaseHolding } from "./services.js";
-import { objectFor, type ContextState } from "./state.js";
+import { type ContextState } from "./state.js";
 
 /**
- * Settles a want the core settled: with the provider's object, or rejected with the core's refusal.
+ * Settles a want the core settled: with the provider's object, or rejected with the core's refusal; one of a withheld
+ * service with nothing, whatever the core settled it with.
  *
  * @implNote A registration the layer holds no object for is a defect of the layer, not a refusal of the core's, so it
  * goes to the error sink and the want is rejected with that same error, which carries no refusal.
@@ -27,6 +28,10 @@ function settleWant(state: ContextState, event: WantSettledEvent): void {
     return;
   }
   state.dropWant(event.want);
+  if (state.withholds(event.plugin, pending.id)) {
+    pending.resolve(undefined);
+    return;
+  }
   if (event.implementation === 0n) {
     pending.reject(new RefusalError(event.refusal));
     return;
@@ -42,19 +47,19 @@ function settleWant(state: ContextState, event: WantSettledEvent): void {
   if (event.degraded) {
     state.emit(event.plugin, { kind: "degraded", id: pending.id, refusal: event.refusal });
   }
-  pending.resolve(objectFor(offered, event.plugin));
+  pending.resolve(state.objectFor(offered, event.plugin));
 }
 
 function hearService(state: ContextState, event: WatchEvent): void {
   const watching = state.watches.lookup(event.watch);
-  if (watching === undefined) {
+  if (watching === undefined || state.withholds(event.plugin, watching.id)) {
     return;
   }
   if (event.change === Change.Registered) {
     const offered = state.services.lookup(event.implementation);
     if (offered !== undefined) {
       state.hold(event.plugin, event.implementation, ReachKind.Service, offered);
-      state.notify(() => watching.listener(objectFor(offered, event.plugin), "register"), event);
+      state.notify(() => watching.listener(state.objectFor(offered, event.plugin), "register"), event);
     }
   } else if (event.change === Change.Unregistered) {
     state.notify(() => watching.listener(undefined, "unregister"), event);
@@ -78,6 +83,18 @@ function hearCapability(state: ContextState, event: CapabilityEvent): void {
 function nothingToRelease(): void {}
 
 /**
+ * Releases the holding the core counted for a plugin answered nothing under a withheld id, which has nothing to release
+ * itself, though the core waits for it where the registration awaits releases.
+ */
+function releaseWithheld(state: ContextState, event: RevokedEvent): void {
+  const offered = state.services.lookup(event.implementation);
+  if (offered?.awaitsReleases === true && state.withholds(event.plugin, offered.id)) {
+    state.keepRevokedHolding(event.plugin, event.implementation);
+    releaseHolding(state, event.plugin, event.implementation);
+  }
+}
+
+/**
  * Drops the holding a revocation names and tells its holder, handing it the release of a holding the core keeps past
  * the revocation.
  */
@@ -85,6 +102,7 @@ function revoke(state: ContextState, event: RevokedEvent): void {
   const held = state.holdings.lookup(event.plugin, event.implementation);
   state.holdings.apply(event);
   if (held === undefined) {
+    releaseWithheld(state, event);
     return;
   }
   let release = nothingToRelease;

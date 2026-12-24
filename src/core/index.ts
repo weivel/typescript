@@ -28,7 +28,10 @@ export type {
   NamedNumber,
   ServiceOffer,
   ServiceWant,
+  Contract,
   Manifest,
+  Offers,
+  OtherPlugin,
   EventDeclarations,
   ConstraintEntry,
   CoreOptions,
@@ -38,6 +41,7 @@ export type {
 } from "./values.js";
 export { encodeEventDeclarations } from "./values.js";
 export type {
+  Shortfall,
   Support,
   ActivationEdge,
   PluginRefusal,

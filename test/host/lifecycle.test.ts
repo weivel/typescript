@@ -22,7 +22,7 @@ function sinkingWorld(): HostWorld & Sunk {
 
 /** Registers a plugin built as a value and answers its handle. */
 function registered(world: HostWorld, importName: string, entry: Plugin, manifest: Record<string, unknown> = {}): bigint {
-  return alive(world.host.register({ importName, api: 1, ...manifest }, entry)).plugin!;
+  return alive(world.host.register({ importName, ...manifest }, entry)).plugin!;
 }
 
 /** An entry whose activate records itself, keeps its context, and then runs `body`. */
@@ -273,7 +273,7 @@ describe("destroy", () => {
 
     const answers = [
       world.host.verify(plugin),
-      world.host.register({ importName: "later", api: 1 }, { activate() {} }),
+      world.host.register({ importName: "later" }, { activate() {} }),
       world.host.activate([plugin]),
       world.host.open(plugin),
       await world.host.release(plugin),
@@ -352,7 +352,7 @@ describe("destroy", () => {
       importName: "echo",
       version: "0.1.0",
       release: "echo_release",
-      services: [{ id: "echo", functions: [{ name: "echo", symbol: "echo_echo", kind: FunctionKind.Bytes, context: 0 }] }],
+      services: [{ id: "echo", revision: 1, functions: [{ name: "echo", symbol: "echo_echo", kind: FunctionKind.Bytes, context: 0 }] }],
     };
     const load = koffi.load;
     koffi.load = ((path: string, ...rest: unknown[]) => {

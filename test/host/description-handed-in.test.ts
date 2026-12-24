@@ -76,7 +76,7 @@ function definitionDescription(definition: string, operations: DescribedOperatio
     { name: "size", offset: 0, size: 4, kind: DescribedKind.U32, element: 0, type: null, count: null, release: null },
     { name: "context", offset: pointerSize, size: pointerSize, kind: DescribedKind.Context, element: 0, type: null, count: null, release: null },
   ];
-  return { definition, types: [{ name: definition, size, firstShape: size, members }], enums: [], operations, blocking: [], borrowing: [], definitions: [], ...more };
+  return { definition, revision: 0, types: [{ name: definition, size, firstShape: size, members }], enums: [], operations, blocking: [], borrowing: [], definitions: [], ...more };
 }
 
 /** A provider answering no handle: `visit` borrows its listener and calls it at once, `keep` keeps it for `callKept`. */

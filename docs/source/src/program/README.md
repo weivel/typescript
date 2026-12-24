@@ -3,6 +3,7 @@ The `program` module: the host program, which runs a C library serving the stand
 <!-- generated: source-children -->
 - [alive.ts](../../../../src/program/alive.ts) - the answer of a call on the run's host, which the run destroys only once it has ended
 - [bin.ts](../../../../src/program/bin.ts) - the `weivel-host` command, exiting with `main`'s code
+- [compatibility.ts](../../../../src/program/compatibility.ts) - what a plugin is offered compared with what it was built with, and the optional services withheld from it
 - [crossing.ts](../../../../src/program/crossing.ts) - `Crossing`: a run's calls between programs, its exports listened at, its imports connected and mirrored, and its end in order
 - [events.ts](../../../../src/program/events.ts) - `RunEvents`: the run's one event bus, each plugin's own `weivel.events` offered to it alone, and what wakes the run
 - [index.ts](../../../../src/program/index.ts) - the module's exports

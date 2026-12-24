@@ -16,7 +16,7 @@ describe("what the host hands its caller", () => {
 
   it("is its ledger, every plugin's row as the core keeps it", () => {
     const world = createHostWorld();
-    const plugin = alive(world.host.register({ importName: "kept", api: 1 }, { activate: () => undefined })).plugin!;
+    const plugin = alive(world.host.register({ importName: "kept" }, { activate: () => undefined })).plugin!;
 
     const rows = alive(world.host.ledger()).rows;
 

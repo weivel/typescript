@@ -39,9 +39,9 @@ export function copyManifestView(view: object): Manifest {
   const capabilities = fields.capabilities as DecodedDeclarations;
   const services = fields.services as DecodedDeclarations;
   const events = fields.events as DecodedEvents;
+  const contracts = fields.contracts as DecodedList;
   return {
     importName: fields.import_name as string,
-    api: fields.api as number,
     entry: (fields.entry as string | null) ?? undefined,
     targets: readStrings(fields.targets as DecodedList),
     capabilities: { provides: readStrings(capabilities.provides), consumes: readStrings(capabilities.consumes) },
@@ -52,5 +52,9 @@ export function copyManifestView(view: object): Manifest {
     permissions: readStrings(fields.permissions as DecodedList),
     identity: (fields.identity as string | null) ?? undefined,
     events: { publishes: readStrings(events.publishes), subscribes: readStrings(events.subscribes) },
+    contracts: readGrowingElements(contracts.items, contracts.count, "weivel_contract").map((contract) => ({
+      id: contract.id as string,
+      revision: contract.revision as number,
+    })),
   };
 }

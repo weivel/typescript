@@ -90,7 +90,7 @@ describe("a library declaration read by the standard", () => {
   it("carries each service's description symbol, and none for a service that declares none", () => {
     const read = declaration();
     const mirrorAlone = realStandard().readLibrary(
-      JSON.stringify({ importName: "described", version: "1.0.0", services: [{ id: mirrorId, functions: read.services[0]!.functions.map((declared) => ({ ...declared, kind: "definition", context: undefined })) }] }),
+      JSON.stringify({ importName: "described", version: "1.0.0", services: [{ id: mirrorId, revision: 1, functions: read.services[0]!.functions.map((declared) => ({ ...declared, kind: "definition", context: undefined })) }] }),
     );
 
     expect(read.services.map((service) => typeof service.description)).toEqual(["string", "string"]);

@@ -71,6 +71,7 @@ const weivel_standard_description = structOf({
   borrowing_count: count,
   cancels: pointer,
   cancel_count: count,
+  revision: "uint32_t",
 });
 
 /**

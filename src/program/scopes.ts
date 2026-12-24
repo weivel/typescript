@@ -1,11 +1,14 @@
 import type { Logger } from "../context/index.js";
 import { messageOf } from "../host/activation-failure.js";
-import { DescribedCallError, none, type BoundDefinition, type Host, type LoadedLibrary } from "../host/index.js";
+import type { Contract } from "../core/index.js";
+import { DescribedCallError, none, revisionOf, type BoundDefinition, type Host, type LoadedLibrary } from "../host/index.js";
 import type { StandardServiceIds } from "../standard/index.js";
 import { alive } from "./alive.js";
 
 /** A plugin's scope once opened: its definitions offered to it alone, until `release` withdraws them and frees it. */
 export interface OpenedScope {
+  /** Each definition it answers, by id, at the revision its provider was built with. */
+  readonly offers: readonly Contract[];
   release(): void;
 }
 
@@ -14,7 +17,7 @@ export interface RefusedScope {
   readonly refused: string;
 }
 
-const noScope: OpenedScope = { release() {} };
+const noScope: OpenedScope = { offers: [], release() {} };
 
 /**
  * A weivel_standard_scope_service as the bound `open` answers it: a NULL id null, and a NULL definition left out, its
@@ -36,6 +39,14 @@ const scopeMembers: readonly ScopeMember[] = ["config", "secrets", "paths", "log
 interface ScopeOffer {
   readonly id: string;
   readonly definition: BoundDefinition;
+}
+
+/** @throws Error for a definition whose description states no revision, which nothing built with it can be judged by. */
+function stated(id: string, revision: number): number {
+  if (revision === 0) {
+    throw new Error(`its scope answers ${id} with a description that states no revision`);
+  }
+  return revision;
 }
 
 /**
@@ -75,12 +86,15 @@ export class PluginScopes {
   readonly #host: Host;
   readonly #ids: StandardServiceIds;
   readonly #log: Logger;
+  readonly #revisionOf: (definition: BoundDefinition) => number;
   #provider: BoundDefinition | undefined;
 
-  constructor(host: Host, ids: StandardServiceIds, log: Logger) {
+  /** @param revisionOfDefinition the revision a definition's provider was built with, as its description states it. */
+  constructor(host: Host, ids: StandardServiceIds, log: Logger, revisionOfDefinition: (definition: BoundDefinition) => number = revisionOf) {
     this.#host = host;
     this.#ids = ids;
     this.#log = log;
+    this.#revisionOf = revisionOfDefinition;
   }
 
   /** Asks every scope of the first of `libraries` that serves a described `weivel.scope`. */
@@ -94,8 +108,10 @@ export class PluginScopes {
    * own id, bound through its description once the standard's check alone passed it; with no provider, it offers
    * nothing. A scope refused, or one whose definitions cannot be offered, answers why; one offered in part has every
    * offer withdrawn and is freed again before it answers.
+   *
+   * @param providedElsewhere the ids the manifests of the run's other plugins provide, under which it may offer nothing.
    */
-  async open(plugin: bigint, manifest: string): Promise<OpenedScope | RefusedScope> {
+  async open(plugin: bigint, manifest: string, providedElsewhere: ReadonlySet<string> = new Set()): Promise<OpenedScope | RefusedScope> {
     if (this.#provider === undefined) {
       return noScope;
     }
@@ -109,18 +125,20 @@ export class PluginScopes {
       return noScope;
     }
     try {
-      return this.#offer(plugin, answer);
+      return this.#offer(plugin, answer, providedElsewhere);
     } catch (error) {
       return { refused: `its scope could not be offered: ${messageOf(error)}` };
     }
   }
 
   /** @throws the error that stopped an offer, after the scope was released; a failing release is logged, not thrown. */
-  #offer(plugin: bigint, answer: ScopeAnswer): OpenedScope {
+  #offer(plugin: bigint, answer: ScopeAnswer, providedElsewhere: ReadonlySet<string>): OpenedScope {
     const withdrawals: (() => void)[] = [];
+    const offers: Contract[] = [];
     try {
-      const further = this.#furtherOffers(answer.services ?? []);
+      const further = this.#furtherOffers(answer.services ?? [], providedElsewhere);
       for (const offer of [...this.#standardOffers(answer), ...further]) {
+        offers.push({ id: offer.id, revision: stated(offer.id, this.#revisionOf(offer.definition)) });
         withdrawals.push(alive(this.#host.registerPluginService(plugin, { id: offer.id }, offer.definition)));
       }
     } catch (error) {
@@ -131,7 +149,7 @@ export class PluginScopes {
       }
       throw error;
     }
-    return { release: () => releaseFully(withdrawals, answer) };
+    return { offers, release: () => releaseFully(withdrawals, answer) };
   }
 
   #standardOffers(answer: ScopeAnswer): ScopeOffer[] {
@@ -144,13 +162,16 @@ export class PluginScopes {
   /**
    * Every further service of the scope, judged and bound before anything is offered.
    *
-   * @implNote An id given twice, one a loaded library declares and one another plugin has registered are each refused
-   * by the host as it is offered, so none is judged twice here.
+   * @implNote An id given twice and one a loaded library declares are each refused by the host as it is offered, so
+   * neither is judged twice here.
    * @throws Error for a service the program refuses, or whose description is missing or refused by the check.
    */
-  #furtherOffers(services: readonly ScopeServiceAnswer[]): ScopeOffer[] {
+  #furtherOffers(services: readonly ScopeServiceAnswer[], providedElsewhere: ReadonlySet<string>): ScopeOffer[] {
     return services.map((service) => {
       const id = this.#offerableId(service.id);
+      if (providedElsewhere.has(id)) {
+        throw new Error(`a further service is under ${id}, which another plugin provides`);
+      }
       const definition = service.definition;
       if (definition === undefined) {
         throw new Error(`its further service ${id} has no definition`);

@@ -9,6 +9,8 @@ import {
   type CoreEvent,
   type LedgerSnapshot,
   type Manifest,
+  type Offers,
+  type Support,
   type QuarantineReason,
   type ReachRefusedEvent,
   type Refusal,
@@ -63,11 +65,15 @@ const boundKinds: readonly number[] = [FunctionKind.Bytes, FunctionKind.Definiti
 /**
  * Refuses, as the caller's mistake, a declaration the standard's reader would refuse: one of neither a service nor a
  * contract, a kind of neither bytes nor definition, a definition beside another function or with context facts, or
- * bytes functions with no release.
+ * bytes functions with no release, or a service or contract of no revision.
  */
 function refuseMisdeclared(declaration: LibraryDeclaration): void {
   if (declaration.services.length === 0 && (declaration.contracts ?? []).length === 0) {
     throw new Error(`${declaration.importName} declares neither a service nor a contract.`);
+  }
+  const unrevised = [...declaration.services.map(({ id, revision }) => ({ id, revision })), ...(declaration.contracts ?? []).map(({ capability, revision }) => ({ id: capability, revision }))].find(({ revision }) => !(revision >= 1));
+  if (unrevised !== undefined) {
+    throw new Error(`${declaration.importName} declares ${unrevised.id} at no revision.`);
   }
   for (const service of declaration.services) {
     const unbound = service.functions.find((declared) => !boundKinds.includes(declared.kind));
@@ -268,6 +274,38 @@ export class Host {
     return ledger.value;
   }
 
+  /**
+   * Whether a plugin of `manifest` can be given what it was built with, compared with `offers`: a host asks for every
+   * plugin before it activates it, and withholds the answer's shortfalls from it.
+   *
+   * @throws RefusalError for offers the core calls malformed; Error when the core answers another status, out of memory
+   * among them.
+   */
+  supports(manifest: Manifest, offers: Offers): Support | HostDestroyed {
+    if (this.#destroyed) {
+      return hostDestroyed;
+    }
+    const support = this.#core.supports(manifest, offers);
+    if (support.value === undefined) {
+      throw failureOf("weivel_supports", support);
+    }
+    return support.value;
+  }
+
+  /**
+   * Withholds the service `id` from one registered plugin, as from one built with a later revision than is offered: from
+   * now on a get answers it nothing under that id, its list leaves the id out, a watch hears nothing of it and a want
+   * of it resolves with undefined once the core settles it, while every other plugin reaches it. What it holds already it keeps.
+   *
+   * @throws Error for a plugin the host never registered or has forgotten.
+   */
+  withholdFromPlugin(plugin: bigint, id: string): void {
+    if (!this.#destroyed) {
+      this.#record(plugin);
+      this.#contexts.withholdFrom(plugin, id);
+    }
+  }
+
   /** The plugin the host registered under `plugin`, or undefined once it is forgotten or for a handle never known. */
   plugin(plugin: bigint): HostedPlugin | undefined {
     return this.#plugins.lookup(plugin)?.hosted;
@@ -364,7 +402,7 @@ export class Host {
    * releases. Each contract the declaration publishes is published to the plugins' contexts until the unload, so a
    * plugin's provide of its capability is checked against its description.
    *
-   * An id `options.withheld` names is bound as any other and registered for no plugin, so only the caller reaches it,
+   * An id `options.withheld` names, and one of a service declared `hostOnly`, is bound as any other and registered for no plugin, so only the caller reaches it,
    * through the answer; it is not the library's among the plugins, so the host may offer that id to a plugin itself.
    *
    * Unloading unregisters every service at once and refuses every later bytes call; the binary is closed once every
@@ -385,7 +423,7 @@ export class Host {
       return hostDestroyed;
     }
     refuseMisdeclared(declaration);
-    const withheld = new Set(options.withheld ?? []);
+    const withheld = new Set([...(options.withheld ?? []), ...declaration.services.filter(({ hostOnly }) => hostOnly).map(({ id }) => id)]);
     this.#refuseHeldIds(declaration, withheld);
     const bound = bindLibrary(libraryPath, declaration, () => this.#openBinaries.delete(bound), this.#options.descriptionCheck, this.#options.blockingCalls);
     this.#openBinaries.add(bound);

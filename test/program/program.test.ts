@@ -212,7 +212,7 @@ describe("the host program's scopes", () => {
     const logLibrary = stubHostCopy({
       importName: "log-library",
       version: "1.0.0",
-      services: [{ id: "weivel.log", functions: [{ name: "definition", symbol: "stub_host_definition", kind: "definition" }] }],
+      services: [{ id: "weivel.log", revision: 1, functions: [{ name: "definition", symbol: "stub_host_definition", kind: "definition" }] }],
     });
     const libraries = [{ binary: logLibrary, declaration: join(dirname(logLibrary), "library.json") }];
     const given = withPlugins(["alpha", "beta"], { mode: "serve", libraries, refuse: { started: "enough" } });

@@ -16,6 +16,7 @@ export {
   blockingOperationsOf,
   type BlockingCalls,
   boundDefinitionOf,
+  revisionOf,
   type BoundDefinition,
   type SynchronousBoundDefinition,
 } from "./description/definition.js";

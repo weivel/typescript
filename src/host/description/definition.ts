@@ -23,6 +23,13 @@ export type BoundDefinition = Readonly<Record<string, (input?: OperationInput) =
  */
 export type SynchronousBoundDefinition = Readonly<Record<string, (input?: OperationInput) => unknown>>;
 
+const boundRevisions = new WeakMap<object, number>();
+
+/** The revision of its contract a bound object's provider was built with, as its description says it; 0 for none stated. */
+export function revisionOf(bound: BoundDefinition): number {
+  return boundRevisions.get(bound) ?? 0;
+}
+
 const boundAddresses = new WeakMap<object, LibraryDefinition>();
 const blockingNames = new WeakMap<object, readonly string[]>();
 
@@ -412,7 +419,9 @@ class DescribedBinding {
   /** The definition struct at `pointer`, described by `description` where it lies now, as its frozen bound object. */
   bind(pointer: object, description: Description, environment: BindingEnvironment, synchronous = false): BoundDefinition {
     const refusal = (symbol: string): Error | undefined => (environment.isOpen() ? undefined : new LibraryUnloadedError(symbol));
-    return Object.freeze(this.#boundObject(pointer, this.#targetsOf(pointer, environment, { description }), environment.library, refusal, synchronous)) as BoundDefinition;
+    const bound = this.#boundObject(pointer, this.#targetsOf(pointer, environment, { description }), environment.library, refusal, synchronous);
+    boundRevisions.set(bound, description.revision);
+    return Object.freeze(bound) as BoundDefinition;
   }
 
   /**
@@ -435,8 +444,10 @@ class DescribedBinding {
       }
       return parent.isOpen() ? undefined : new LibraryUnloadedError(symbol);
     };
+    const bound = this.#boundObject(pointer, this.#targetsOf(pointer, environment, here), parent.library, refusal);
+    boundRevisions.set(bound, described.revision);
     return {
-      bound: this.#boundObject(pointer, this.#targetsOf(pointer, environment, here), parent.library, refusal),
+      bound,
       end: (then) =>
         scope.close(() => {
           try {

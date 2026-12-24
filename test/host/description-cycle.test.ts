@@ -29,7 +29,7 @@ function struct(name: string, members: readonly DescribedMember[]): DescribedTyp
 }
 
 function description(types: readonly DescribedType[]): Description {
-  return { definition: "none", types, enums: [], operations: [], blocking: [], borrowing: [], definitions: [] };
+  return { definition: "none", revision: 0, types, enums: [], operations: [], blocking: [], borrowing: [], definitions: [] };
 }
 
 /** Both orders a description can list two structs in: whatever the binding decides must not depend on it. */

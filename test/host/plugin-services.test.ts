@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PluginContext } from "../../src/context/index.ts";
+import { Choice, type Manifest } from "../../src/core/index.ts";
+import { hostInternals } from "../../src/host/host.ts";
 import { alive, createHostWorld, plugin, pluginDirectory, registerDirectory, settle, type HostWorld } from "./world.ts";
 
 const id = "weivel.config";
@@ -34,6 +36,44 @@ describe("a service the host offers one plugin", () => {
     expect(got(contexts.get("alpha")!)).toBe(alphas);
     expect(got(contexts.get("beta")!)).toBe(betas);
     expect(got(contexts.get("gamma")!)).toBeUndefined();
+  });
+
+  it("is answered nothing by a get and a watch once withheld from the plugin, while another plugin reaches the host's own", () => {
+    const { world, handles, contexts } = opened("alpha", "beta");
+    const heard: unknown[] = [];
+    world.host.withholdFromPlugin(handles.get("alpha")!, id);
+    contexts.get("alpha")!.services.watch(contexts.get("alpha")!.service(id), (object) => heard.push(object));
+
+    const shared = { owner: "host" };
+    alive(world.host.registerHostService({ id }, shared));
+
+    expect(got(contexts.get("alpha")!)).toBeUndefined();
+    expect(got(contexts.get("beta")!)).toBe(shared);
+    expect(heard).toEqual([]);
+    expect(contexts.get("alpha")!.services.ids()).not.toContain(id);
+    expect(contexts.get("beta")!.services.ids()).toContain(id);
+    expect(() => world.host.withholdFromPlugin(999n, id)).toThrow("The host registered no plugin");
+  });
+
+  it.each([Choice.No, Choice.Yes])("ends a constrained want of a withheld service with nothing, telling of no provider, degradable %i", async (degradable) => {
+    const world = createHostWorld();
+    const consumes = [{ id, degradable, constraints: [{ name: "x", value: 1 }] }];
+    const { plugin: consumer } = alive(world.host.register({ importName: "consumer", services: { consumes } } as unknown as Manifest, { activate() {} }));
+    const context = alive(world.host.open(consumer!));
+    const events: unknown[] = [];
+    context.events.listen((event) => events.push(event));
+    alive(world.host.registerHostService({ id }, { owner: "host" }));
+    world.host.withholdFromPlugin(consumer!, id);
+    const wanted = context.services.want(context.service(id), { budgetMillis: 10, pollMillis: 5 });
+
+    for (const now of [5, 10, 15, 20]) {
+      world.clock.time = now;
+      hostInternals(world.host).core.advance(now);
+      await settle();
+    }
+
+    expect(await wanted).toBeUndefined();
+    expect(events).toEqual([]);
   });
 
   it("settles a want with the first plugin offered it as its own object, and a plugin offered it later hears nothing", async () => {

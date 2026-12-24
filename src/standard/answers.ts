@@ -83,6 +83,10 @@ export interface LibraryFunction {
 export interface LibraryService {
   readonly id: string;
   readonly functions: readonly LibraryFunction[];
+  /** The revision of the service's contract the library serves, from 1. */
+  readonly revision: number;
+  /** Whether the library offers it to the host that loads it and to no plugin; left out for one plugins may reach. */
+  readonly hostOnly?: true;
   /** The symbol answering the service's definition described; left out for a service that declares none. */
   readonly description?: string;
 }
@@ -92,6 +96,8 @@ export interface LibraryContract {
   readonly capability: string;
   /** The exported symbol answering the description. */
   readonly description: string;
+  /** The revision of the contract the library publishes, from 1. */
+  readonly revision: number;
 }
 
 /** A C library's declaration as the standard read it. */
@@ -205,6 +211,8 @@ function readLibraryService(fields: DecodedFields, description: string | null): 
       Number(fields.function_count),
       "weivel_standard_library_function",
     ).map(readLibraryFunction),
+    revision: fields.revision as number,
+    ...(fields.host_only === 0 ? {} : { hostOnly: true as const }),
     ...(description === null ? {} : { description }),
   };
 }
@@ -227,7 +235,7 @@ export function readLibrary(fields: DecodedFields): LibraryDeclaration {
       fields.contracts as NativePointer,
       Number(fields.contract_count),
       "weivel_standard_library_contract",
-    ).map((contract) => ({ capability: contract.capability as string, description: contract.description as string })),
+    ).map((contract) => ({ capability: contract.capability as string, description: contract.description as string, revision: contract.revision as number })),
   };
 }
 

@@ -24,7 +24,7 @@ function member(name: string, offset: number, kind: number, type: string | null 
 }
 
 function laidOut(type: DescribedType): LaidOutType {
-  return new DescribedLayouts({ definition: type.name, types: [type], enums: [], operations: [], blocking: [], borrowing: [], definitions: [] }).type(type.name);
+  return new DescribedLayouts({ definition: type.name, revision: 0, types: [type], enums: [], operations: [], blocking: [], borrowing: [], definitions: [] }).type(type.name);
 }
 
 const linkType: DescribedType = {
@@ -37,7 +37,7 @@ const linkType: DescribedType = {
 function writer(type: LaidOutType): StructWriter {
   const arena = new CallArena();
   arenas.push(arena);
-  return new StructWriter({ layouts: new DescribedLayouts({ definition: type.described.name, types: [type.described], enums: [], operations: [], blocking: [], borrowing: [], definitions: [] }), holdings: new HandleHoldings(), freeHandle: () => {}, bindCarried: () => { throw new Error("these structs carry no definition"); }, bindDescribedCarried: () => { throw new Error("these structs carry no definition"); } }, arena);
+  return new StructWriter({ layouts: new DescribedLayouts({ definition: type.described.name, revision: 0, types: [type.described], enums: [], operations: [], blocking: [], borrowing: [], definitions: [] }), holdings: new HandleHoldings(), freeHandle: () => {}, bindCarried: () => { throw new Error("these structs carry no definition"); }, bindDescribedCarried: () => { throw new Error("these structs carry no definition"); } }, arena);
 }
 
 /** A link with `below` links nested below it, each the one before's `next`. */

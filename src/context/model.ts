@@ -80,7 +80,11 @@ export interface Services {
    * @throws RefusalError when the core refuses the registration.
    */
   register<Service>(type: ServiceType<Service>, service: Service, options?: RegisterOptions): () => void;
-  /** Settles once, when the core settles the want: with the provider's object, or rejected with a RefusalError. */
+  /**
+   * Settles once, when the core settles the want: with the provider's object, or rejected with a RefusalError. A want of
+   * an optional service the host withholds, one offered at an earlier revision than this plugin was built with, settles
+   * with undefined, as its get answers, so a plugin that wants an optional service checks for it.
+   */
   want<Service>(type: ServiceType<Service>, options?: WantOptions): Want<Service>;
   /** Hears every later registration and removal the core reports for the id, until the answered function is called. */
   watch<Service>(type: ServiceType<Service>, listener: ServiceListener<Service>): () => void;
