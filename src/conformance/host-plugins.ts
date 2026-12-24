@@ -8,7 +8,7 @@ export interface HostVectorPlugin {
   readonly unreadableManifest?: boolean;
   /** The ids its manifest consumes in place of `consumedServiceIds`. */
   readonly consumes?: readonly (string | { readonly id: string; readonly optional?: boolean })[];
-  /** Its manifest's `contracts`, `{language}` standing for this language's own; that one at revision 1 when left out. */
+  /** What its manifest's `contracts` says beside this language's own, `{language}`, and every id it lists, each at revision 1. */
   readonly contracts?: Readonly<Record<string, number>>;
   readonly activate?: readonly Readonly<Record<string, unknown>>[];
   readonly actions?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
@@ -602,14 +602,13 @@ export function hostVectorManifest(
   implemented: readonly string[] = [],
   events?: HostVectorPlugin["events"],
   relay?: HostVectorPlugin["relay"],
-  contracts: Readonly<Record<string, number>> = { [languageContract]: 1 },
+  contracts: Readonly<Record<string, number>> = {},
 ): Readonly<Record<string, NativeValue>> {
   const services: Record<string, NativeValue> = { consumes: [...consumes] as NativeValue };
   if (provides.length > 0) {
     services.provides = [...provides];
   }
   const manifest: Record<string, NativeValue> = {
-    contracts: Object.fromEntries(Object.entries(contracts).map(([id, revision]) => [id === languageContract ? typescriptContract : id, revision])),
     importName: name,
     language: "typescript",
     entry: entryFileName,
@@ -622,5 +621,9 @@ export function hostVectorManifest(
   if (events !== undefined) {
     manifest.events = events as NativeValue;
   }
+  const capabilities = manifest.capabilities as { provides?: readonly string[]; consumes?: readonly string[] } | undefined;
+  const listed = [...provides, ...consumes.map((want) => (typeof want === "string" ? want : want.id)), ...(capabilities?.provides ?? []), ...(capabilities?.consumes ?? [])];
+  const { [languageContract]: own = 1, ...stated } = contracts;
+  manifest.contracts = { [typescriptContract]: own, ...Object.fromEntries(listed.map((id) => [id, 1])), ...stated };
   return manifest;
 }

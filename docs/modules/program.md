@@ -52,8 +52,10 @@ answers, each definition at the revision its description states, so the one its 
 (`revisionOf`). A plugin the core refuses is told as `refused` with the core's detail and its scope released. An optional
 service offered at an earlier revision is withheld from that plugin alone (`Host.withholdFromPlugin`), its get answering
 nothing, and a warning says so; its events are still opened for a plugin wishing for later ones, which it never reaches.
-A scope answering a definition whose description states no revision is refused, as nothing could be judged by it. A capability another plugin provides is not compared yet, since no provider's revision is
-known before it activates.
+A scope answering a definition whose description states no revision is refused, as nothing could be judged by it. Beside them it is offered every
+service the manifests of the plan's other plugins provide, all read before the first activation, but those of a plugin
+already refused or failed. That is everything the run has, so a needed service nobody brings refuses the plugin, and a
+later contract of its name is named. A capability of another plugin is not compared yet.
 
 A scope whose definitions cannot be offered, as when a loaded library declares one of the standard ids,
 tells that plugin as `refused` with why, every definition already offered withdrawn and the scope released, and the

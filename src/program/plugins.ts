@@ -6,7 +6,7 @@ import { readDescription } from "../host/description/reader.js";
 import type { ActivationOutcome, Host, LoadedLibrary, Plugin, PluginAction } from "../host/index.js";
 import { entryOnDisk, HostPluginState, type Standard } from "../standard/index.js";
 import { alive } from "./alive.js";
-import { offersOf, refusedForItsContracts } from "./compatibility.js";
+import { offersOf, offersOfPlugins, refusedForItsContracts } from "./compatibility.js";
 import type { PluginEvents, RunEvents } from "./events.js";
 import { isSet, type HostOutcome, type PlannedPlugin } from "./model.js";
 import { textForC } from "./provider.js";
@@ -22,6 +22,9 @@ interface RunPlugin {
   /** Its own `weivel.events`, once made, when its manifest declares any event. */
   events?: PluginEvents;
 }
+
+/** A manifest of the plan as the standard read it, or why it could not be read. */
+type ReadManifest = { readonly manifest: Manifest; readonly unread?: undefined } | { readonly manifest?: undefined; readonly unread: string };
 
 type Registered = { readonly plugin: RunPlugin; readonly detail?: undefined } | { readonly plugin?: undefined; readonly detail: string };
 
@@ -51,6 +54,8 @@ export class PluginRun {
   readonly #log: Logger;
   readonly #scopes: PluginScopes;
   readonly #registered: RunPlugin[] = [];
+  /** Every manifest of the plan, by its path, read before the first activation. */
+  readonly #manifests = new Map<string, ReadManifest>();
   readonly #outcomes = new Map<string, HostOutcome>();
   /** What every plugin is offered: the language's own contract, the events' and each loaded library's services. */
   #offered: readonly Contract[] = [];
@@ -73,6 +78,13 @@ export class PluginRun {
       ...(eventsRevision > 0 ? [{ id: events, revision: eventsRevision }] : []),
       ...offersOf(libraries, [host, scope, events]),
     ];
+  }
+
+  /** Reads every manifest of the plan before the first activation, since a plugin may need what a later one provides. */
+  readManifests(plugins: readonly PlannedPlugin[]): void {
+    for (const { manifest } of plugins) {
+      this.#manifests.set(manifest, this.#read(manifest));
+    }
   }
 
   /** Activates one plugin of the plan, offering it its events from `events`, and answers what became of it. */
@@ -107,11 +119,20 @@ export class PluginRun {
 
   /** Why the plugin cannot be given what it was built with, or undefined. */
   #refusedContracts(plugin: RunPlugin, scope: OpenedScope): string | undefined {
+    const own = [...this.#offered, ...scope.offers];
     try {
-      return refusedForItsContracts(this.#host, plugin.handle, plugin.manifest, [...this.#offered, ...scope.offers], this.#log);
+      return refusedForItsContracts(this.#host, plugin.handle, plugin.manifest, [...own, ...offersOfPlugins(this.#othersOf(plugin), own)], this.#log);
     } catch (error) {
       return `what it was built with could not be compared: ${messageOf(error)}`;
     }
+  }
+
+  /** The manifests of the other plugins that may bring this run a service: those activated or still to come. */
+  #othersOf(plugin: RunPlugin): Manifest[] {
+    return [...this.#manifests].flatMap(([path, { manifest }]) => {
+      const state = this.#outcomes.get(path)?.state ?? HostPluginState.Activated;
+      return manifest === undefined || path === plugin.planned.manifest || state !== HostPluginState.Activated ? [] : [manifest];
+    });
   }
 
   /** Offers the plugin its own events when it declares any; answers why they could not be, or undefined. */
@@ -142,23 +163,30 @@ export class PluginRun {
     }
   }
 
-  #register(planned: PlannedPlugin): Registered {
+  #read(manifest: string): ReadManifest {
     let json: string;
     try {
-      json = readFileSync(planned.manifest, "utf8");
+      json = readFileSync(manifest, "utf8");
     } catch (error) {
-      return { detail: `its manifest ${planned.manifest} could not be read: ${messageOf(error)}` };
+      return { unread: `its manifest ${manifest} could not be read: ${messageOf(error)}` };
     }
     const loaded = this.#standard.loadManifest(json);
-    if (loaded.value === undefined) {
-      return { detail: loaded.refusal?.detail ?? `the standard refused its manifest ${planned.manifest}` };
+    return loaded.value === undefined
+      ? { unread: loaded.refusal?.detail ?? `the standard refused its manifest ${manifest}` }
+      : { manifest: loaded.value };
+  }
+
+  #register(planned: PlannedPlugin): Registered {
+    const { manifest, unread } = this.#manifests.get(planned.manifest) ?? this.#read(planned.manifest);
+    if (manifest === undefined) {
+      return { detail: unread };
     }
     const entry = entryOnDisk(planned.entry, isRegularFile(planned.entry), this.#entryExport);
-    const answer = alive(this.#host.register(loaded.value, entry));
+    const answer = alive(this.#host.register(manifest, entry));
     if (answer.plugin === undefined) {
       return { detail: answer.refusal.detail ?? `the core refused to register it, code ${answer.refusal.code}` };
     }
-    const plugin = { planned, handle: answer.plugin, manifest: loaded.value, entry };
+    const plugin = { planned, handle: answer.plugin, manifest, entry };
     this.#registered.push(plugin);
     return { plugin };
   }

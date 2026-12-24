@@ -81,13 +81,24 @@ export function plugin(manifest: WrittenPlugin["manifest"], body = "", language:
   };
 }
 
-/** A fresh directory laid out as the standard discovers it, every manifest naming this language's contract alone unless it says, removed after the test. */
+/** The contract of the manifest's language and of every id it lists, each at revision 1. */
+export function contractsOf(manifest: Readonly<Record<string, unknown>>): Record<string, number> {
+  const idsOf = (declared: unknown): string[] => {
+    const { provides = [], consumes = [] } = (declared ?? {}) as { provides?: (string | { id: string })[]; consumes?: (string | { id: string })[] };
+    return [...provides, ...consumes].map((entry) => (typeof entry === "string" ? entry : entry.id));
+  };
+  const ids = [`weivel.${String(manifest.language)}`, ...idsOf(manifest.services), ...idsOf(manifest.capabilities)];
+  return Object.fromEntries(ids.map((id) => [id, 1]));
+}
+
+/** A fresh directory laid out as the standard discovers it, every manifest naming its contracts at revision 1 unless it says, removed after the test. */
 export function pluginDirectory(plugins: readonly WrittenPlugin[]): string {
   const directory = mkdtempSync(join(tmpdir(), "weivel-host-"));
   temporaryDirectories.push(directory);
   for (const written of plugins) {
     const name = written.manifest.importName;
-    const manifest = { contracts: { "weivel.typescript": 1 }, language: "typescript", ...written.manifest };
+    const named = { language: "typescript", ...written.manifest };
+    const manifest = { contracts: contractsOf(named), ...named };
     writeFileSync(join(directory, `${name}.json`), JSON.stringify(manifest));
     if (written.entrySource !== undefined && typeof written.manifest.entry === "string") {
       writeFileSync(join(directory, written.manifest.entry), written.entrySource);

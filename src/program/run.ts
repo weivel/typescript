@@ -150,6 +150,7 @@ class Run {
   /** Every plugin's outcome, in the plan's order, each one attempted and followed by one delivery. */
   async #activateEveryPlugin(events: RunEvents): Promise<HostOutcome[]> {
     const outcomes: HostOutcome[] = [];
+    this.#plugins.readManifests(this.#plan.plugins);
     for (const planned of this.#plan.plugins) {
       outcomes.push(await this.#plugins.activate(planned, events));
       events.deliver();

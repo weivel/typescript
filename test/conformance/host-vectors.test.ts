@@ -248,6 +248,26 @@ describe("host/supports/an-optional-service-nobody-offers-is-absent", () => {
   it("runs as the vector states", () => judge("host/supports/an-optional-service-nobody-offers-is-absent"), hostTestTimeout);
 });
 
+describe("host/supports/a-plugin-needing-a-service-nobody-offers-is-refused", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-needing-a-service-nobody-offers-is-refused"), hostTestTimeout);
+});
+
+describe("host/supports/a-plugin-needing-a-service-offered-only-under-its-next-contract-is-refused", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-needing-a-service-offered-only-under-its-next-contract-is-refused"), hostTestTimeout);
+});
+
+describe("host/supports/a-plugin-needing-a-service-a-later-plugin-provides-activates", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-needing-a-service-a-later-plugin-provides-activates"), hostTestTimeout);
+});
+
+describe("host/supports/a-plugin-needing-a-later-revision-of-another-plugins-service-is-refused", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-needing-a-later-revision-of-another-plugins-service-is-refused"), hostTestTimeout);
+});
+
+describe("host/supports/a-plugin-needing-a-service-of-a-refused-plugin-is-refused", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-needing-a-service-of-a-refused-plugin-is-refused"), hostTestTimeout);
+});
+
 describe("host/supports/a-plugin-needing-a-later-revision-of-a-librarys-service-is-refused", () => {
   it("runs as the vector states", () => judge("host/supports/a-plugin-needing-a-later-revision-of-a-librarys-service-is-refused"), hostTestTimeout);
 });
