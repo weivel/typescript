@@ -71,6 +71,15 @@ describe("a definition service", () => {
     expect(koffi.decode(definition.pointer, "uint32_t")).toBe(koffi.sizeof(echoDefinition));
   });
 
+  it("is bound for the host and registered for nobody when the library keeps it for the host", () => {
+    const world = createHostWorld();
+    const kept = declaration([{ id: "echo", revision: 1, hostOnly: true, functions: [definitionFunction()] }]);
+    const library = alive(world.host.loadLibrary(kept, echoLibraryPath));
+
+    expect(library.definitions.get("echo")).toBeDefined();
+    expect(hostReaches(world, "echo")).toBe(false);
+  });
+
   it("is read by the standard as the definition kind, and needs no release when every service is one", () => {
     const read = realStandard().readLibrary(
       JSON.stringify({ importName: "echo", version: "0.2.0", services: [{ id: "echo", revision: 1, functions: [{ name: "definition", symbol: "echo_service_definition", kind: "definition" }] }] }),
