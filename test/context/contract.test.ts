@@ -151,6 +151,16 @@ describe("a library publishing a contract", () => {
     expect(() => world.host.loadLibrary(neither, stubHostLibraryPath)).toThrow("declares neither a service nor a contract");
   });
 
+  it("is refused at the load when a service or a contract is declared at no revision", () => {
+    const world = checkingWorld();
+    const declared = contractDeclaration();
+    const services = declared.services.map((service) => ({ ...service, revision: 0 }));
+    const contracts = declared.contracts!.map((contract) => ({ ...contract, revision: 0 }));
+
+    expect(() => world.host.loadLibrary({ ...declared, services }, stubHostLibraryPath)).toThrow("at no revision");
+    expect(() => world.host.loadLibrary({ ...declared, contracts }, stubHostLibraryPath)).toThrow(`declares ${tally} at no revision`);
+  });
+
   it("is refused at the load while another live library publishes one for the same capability", () => {
     const world = checkingWorld();
     loadContract(world);

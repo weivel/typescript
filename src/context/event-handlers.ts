@@ -16,7 +16,8 @@ import { releaseHolding } from "./services.js";
 import { type ContextState } from "./state.js";
 
 /**
- * Settles a want the core settled: with the provider's object, or rejected with the core's refusal.
+ * Settles a want the core settled: with the provider's object, or rejected with the core's refusal; one of a withheld
+ * service with nothing, whatever the core settled it with.
  *
  * @implNote A registration the layer holds no object for is a defect of the layer, not a refusal of the core's, so it
  * goes to the error sink and the want is rejected with that same error, which carries no refusal.
@@ -27,6 +28,10 @@ function settleWant(state: ContextState, event: WantSettledEvent): void {
     return;
   }
   state.dropWant(event.want);
+  if (state.withholds(event.plugin, pending.id)) {
+    pending.resolve(undefined);
+    return;
+  }
   if (event.implementation === 0n) {
     pending.reject(new RefusalError(event.refusal));
     return;

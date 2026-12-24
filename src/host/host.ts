@@ -295,7 +295,7 @@ export class Host {
   /**
    * Withholds the service `id` from one registered plugin, as from one built with a later revision than is offered: from
    * now on a get answers it nothing under that id, its list leaves the id out, a watch hears nothing of it and a want
-   * resolves with undefined at once, while every other plugin reaches it. What it holds already it keeps.
+   * of it resolves with undefined once the core settles it, while every other plugin reaches it. What it holds already it keeps.
    *
    * @throws Error for a plugin the host never registered or has forgotten.
    */
