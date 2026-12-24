@@ -40,6 +40,15 @@ export interface Contract {
 export interface Offers {
   readonly contracts: readonly Contract[];
   readonly complete?: boolean;
+  /** The run's other plugins that are active or still to come; the core offers what those provide that are not refused themselves. */
+  readonly others?: readonly OtherPlugin[];
+}
+
+/** A weivel_other as a value: another plugin of the run, what it is offered itself, and whether it already runs. */
+export interface OtherPlugin {
+  readonly manifest: Manifest;
+  readonly contracts: readonly Contract[];
+  readonly active: boolean;
 }
 
 /** A weivel_manifest as a value; a field left out takes the header's default. */
@@ -160,8 +169,22 @@ function encodeContract(contract: Contract) {
   return { size: sizeOf("weivel_contract"), id: textForC(contract.id), revision: contract.revision };
 }
 
+function encodeOther(other: OtherPlugin) {
+  return {
+    size: sizeOf("weivel_other"),
+    manifest: [encodeManifest(other.manifest)],
+    contracts: encodeList(other.contracts, encodeContract),
+    active: other.active ? 1 : 0,
+  };
+}
+
 export function encodeOffers(offers: Offers) {
-  return { size: sizeOf("weivel_offers"), contracts: encodeList(offers.contracts, encodeContract), complete: offers.complete === true ? 1 : 0 };
+  return {
+    size: sizeOf("weivel_offers"),
+    contracts: encodeList(offers.contracts, encodeContract),
+    complete: offers.complete === true ? 1 : 0,
+    others: encodeList(offers.others, encodeOther),
+  };
 }
 
 export function encodeEventDeclarations(events: EventDeclarations | undefined) {

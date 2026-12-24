@@ -108,8 +108,10 @@ export class PluginScopes {
    * own id, bound through its description once the standard's check alone passed it; with no provider, it offers
    * nothing. A scope refused, or one whose definitions cannot be offered, answers why; one offered in part has every
    * offer withdrawn and is freed again before it answers.
+   *
+   * @param providedElsewhere the ids the manifests of the run's other plugins provide, under which it may offer nothing.
    */
-  async open(plugin: bigint, manifest: string): Promise<OpenedScope | RefusedScope> {
+  async open(plugin: bigint, manifest: string, providedElsewhere: ReadonlySet<string> = new Set()): Promise<OpenedScope | RefusedScope> {
     if (this.#provider === undefined) {
       return noScope;
     }
@@ -123,18 +125,18 @@ export class PluginScopes {
       return noScope;
     }
     try {
-      return this.#offer(plugin, answer);
+      return this.#offer(plugin, answer, providedElsewhere);
     } catch (error) {
       return { refused: `its scope could not be offered: ${messageOf(error)}` };
     }
   }
 
   /** @throws the error that stopped an offer, after the scope was released; a failing release is logged, not thrown. */
-  #offer(plugin: bigint, answer: ScopeAnswer): OpenedScope {
+  #offer(plugin: bigint, answer: ScopeAnswer, providedElsewhere: ReadonlySet<string>): OpenedScope {
     const withdrawals: (() => void)[] = [];
     const offers: Contract[] = [];
     try {
-      const further = this.#furtherOffers(answer.services ?? []);
+      const further = this.#furtherOffers(answer.services ?? [], providedElsewhere);
       for (const offer of [...this.#standardOffers(answer), ...further]) {
         offers.push({ id: offer.id, revision: stated(offer.id, this.#revisionOf(offer.definition)) });
         withdrawals.push(alive(this.#host.registerPluginService(plugin, { id: offer.id }, offer.definition)));
@@ -160,13 +162,16 @@ export class PluginScopes {
   /**
    * Every further service of the scope, judged and bound before anything is offered.
    *
-   * @implNote An id given twice, one a loaded library declares and one another plugin has registered are each refused
-   * by the host as it is offered, so none is judged twice here.
+   * @implNote An id given twice and one a loaded library declares are each refused by the host as it is offered, so
+   * neither is judged twice here.
    * @throws Error for a service the program refuses, or whose description is missing or refused by the check.
    */
-  #furtherOffers(services: readonly ScopeServiceAnswer[]): ScopeOffer[] {
+  #furtherOffers(services: readonly ScopeServiceAnswer[], providedElsewhere: ReadonlySet<string>): ScopeOffer[] {
     return services.map((service) => {
       const id = this.#offerableId(service.id);
+      if (providedElsewhere.has(id)) {
+        throw new Error(`a further service is under ${id}, which another plugin provides`);
+      }
       const definition = service.definition;
       if (definition === undefined) {
         throw new Error(`its further service ${id} has no definition`);

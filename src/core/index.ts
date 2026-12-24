@@ -31,6 +31,7 @@ export type {
   Contract,
   Manifest,
   Offers,
+  OtherPlugin,
   EventDeclarations,
   ConstraintEntry,
   CoreOptions,

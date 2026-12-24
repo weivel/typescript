@@ -1,12 +1,12 @@
 import { lstatSync, readFileSync } from "node:fs";
 import { typescriptContract, typescriptContractRevision, type Logger } from "../context/index.js";
-import type { Contract, Manifest, Refusal } from "../core/index.js";
+import type { Contract, Manifest, OtherPlugin, Refusal } from "../core/index.js";
 import { messageOf } from "../host/activation-failure.js";
 import { readDescription } from "../host/description/reader.js";
 import type { ActivationOutcome, Host, LoadedLibrary, Plugin, PluginAction } from "../host/index.js";
 import { entryOnDisk, HostPluginState, type Standard } from "../standard/index.js";
 import { alive } from "./alive.js";
-import { offersOf, offersOfPlugins, refusedForItsContracts } from "./compatibility.js";
+import { offersOf, refusedForItsContracts } from "./compatibility.js";
 import type { PluginEvents, RunEvents } from "./events.js";
 import { isSet, type HostOutcome, type PlannedPlugin } from "./model.js";
 import { textForC } from "./provider.js";
@@ -21,6 +21,8 @@ interface RunPlugin {
   scope?: OpenedScope;
   /** Its own `weivel.events`, once made, when its manifest declares any event. */
   events?: PluginEvents;
+  /** What became of it, undefined while it is still to come. */
+  state?: HostOutcome["state"];
 }
 
 /** A manifest of the plan as the standard read it, or why it could not be read. */
@@ -54,9 +56,6 @@ export class PluginRun {
   readonly #log: Logger;
   readonly #scopes: PluginScopes;
   readonly #registered: RunPlugin[] = [];
-  /** Every manifest of the plan, by its path, read before the first activation. */
-  readonly #manifests = new Map<string, ReadManifest>();
-  readonly #outcomes = new Map<string, HostOutcome>();
   /** What every plugin is offered: the language's own contract, the events' and each loaded library's services. */
   #offered: readonly Contract[] = [];
 
@@ -80,59 +79,72 @@ export class PluginRun {
     ];
   }
 
-  /** Reads every manifest of the plan before the first activation, since a plugin may need what a later one provides. */
-  readManifests(plugins: readonly PlannedPlugin[]): void {
-    for (const { manifest } of plugins) {
-      this.#manifests.set(manifest, this.#read(manifest));
+  /**
+   * Reads every manifest of the plan, then registers each plugin and opens its scope, all before the first activation,
+   * since whether one can be given what it needs depends on what the others are offered, those later in the plan too.
+   * Answers each plugin, or its outcome when it was refused already, in the plan's order.
+   */
+  async admitEvery(plan: readonly PlannedPlugin[]): Promise<(RunPlugin | HostOutcome)[]> {
+    const read = plan.map(({ manifest }) => this.#read(manifest));
+    const admitted: (RunPlugin | HostOutcome)[] = [];
+    for (const [place, planned] of plan.entries()) {
+      const others = read.flatMap(({ manifest }, other) => (other === place || manifest === undefined ? [] : [manifest]));
+      const providedElsewhere = new Set(others.flatMap(({ services }) => services?.provides?.map(({ id }) => id) ?? []));
+      admitted.push(await this.#admit(planned, read[place]!, providedElsewhere));
     }
+    return admitted;
   }
 
-  /** Activates one plugin of the plan, offering it its events from `events`, and answers what became of it. */
-  async activate(planned: PlannedPlugin, events: RunEvents): Promise<HostOutcome> {
-    const outcome = await this.#activate(planned, events);
-    this.#outcomes.set(planned.manifest, outcome);
-    return outcome;
-  }
-
-  async #activate(planned: PlannedPlugin, events: RunEvents): Promise<HostOutcome> {
-    const registered = this.#register(planned);
-    if (registered.plugin === undefined) {
-      return { manifest: planned.manifest, state: HostPluginState.Refused, detail: detailOf(registered.detail) };
+  async #admit(planned: PlannedPlugin, read: ReadManifest, providedElsewhere: ReadonlySet<string>): Promise<RunPlugin | HostOutcome> {
+    const { plugin, detail } = this.#register(planned, read);
+    if (plugin === undefined) {
+      return { manifest: planned.manifest, state: HostPluginState.Refused, detail: detailOf(detail) };
     }
-    const plugin = registered.plugin;
-    const scope = await this.#scopes.open(plugin.handle, planned.manifest);
+    const scope = await this.#scopes.open(plugin.handle, planned.manifest, providedElsewhere);
     if ("refused" in scope) {
+      plugin.state = HostPluginState.Refused;
       return { manifest: planned.manifest, state: HostPluginState.Refused, detail: detailOf(scope.refused) };
     }
     plugin.scope = scope;
-    const refused = this.#refusedContracts(plugin, scope) ?? this.#openEvents(plugin, events);
+    return plugin;
+  }
+
+  /** Activates one admitted plugin, offering it its events from `events`, and answers what became of it. */
+  async activate(plugin: RunPlugin, events: RunEvents): Promise<HostOutcome> {
+    const refused = this.#refusedContracts(plugin) ?? this.#openEvents(plugin, events);
     if (refused !== undefined) {
       this.#releaseScope(plugin);
-      return { manifest: planned.manifest, state: HostPluginState.Refused, detail: detailOf(refused) };
+      plugin.state = HostPluginState.Refused;
+      return { manifest: plugin.planned.manifest, state: HostPluginState.Refused, detail: detailOf(refused) };
     }
     const outcome = await this.#activateRegistered(plugin);
+    plugin.state = outcome.state;
     if (outcome.state !== HostPluginState.Activated) {
       this.#closeEvents(plugin);
     }
     return outcome;
   }
 
+  /** What the plugin is offered but for what the run's plugins provide. */
+  #offeredTo(plugin: RunPlugin): Contract[] {
+    return [...this.#offered, ...(plugin.scope?.offers ?? [])];
+  }
+
+  /** The other plugins that may bring this run a service: those activated or still to come. */
+  #othersOf(asked: RunPlugin): OtherPlugin[] {
+    return this.#registered
+      .filter((plugin) => plugin !== asked && (plugin.state ?? HostPluginState.Activated) === HostPluginState.Activated)
+      .map((plugin) => ({ manifest: plugin.manifest, contracts: this.#offeredTo(plugin), active: plugin.state === HostPluginState.Activated }));
+  }
+
   /** Why the plugin cannot be given what it was built with, or undefined. */
-  #refusedContracts(plugin: RunPlugin, scope: OpenedScope): string | undefined {
-    const own = [...this.#offered, ...scope.offers];
+  #refusedContracts(plugin: RunPlugin): string | undefined {
+    const offers = { contracts: this.#offeredTo(plugin), complete: true, others: this.#othersOf(plugin) };
     try {
-      return refusedForItsContracts(this.#host, plugin.handle, plugin.manifest, [...own, ...offersOfPlugins(this.#othersOf(plugin), own)], this.#log);
+      return refusedForItsContracts(this.#host, plugin.handle, plugin.manifest, offers, this.#log);
     } catch (error) {
       return `what it was built with could not be compared: ${messageOf(error)}`;
     }
-  }
-
-  /** The manifests of the other plugins that may bring this run a service: those activated or still to come. */
-  #othersOf(plugin: RunPlugin): Manifest[] {
-    return [...this.#manifests].flatMap(([path, { manifest }]) => {
-      const state = this.#outcomes.get(path)?.state ?? HostPluginState.Activated;
-      return manifest === undefined || path === plugin.planned.manifest || state !== HostPluginState.Activated ? [] : [manifest];
-    });
   }
 
   /** Offers the plugin its own events when it declares any; answers why they could not be, or undefined. */
@@ -176,8 +188,7 @@ export class PluginRun {
       : { manifest: loaded.value };
   }
 
-  #register(planned: PlannedPlugin): Registered {
-    const { manifest, unread } = this.#manifests.get(planned.manifest) ?? this.#read(planned.manifest);
+  #register(planned: PlannedPlugin, { manifest, unread }: ReadManifest): Registered {
     if (manifest === undefined) {
       return { detail: unread };
     }
@@ -186,7 +197,7 @@ export class PluginRun {
     if (answer.plugin === undefined) {
       return { detail: answer.refusal.detail ?? `the core refused to register it, code ${answer.refusal.code}` };
     }
-    const plugin = { planned, handle: answer.plugin, manifest, entry };
+    const plugin: RunPlugin = { planned, handle: answer.plugin, manifest, entry };
     this.#registered.push(plugin);
     return { plugin };
   }
@@ -267,8 +278,7 @@ export class PluginRun {
   activated(): { handle: bigint; importName: string; identity: string }[] {
     return this.#registered.flatMap((plugin) => {
       const manifest = this.#host.plugin(plugin.handle)?.manifest;
-      const state = this.#outcomes.get(plugin.planned.manifest)?.state;
-      return manifest === undefined || state !== HostPluginState.Activated ? [] : [{ handle: plugin.handle, importName: manifest.importName, identity: manifest.identity ?? manifest.importName }];
+      return manifest === undefined || plugin.state !== HostPluginState.Activated ? [] : [{ handle: plugin.handle, importName: manifest.importName, identity: manifest.identity ?? manifest.importName }];
     });
   }
 
@@ -279,8 +289,7 @@ export class PluginRun {
   }
 
   #activated(manifest: string): RunPlugin | undefined {
-    const plugin = this.#registered.find((registered) => registered.planned.manifest === manifest);
-    return plugin !== undefined && this.#outcomes.get(manifest)?.state === HostPluginState.Activated ? plugin : undefined;
+    return this.#registered.find((plugin) => plugin.planned.manifest === manifest && plugin.state === HostPluginState.Activated);
   }
 
   /**

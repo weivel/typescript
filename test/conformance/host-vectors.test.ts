@@ -248,6 +248,22 @@ describe("host/supports/an-optional-service-nobody-offers-is-absent", () => {
   it("runs as the vector states", () => judge("host/supports/an-optional-service-nobody-offers-is-absent"), hostTestTimeout);
 });
 
+describe("host/supports/a-plugin-before-a-provider-that-lacks-its-own-need-is-refused", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-before-a-provider-that-lacks-its-own-need-is-refused"), hostTestTimeout);
+});
+
+describe("host/supports/a-plugin-after-a-provider-that-lacks-its-own-need-is-refused", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-after-a-provider-that-lacks-its-own-need-is-refused"), hostTestTimeout);
+});
+
+describe("host/supports/a-plugin-listed-twice-still-provides-what-another-needs", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-listed-twice-still-provides-what-another-needs"), hostTestTimeout);
+});
+
+describe("host/a-scope-service-under-an-id-a-later-plugin-provides-refuses-its-plugin", () => {
+  it("runs as the vector states", () => judge("host/a-scope-service-under-an-id-a-later-plugin-provides-refuses-its-plugin"), hostTestTimeout);
+});
+
 describe("host/supports/a-plugin-needing-a-service-nobody-offers-is-refused", () => {
   it("runs as the vector states", () => judge("host/supports/a-plugin-needing-a-service-nobody-offers-is-refused"), hostTestTimeout);
 });

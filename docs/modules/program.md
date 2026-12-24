@@ -10,25 +10,23 @@ is the same run from a command line, SIGINT and SIGTERM, or SIGINT and SIGBREAK 
 once `started` has been told, or once the run ended before that, whose `service(plugin, id)` answers the object the
 plugin of that `importName` itself registered under `id` and still has registered, whose `stop()` requests the stop
 and answers the exit code, every call the same one, and whose `ended` settles with that code however the run ends;
-`runHost` is `startHost` waiting for `ended`. The
-library's declaration is the `library.json` beside its binary. The program loads it, asks `start` for the plan, loads
-the plan's libraries and activates its plugins one at a time in the plan's order, each entry's export `default`
-unless `entryExport` names another, tells `started`, then ticks in a SERVE run or calls the named action in an
-ACTION run and tells `finished`, releases every plugin, then its scope, then forgets its events, destroys the event
-bus, and calls `stop` last, exiting with its code. It withholds `weivel.host`, `weivel.scope` and `weivel.events` of
-every library it loads from every plugin, and a withheld id is not the library's, so the program may offer it. Immediately before
-each activation it opens the plugin's scope from the first loaded library serving a described `weivel.scope`, the
-host library first, and offers that plugin alone each definition the scope answers under the standard's ids
-(`weivel.config`, `weivel.secrets`, `weivel.paths`, `weivel.log`), bound by its description, and then each further
-service the scope lists, when its provider wrote the list, under that service's own id, bound through the description
-beside it once `weivel_standard_description_check` alone passed it (a definition made for one plugin has no
-`answered_by` to call); with no such library it offers nothing, and a refused scope tells the plugin as `refused`,
-never activated. It reads the
-clock and passes it in; every other decision is the library's. A plugin that cannot be registered, its manifest
-unreadable or refused, is told as `refused` with why; an activation that throws, as `failed` with the reason its
-quarantine carries. Once `start` answered OK, whatever ends the run early, a refusal or a library that will not load,
-is logged and `stop` is still called. A tick answering a `has_next` other than 0 or 1 is malformed and ends the run
-the same way.
+`runHost` is `startHost` waiting for `ended`. The library's declaration is the `library.json` beside its binary. The
+program loads it, asks `start` for the plan, loads the plan's libraries and activates its plugins one at a time in the
+plan's order, each entry's export `default` unless `entryExport` names another, tells `started`, then ticks in a SERVE
+run or calls the named action in an ACTION run and tells `finished`, releases every plugin, then its scope, then
+forgets its events, destroys the event bus, and calls `stop` last, exiting with its code. It withholds `weivel.host`,
+`weivel.scope` and `weivel.events` of every library it loads from every plugin, and a withheld id is not the
+library's, so the program may offer it. Immediately before each activation it opens the plugin's scope from the first
+loaded library serving a described `weivel.scope`, the host library first, and offers that plugin alone each
+definition the scope answers under the standard's ids (`weivel.config`, `weivel.secrets`, `weivel.paths`,
+`weivel.log`), bound by its description, and then each further service the scope lists, when its provider wrote the
+list, under that service's own id, bound through the description beside it once `weivel_standard_description_check`
+alone passed it (a definition made for one plugin has no `answered_by` to call); with no such library it offers
+nothing, and a refused scope tells the plugin as `refused`, never activated. It reads the clock and passes it in;
+every other decision is the library's. A plugin that cannot be registered, its manifest unreadable or refused, is told
+as `refused` with why; an activation that throws, as `failed` with the reason its quarantine carries. Once `start`
+answered OK, whatever ends the run early, a refusal or a library that will not load, is logged and `stop` is still
+called. A tick answering a `has_next` other than 0 or 1 is malformed and ends the run the same way.
 
 The run holds one event bus of the standard's (`weivel/event_bus.h`), made once the plan's libraries are loaded, each
 queue holding the plan's `event_queue_capacity`, 0 the standard's default; a capacity the bus refuses ends the run as
@@ -45,36 +43,37 @@ run, the event loop turning once before that delivery and a tick that is due goi
 the run without end never hold back a tick, a timer or the stop request. The bus's wake is a koffi registered
 callback: on the program's thread it runs at once, and from another thread koffi relays it to the event loop.
 
-Once the scope is open the core is asked whether the plugin can be given the `contracts` its manifest names
-(`Host.supports`, in `compatibility.ts`): it is offered `weivel.typescript` at `typescriptContractRevision`, every
-service a loaded library offers plugins at the revision its declaration states, `weivel.events`, and what its own scope
-answers, each definition at the revision its description states, so the one its provider was built with
-(`revisionOf`). A plugin the core refuses is told as `refused` with the core's detail and its scope released. An optional
-service offered at an earlier revision is withheld from that plugin alone (`Host.withholdFromPlugin`), its get answering
-nothing, and a warning says so; its events are still opened for a plugin wishing for later ones, which it never reaches.
-A scope answering a definition whose description states no revision is refused, as nothing could be judged by it. Beside them it is offered every
-service the manifests of the plan's other plugins provide, all read before the first activation, but those of a plugin
-already refused or failed. That is everything the run has, so a needed service nobody brings refuses the plugin, and a
-later contract of its name is named. A capability of another plugin is not compared yet.
+Every plugin of the plan is registered and its scope opened before the first is activated. At each plugin's turn the
+core is asked whether the plugin can be given the `contracts` its manifest names (`Host.supports`, in
+`compatibility.ts`): it is offered `weivel.typescript` at `typescriptContractRevision`, every service a loaded library
+offers plugins at the revision its declaration states, `weivel.events`, and what its own scope answers, each
+definition at the revision its description states, so the one its provider was built with (`revisionOf`). A plugin the
+core refuses is told as `refused` with the core's detail and its scope released. An optional service offered at an
+earlier revision is withheld from that plugin alone (`Host.withholdFromPlugin`), its get answering nothing, and a
+warning says so; its events are still opened for a plugin wishing for later ones, which it never reaches. A scope
+answering a definition whose description states no revision is refused, as nothing could be judged by it. It names
+every other plugin that is activated or still to come beside that, with what that one is offered itself, and the core
+judges which of them will bring what they provide. That is everything the run has, so a needed service nobody brings
+refuses the plugin, a later contract of its name is named, and the order of the plan decides nothing. A capability of
+another plugin is not compared yet.
 
-A scope whose definitions cannot be offered, as when a loaded library declares one of the standard ids,
-tells that plugin as `refused` with why, every definition already offered withdrawn and the scope released, and the
-next plugin is attempted: a further service under a NULL or empty id or one of the standard's seven ids, with no
-definition, or with no description or one the check refuses, is refused before anything is offered, as is a list
-answered as NULL beside a count above zero, and the host refuses an id given twice, one a loaded library declares and
-one another plugin has registered as it is offered. A plugin later in the plan that provides an id a scope already
-offered fails its own activation, told as `failed`. A NUL inside an outcome's detail or an
+A scope whose definitions cannot be offered, as when a loaded library declares one of the standard ids, tells that
+plugin as `refused` with why, every definition already offered withdrawn and the scope released, and the next plugin
+is attempted: a further service under a NULL or empty id or one of the standard's seven ids, with no definition, or
+with no description or one the check refuses, is refused before anything is offered, as is a list answered as NULL
+beside a count above zero, as is one under an id the manifest of another plugin of the plan provides, and the host
+refuses an id given twice and one a loaded library declares as it is offered. A plugin that registers an id a scope
+offers another, without listing it, fails its own activation, told as `failed`. A NUL inside an outcome's detail or an
 action's failure is written as `\0`. A stop request during an ACTION run's action takes effect once `finished` was
 told. An ACTION plan naming both `action_service` and `action_method` calls that method of the object the action's
 plugin itself registered under that service id, never an entry's action: a method is a function-valued property of
 that object, called on it with the action's arguments and answering as an action does. A plan naming only one of the
-two, or either as an empty text, ends the run as a malformed answer, before any library is loaded. A library that
-will not load ends the run there, no plugin activated. Loading and activating is one phase: a stop requested during
-it, or before `start` answered, takes effect once `started` was told every plugin's outcome, and the run then calls
-`stop` with no tick and no action; one during a later call takes effect once that call returns.
-The `default` export is this language's convention for an entry, not the standard's.
-The core plans each activation over capabilities, under which a consumed one is always optional, so the plan's order
-is the library's alone.
+two, or either as an empty text, ends the run as a malformed answer, before any library is loaded. A library that will
+not load ends the run there, no plugin activated. Loading and activating is one phase: a stop requested during it, or
+before `start` answered, takes effect once `started` was told every plugin's outcome, and the run then calls `stop`
+with no tick and no action; one during a later call takes effect once that call returns. The `default` export is this
+language's convention for an entry, not the standard's. The core plans each activation over capabilities, under which
+a consumed one is always optional, so the plan's order is the library's alone.
 
 ## Calls between programs
 
@@ -88,27 +87,27 @@ was read whole and every mirror it named settled, the import ended, or a stop wa
 
 Each provider another program lists is stood as one mirror plugin of its import name and identity, providing each
 capability the list names for it: an object holding one method per status operation of the contract, each a call that
-crosses at once and resolves as a bound definition's method does (an answer, several answers keyed by name, `none`, or a
-`DescribedCallError` carrying the provider's refusal). What NULL answers as is one function for both, so an answer read
-through a mirror is an input of a bound definition as it is, and the other way round. Like a bound definition it offers no release operation: a handle
-it answers frees itself with `release()`, once, however often that is called.
+crosses at once and resolves as a bound definition's method does (an answer, several answers keyed by name, `none`, or
+a `DescribedCallError` carrying the provider's refusal). What NULL answers as is one function for both, so an answer
+read through a mirror is an input of a bound definition as it is, and the other way round. Like a bound definition it
+offers no release operation: a handle it answers frees itself with `release()`, once, however often that is called.
 Once the plan's plugins are activated, each activated plugin's implementation of a capability an export names is
 served from the engine's SERVE records on the event loop: the method of the operation's name is called with the inputs
 read by the contract, its answer or its throw crossing back as a provider's answer or refusal, and a handle it answers
 is lent across until the other side releases it, when the release of that operation's name is called with it.
 
-The event loop is the engine's one drain thread and is marked as its event loop; every connection is read and
-written by the standard's pump on threads of its own, and every call the engine runs in C (a C provider's operation,
-a release, a transport's end) runs on the standard's pool, so a C caller on the loop may wait for its answer (records
+The event loop is the engine's one drain thread and is marked as its event loop; every connection is read and written
+by the standard's pump on threads of its own, and every call the engine runs in C (a C provider's operation, a
+release, a transport's end) runs on the standard's pool, so a C caller on the loop may wait for its answer (records
 spec, section 10.7): a call a provider's handler makes, after any await within that handler, names the SERVE it
-answers, and a C call it makes on the loop through a bound definition is bracketed with the engine's `enter_serve`
-and `leave_serve`, so it carries that call's cause, and a call nested in a C caller's wait on the loop is refused at once
-rather than waiting for the loop it holds. The run's end keeps rev 48's and rev 59's order: every provider withdrawn, the exports'
-connections ended and each one's drop's cancels awaited, then the plugins released, then every withdrawn provider
-awaited idle, then each import ended and every mirror forgotten and released, and the wire closed while the libraries
-whose contracts it took are still loaded. What does not cross yet: a definition or a description in a value (a
-listener handed across, a definition answered). The program also hands its host the standard's pool, so a `@blocking`
-C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
+answers, and a C call it makes on the loop through a bound definition is bracketed with the engine's `enter_serve` and
+`leave_serve`, so it carries that call's cause, and a call nested in a C caller's wait on the loop is refused at once
+rather than waiting for the loop it holds. The run's end keeps rev 48's and rev 59's order: every provider withdrawn,
+the exports' connections ended and each one's drop's cancels awaited, then the plugins released, then every withdrawn
+provider awaited idle, then each import ended and every mirror forgotten and released, and the wire closed while the
+libraries whose contracts it took are still loaded. What does not cross yet: a definition or a description in a value
+(a listener handed across, a definition answered). The program also hands its host the standard's pool, so a
+`@blocking` C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
 
 A process may start and end one host after another, as an application's plugin entry does. A wire closed lets go of
 its callback and buffers with its engine, so nothing of the run stays reachable through it, and the pool of the

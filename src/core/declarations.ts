@@ -120,7 +120,9 @@ const weivel_core_options = structOf({
   well_known_services: weivel_strings,
   constraint_vocabulary: weivel_constraint_vocabulary,
 });
-const weivel_offers = structOf({ ...sizeField, contracts: weivel_contracts, complete: "uint32_t" });
+const weivel_other = structOf({ ...sizeField, manifest: koffi.pointer(weivel_manifest), contracts: weivel_contracts, active: "uint32_t" });
+const weivel_others = structOf({ items: koffi.pointer(weivel_other), count: "uint32_t" });
+const weivel_offers = structOf({ ...sizeField, contracts: weivel_contracts, complete: "uint32_t", others: weivel_others });
 const weivel_shortfall = structOf({ ...sizeField, id: text, built_with: "uint32_t", offered: "uint32_t" });
 const weivel_support = structOf({
   ...sizeField,
@@ -237,6 +239,8 @@ export const coreStructs = {
   weivel_constraint_entry,
   weivel_constraint_vocabulary,
   weivel_core_options,
+  weivel_other,
+  weivel_others,
   weivel_offers,
   weivel_shortfall,
   weivel_support,
