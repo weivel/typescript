@@ -98,6 +98,11 @@ export interface Capabilities {
   /** Hears every implementation that joins or leaves from now on, until the answered function is called. */
   watch<Implementation>(type: CapabilityType<Implementation>, listener: ImplementationListener<Implementation>): () => void;
   /**
+   * The import name of the plugin that provides `implementation`, the exporting program's plugin for one another program
+   * serves; undefined for an object this plugin does not hold, as one that was withdrawn since.
+   */
+  providerOf(implementation: unknown): string | undefined;
+  /**
    * The enums of the contract a loaded library publishes for the capability, `weivel_status` among them; undefined
    * while none is published.
    */

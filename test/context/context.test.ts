@@ -368,6 +368,25 @@ describe("capabilities", () => {
     ]);
   });
 
+  it("names the plugin that provides an implementation the asker holds, and none for one it does not hold", () => {
+    const world = createWorld();
+    const agenda = world.open(screensConsumer("agenda"));
+    const other = world.open(screensConsumer("other"));
+    const calendar = world.open(screensProvider("calendar"));
+    const screen: Screen = { name: "not the plugin's name" };
+    calendar.context.provide(calendar.context.capability<Screen>("screens"), screen);
+    world.core.verifyActivation(calendar.plugin);
+    const [held] = agenda.context.capabilities.all(agenda.context.capability<Screen>("screens"));
+
+    expect(agenda.context.capabilities.providerOf(held)).toBe("calendar");
+    expect(other.context.capabilities.providerOf(held)).toBeUndefined();
+    expect(agenda.context.capabilities.providerOf({ name: "unknown" })).toBeUndefined();
+
+    world.core.releasePlugin(calendar.plugin);
+
+    expect(agenda.context.capabilities.providerOf(held)).toBeUndefined();
+  });
+
   it("throws the core's refusal for a capability provided twice", () => {
     const world = createWorld();
     const calendar = world.open(screensProvider("calendar"));
@@ -571,6 +590,7 @@ describe("a context whose plugin the core has forgotten", () => {
       () => context.services.watch(greetingType, () => {}),
       () => context.capabilities.all(screens),
       () => context.capabilities.watch(screens, () => {}),
+      () => context.capabilities.providerOf({}),
       () => context.provide(screens, { name: "calendar" }),
     ].map((call) => {
       try {
