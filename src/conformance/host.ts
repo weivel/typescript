@@ -113,6 +113,7 @@ function layOut(given: HostGiven, directory: string, stubHostLibraryPath: string
         Object.keys(realised.implements ?? {}),
         realised.events,
         realised.relay,
+        realised.contracts,
       );
       writeFile(join(directory, stub.manifest), JSON.stringify(manifest));
     }

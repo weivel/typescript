@@ -7,7 +7,7 @@ import { alive, planned, createHostWorld, settle, type HostWorld } from "./world
 type Trace = string[];
 
 function registered(world: HostWorld, importName: string, entry: Plugin, manifest: Record<string, unknown> = {}): bigint {
-  return alive(world.host.register({ importName, api: 1, ...manifest } as Manifest, entry)).plugin!;
+  return alive(world.host.register({ importName, ...manifest } as Manifest, entry)).plugin!;
 }
 
 function syncEntry(trace: Trace, name: string, body: (context: PluginContext) => void = () => undefined): Plugin {

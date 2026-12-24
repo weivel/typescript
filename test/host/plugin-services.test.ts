@@ -36,6 +36,21 @@ describe("a service the host offers one plugin", () => {
     expect(got(contexts.get("gamma")!)).toBeUndefined();
   });
 
+  it("is answered nothing by a get and a watch once withheld from the plugin, while another plugin reaches the host's own", () => {
+    const { world, handles, contexts } = opened("alpha", "beta");
+    const heard: unknown[] = [];
+    world.host.withholdFromPlugin(handles.get("alpha")!, id);
+    contexts.get("alpha")!.services.watch(contexts.get("alpha")!.service(id), (object) => heard.push(object));
+
+    const shared = { owner: "host" };
+    alive(world.host.registerHostService({ id }, shared));
+
+    expect(got(contexts.get("alpha")!)).toBeUndefined();
+    expect(got(contexts.get("beta")!)).toBe(shared);
+    expect(heard.filter((object) => object !== undefined)).toEqual([]);
+    expect(() => world.host.withholdFromPlugin(999n, id)).toThrow("The host registered no plugin");
+  });
+
   it("settles a want with the first plugin offered it as its own object, and a plugin offered it later hears nothing", async () => {
     const { world, handles, contexts } = opened("alpha", "beta");
     const alpha = contexts.get("alpha")!;

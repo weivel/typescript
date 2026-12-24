@@ -248,7 +248,7 @@ const echoDeclaration: LibraryDeclaration = {
   importName: "echo",
   version: "0.1.0",
   release: "echo_release",
-  services: [{ id: echoId, functions: [{ name: "echo", symbol: "echo_echo", kind: FunctionKind.Bytes, context: 0 }] }],
+  services: [{ id: echoId, revision: 1, functions: [{ name: "echo", symbol: "echo_echo", kind: FunctionKind.Bytes, context: 0 }] }],
 };
 
 /** `echo_echo` called through a bare koffi binding of the host's bytes ABI, its answer released as the host releases it. */
@@ -300,7 +300,7 @@ const echoDefinitionDeclaration: LibraryDeclaration = {
   importName: "echo",
   version: "0.2.0",
   release: null,
-  services: [{ id: echoDefinitionId, functions: [{ name: "definition", symbol: "echo_service_definition", kind: FunctionKind.Definition, context: 0 }] }],
+  services: [{ id: echoDefinitionId, revision: 1, functions: [{ name: "definition", symbol: "echo_service_definition", kind: FunctionKind.Definition, context: 0 }] }],
 };
 
 /** The head of the echo library's `echo_definition`: its size, context and the two operations the call makes. */
@@ -385,6 +385,7 @@ const describedDeclaration: LibraryDeclaration = {
   services: [
     {
       id: mirrorId,
+      revision: 1,
       description: "described_mirror_description",
       functions: [{ name: "definition", symbol: "described_mirror_definition", kind: FunctionKind.Definition, context: 0 }],
     },
@@ -584,6 +585,7 @@ const walkerDeclaration: LibraryDeclaration = {
   services: [
     {
       id: walkerId,
+      revision: 1,
       description: "described_walker_description",
       functions: [{ name: "definition", symbol: "described_walker_definition", kind: FunctionKind.Definition, context: 0 }],
     },

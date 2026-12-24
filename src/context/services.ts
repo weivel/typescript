@@ -2,7 +2,7 @@ import { Choice, HandleCondition, PluginStatus, ReachKind, Status, type CallResu
 import type { CapacityProvider, RegisterOptions, ServiceListener, Services, ServiceType, Want, WantOptions } from "./model.js";
 import { DetachedError, failureOf } from "./refusal.js";
 import { describedEnumsOf } from "./described-enums.js";
-import { ensureAttached, objectFor, type Attachment, type ContextState } from "./state.js";
+import { ensureAttached, type Attachment, type ContextState } from "./state.js";
 
 function encodeWant(options: WantOptions, now: number): CoreWantOptions {
   return {
@@ -152,7 +152,7 @@ function get(state: ContextState, plugin: bigint, id: string): unknown {
   if (got.status !== Status.Ok && got.status !== Status.None) {
     throw failureOf("weivel_get_service", got);
   }
-  return offered === undefined ? undefined : objectFor(offered, plugin);
+  return offered === undefined ? undefined : state.objectFor(offered, plugin);
 }
 
 function ids(state: ContextState, plugin: bigint): string[] {

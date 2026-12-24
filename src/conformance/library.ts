@@ -17,7 +17,7 @@ interface GivenDeclaration {
   readonly importName: string;
   readonly version: string;
   readonly release?: string;
-  readonly services?: readonly { readonly id: string; readonly functions: readonly GivenFunction[] }[];
+  readonly services?: readonly { readonly id: string; readonly revision: number; readonly functions: readonly GivenFunction[] }[];
   readonly contracts?: readonly LibraryContract[];
 }
 
@@ -125,6 +125,7 @@ function declarationOf(given: GivenDeclaration | undefined): LibraryDeclaration 
     release: given.release ?? null,
     services: (given.services ?? []).map((service) => ({
       id: service.id,
+      revision: service.revision,
       functions: service.functions.map((declared) => {
         const kind = kinds[declared.kind];
         if (kind === undefined) {
@@ -202,7 +203,6 @@ class LibraryRun {
     return {
       manifest: {
         importName: owner.id,
-        api: 1,
         entry: `${owner.id}.ts`,
         services: { provides: owner.provides.map((id) => ({ id })), consumes: [{ id: dispatchId }] },
         capabilities: { provides: [neverProvided], consumes: [] },
@@ -220,7 +220,6 @@ class LibraryRun {
     return {
       manifest: {
         importName: holder,
-        api: 1,
         entry: `${holder}.ts`,
         services: { consumes: ids },
         capabilities: { provides: [neverProvided], consumes: [] },

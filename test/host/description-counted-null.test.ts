@@ -48,6 +48,7 @@ function listerDescription(counted: CountedKind): Description {
   const listed = parameter("listed", DescribedKind.Pointer, DescribedRole.Answer, DescribedKind.Struct, "listed");
   return {
     definition: "lister",
+    revision: 0,
     types: [
       {
         name: "lister",

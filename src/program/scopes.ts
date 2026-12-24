@@ -1,11 +1,14 @@
 import type { Logger } from "../context/index.js";
 import { messageOf } from "../host/activation-failure.js";
-import { DescribedCallError, none, type BoundDefinition, type Host, type LoadedLibrary } from "../host/index.js";
+import type { Contract } from "../core/index.js";
+import { DescribedCallError, none, revisionOf, type BoundDefinition, type Host, type LoadedLibrary } from "../host/index.js";
 import type { StandardServiceIds } from "../standard/index.js";
 import { alive } from "./alive.js";
 
 /** A plugin's scope once opened: its definitions offered to it alone, until `release` withdraws them and frees it. */
 export interface OpenedScope {
+  /** Each definition it answers, by id, at the revision its provider was built with; one that states none is left out. */
+  readonly offers: readonly Contract[];
   release(): void;
 }
 
@@ -14,7 +17,7 @@ export interface RefusedScope {
   readonly refused: string;
 }
 
-const noScope: OpenedScope = { release() {} };
+const noScope: OpenedScope = { offers: [], release() {} };
 
 /**
  * A weivel_standard_scope_service as the bound `open` answers it: a NULL id null, and a NULL definition left out, its
@@ -118,9 +121,11 @@ export class PluginScopes {
   /** @throws the error that stopped an offer, after the scope was released; a failing release is logged, not thrown. */
   #offer(plugin: bigint, answer: ScopeAnswer): OpenedScope {
     const withdrawals: (() => void)[] = [];
+    const offers: Contract[] = [];
     try {
       const further = this.#furtherOffers(answer.services ?? []);
       for (const offer of [...this.#standardOffers(answer), ...further]) {
+        offers.push({ id: offer.id, revision: revisionOf(offer.definition) });
         withdrawals.push(alive(this.#host.registerPluginService(plugin, { id: offer.id }, offer.definition)));
       }
     } catch (error) {
@@ -131,7 +136,7 @@ export class PluginScopes {
       }
       throw error;
     }
-    return { release: () => releaseFully(withdrawals, answer) };
+    return { offers: offers.filter((offer) => offer.revision > 0), release: () => releaseFully(withdrawals, answer) };
   }
 
   #standardOffers(answer: ScopeAnswer): ScopeOffer[] {

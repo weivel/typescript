@@ -81,13 +81,13 @@ export function plugin(manifest: WrittenPlugin["manifest"], body = "", language:
   };
 }
 
-/** A fresh directory laid out as the standard discovers it, every manifest at api 1 unless it says, removed after the test. */
+/** A fresh directory laid out as the standard discovers it, every manifest naming this language's contract alone unless it says, removed after the test. */
 export function pluginDirectory(plugins: readonly WrittenPlugin[]): string {
   const directory = mkdtempSync(join(tmpdir(), "weivel-host-"));
   temporaryDirectories.push(directory);
   for (const written of plugins) {
     const name = written.manifest.importName;
-    const manifest = { api: 1, language: "typescript", ...written.manifest };
+    const manifest = { contracts: { "weivel.typescript": 1 }, language: "typescript", ...written.manifest };
     writeFileSync(join(directory, `${name}.json`), JSON.stringify(manifest));
     if (written.entrySource !== undefined && typeof written.manifest.entry === "string") {
       writeFileSync(join(directory, written.manifest.entry), written.entrySource);

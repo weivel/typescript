@@ -45,6 +45,15 @@ run, the event loop turning once before that delivery and a tick that is due goi
 the run without end never hold back a tick, a timer or the stop request. The bus's wake is a koffi registered
 callback: on the program's thread it runs at once, and from another thread koffi relays it to the event loop.
 
+Once the scope is open the core is asked whether the plugin can be given the `contracts` its manifest names
+(`Host.supports`, in `compatibility.ts`): it is offered `weivel.typescript` at `typescriptContractRevision`, every
+service a loaded library offers plugins at the revision its declaration states, `weivel.events`, and what its own scope
+answers, each definition at the revision its description states, so the one its provider was built with
+(`revisionOf`). A plugin the core refuses is told as `refused` with the core's detail and its scope released. An optional
+service offered at an earlier revision is withheld from that plugin alone (`Host.withholdFromPlugin`), its get answering
+nothing, and a warning says so. A capability another plugin provides is not compared yet, since no provider's revision is
+known before it activates.
+
 A scope whose definitions cannot be offered, as when a loaded library declares one of the standard ids,
 tells that plugin as `refused` with why, every definition already offered withdrawn and the scope released, and the
 next plugin is attempted: a further service under a NULL or empty id or one of the standard's seven ids, with no

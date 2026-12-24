@@ -17,7 +17,7 @@ function sinkingWorld(): HostWorld & Sunk {
 }
 
 function registered(world: HostWorld, importName: string, entry: Plugin, manifest: Record<string, unknown> = {}): bigint {
-  return alive(world.host.register({ importName, api: 1, ...manifest } as Manifest, entry)).plugin!;
+  return alive(world.host.register({ importName, ...manifest } as Manifest, entry)).plugin!;
 }
 
 /** A promise and the function that resolves it. */
@@ -41,7 +41,7 @@ function overhear(world: HostWorld, hear: (event: CoreEvent) => void): void {
 describe("registration", () => {
   it("copies the manifest whole, so the caller may change its own once registration returns", async () => {
     const world = createHostWorld();
-    const manifest = { importName: "alpha", api: 1, services: { consumes: [{ id: "nobody:thing" }] } };
+    const manifest = { importName: "alpha", services: { consumes: [{ id: "nobody:thing" }] } };
     let seen: Manifest | undefined;
     const plugin = alive(world.host.register(manifest as Manifest, { activate: (context) => void (seen = context.manifest) })).plugin!;
 
@@ -270,7 +270,7 @@ describe("destroy", () => {
           context.capabilities.watch(context.capability("screens"), (_implementation, change) => {
             if (change === "provide") {
               void world.host.destroy();
-              answers.push(world.host.verify(provider), world.host.register({ importName: "later", api: 1 }, { activate() {} }));
+              answers.push(world.host.verify(provider), world.host.register({ importName: "later" }, { activate() {} }));
             }
           });
         },
@@ -310,7 +310,7 @@ const echoDeclaration = (ids: readonly string[]): LibraryDeclaration => ({
   importName: "echo",
   version: "0.1.0",
   release: "echo_release",
-  services: ids.map((id) => ({ id, functions: [{ name: "echo", symbol: "echo_echo", kind: FunctionKind.Bytes, context: 0 }] })),
+  services: ids.map((id) => ({ id, revision: 1, functions: [{ name: "echo", symbol: "echo_echo", kind: FunctionKind.Bytes, context: 0 }] })),
 });
 
 afterEach(() => {
@@ -354,7 +354,7 @@ describe("loading a C library", () => {
   it("releases the library's output after every call, a failed one included", () => {
     const world = sinkingWorld();
     const counts = countLibraryCalls();
-    const echo = alive(world.host.loadLibrary({ ...echoDeclaration([]), services: [{ id: "echo", functions: echoFunctions }] }, echoLibraryPath)).services.get("echo")!;
+    const echo = alive(world.host.loadLibrary({ ...echoDeclaration([]), services: [{ id: "echo", revision: 1, functions: echoFunctions }] }, echoLibraryPath)).services.get("echo")!;
 
     echo.echo!(new Uint8Array([1, 2]));
     expect(() => echo.fail!(new Uint8Array([1]))).toThrow();

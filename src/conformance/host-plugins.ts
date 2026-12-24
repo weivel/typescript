@@ -1,4 +1,5 @@
 import type { NativeValue } from "../host/index.js";
+import { typescriptContract } from "../context/index.js";
 
 /** What one plugin of a `host` vector's `given.plugins` does: its activation's steps and the actions it offers. */
 export interface HostVectorPlugin {
@@ -6,7 +7,9 @@ export interface HostVectorPlugin {
   /** True when its manifest is not written, so the program cannot read it. */
   readonly unreadableManifest?: boolean;
   /** The ids its manifest consumes in place of `consumedServiceIds`. */
-  readonly consumes?: readonly string[];
+  readonly consumes?: readonly (string | { readonly id: string; readonly optional?: boolean })[];
+  /** Its manifest's `contracts`, `{language}` standing for this language's own; that one at revision 1 when left out. */
+  readonly contracts?: Readonly<Record<string, number>>;
   readonly activate?: readonly Readonly<Record<string, unknown>>[];
   readonly actions?: Readonly<Record<string, Readonly<Record<string, unknown>>>>;
   /** Each service id its manifest provides, to that service's methods by name, each written as an action is. */
@@ -19,6 +22,9 @@ export interface HostVectorPlugin {
   readonly relay?: "provides" | "consumes";
 }
 
+/** How a vector writes the contract of the language running it. */
+const languageContract = "{language}";
+
 /** The capability the kit's relay is published under. */
 export const relayCapability = "stub-host.relay";
 
@@ -29,7 +35,7 @@ export const consumedServiceIds = ["weivel.config", "weivel.secrets", "weivel.pa
 export const eventsServiceId = "weivel.events";
 
 /** The ids a plugin of a `host` vector consumes: its own `consumes`, or the four, and `weivel.events` when it declares events. */
-export function consumedServiceIdsOf(plugin: HostVectorPlugin): readonly string[] {
+export function consumedServiceIdsOf(plugin: HostVectorPlugin): NonNullable<HostVectorPlugin["consumes"]> {
   return plugin.consumes ?? (plugin.events === undefined ? consumedServiceIds : [...consumedServiceIds, eventsServiceId]);
 }
 
@@ -591,18 +597,19 @@ export function hostVectorEntrySource(plugin: HostVectorPlugin, runDirectory: st
 export function hostVectorManifest(
   name: string,
   entryFileName: string,
-  consumes: readonly string[] = consumedServiceIds,
+  consumes: NonNullable<HostVectorPlugin["consumes"]> = consumedServiceIds,
   provides: readonly string[] = [],
   implemented: readonly string[] = [],
   events?: HostVectorPlugin["events"],
   relay?: HostVectorPlugin["relay"],
+  contracts: Readonly<Record<string, number>> = { [languageContract]: 1 },
 ): Readonly<Record<string, NativeValue>> {
-  const services: Record<string, NativeValue> = { consumes: [...consumes] };
+  const services: Record<string, NativeValue> = { consumes: [...consumes] as NativeValue };
   if (provides.length > 0) {
     services.provides = [...provides];
   }
   const manifest: Record<string, NativeValue> = {
-    api: 1,
+    contracts: Object.fromEntries(Object.entries(contracts).map(([id, revision]) => [id === languageContract ? typescriptContract : id, revision])),
     importName: name,
     language: "typescript",
     entry: entryFileName,

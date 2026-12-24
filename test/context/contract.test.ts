@@ -30,7 +30,7 @@ function loadContract(world: HostWorld): LoadedLibrary {
 }
 
 function providerContext(world: HostWorld): PluginContext {
-  const manifest = { importName: "provider", api: 1, capabilities: { provides: [tally, unpublished] } } as Manifest;
+  const manifest = { importName: "provider", capabilities: { provides: [tally, unpublished] } } as Manifest;
   const plugin = alive(world.host.register(manifest, { activate() {} })).plugin!;
   return alive(world.host.open(plugin));
 }
@@ -96,7 +96,7 @@ describe("a provide of a capability a loaded library publishes a contract for", 
   it("provides nothing once refused, so an activation that declared the capability is quarantined for not providing it", async () => {
     const world = checkingWorld();
     loadContract(world);
-    const manifest = { importName: "partial", api: 1, capabilities: { provides: [tally] } } as Manifest;
+    const manifest = { importName: "partial", capabilities: { provides: [tally] } } as Manifest;
     const entry = {
       activate(context: PluginContext) {
         mismatchOf(() => context.provide(context.capability(tally), implementation("count")));

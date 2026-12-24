@@ -51,7 +51,6 @@ function checkGiven(vector: LayerVector): ConsumeGiven {
 function builtPlugin(plugin: GivenPlugin): BuiltPlugin {
   const manifest = {
     importName: plugin.id,
-    api: 1,
     capabilities: plugin.capabilities,
     ...(plugin.capabilities.provides.length > 0 ? { entry: `${plugin.id}.ts` } : {}),
   };

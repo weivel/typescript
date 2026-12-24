@@ -26,7 +26,7 @@ describe("a host created without the standard", () => {
     const activatedNames: string[] = [];
     const host = Host.create({ edgeSource: EdgeSource.Capabilities, coreLibraryPath });
 
-    const answer = alive(host.register({ importName: "inline", api: 1 }, { activate: (context) => void activatedNames.push(context.manifest.importName) }));
+    const answer = alive(host.register({ importName: "inline" }, { activate: (context) => void activatedNames.push(context.manifest.importName) }));
     const report = await activated(host, [answer.plugin!]);
     await host.destroy();
 

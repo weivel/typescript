@@ -25,6 +25,7 @@ import {
   encodeCapacity,
   encodeCoreOptions,
   encodeManifest,
+  encodeOffers,
   encodePluginOptions,
   encodeQuarantineReason,
   encodeStrings,
@@ -32,6 +33,7 @@ import {
   type CapacityAnswer,
   type CoreOptions,
   type Manifest,
+  type Offers,
   type QuarantineReason,
   type WantOptions,
 } from "./values.js";
@@ -391,12 +393,14 @@ export class Core {
     return this.#callAndDrain(this.#liveCore(), (core, pending) => this.#functions.weivel_advance(core, now, pending));
   }
 
-  supports(manifest: Manifest): CallResult<Support> {
+  /** Whether a plugin of `manifest` can be given what it was built with, compared with `offers`, or with nothing without them. */
+  supports(manifest: Manifest, offers?: Offers): CallResult<Support> {
     const encoded = encodeManifest(manifest);
+    const offered = offers === undefined ? null : encodeOffers(offers);
     return this.#invokeWithAnswer(
       "weivel_supports",
       "weivel_support",
-      (core, answer, pending) => this.#functions.weivel_supports(core, encoded, answer, pending),
+      (core, answer, pending) => this.#functions.weivel_supports(core, encoded, offered, answer, pending),
       readSupport,
       (answer) => this.#functions.weivel_support_release(answer),
     );

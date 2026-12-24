@@ -63,8 +63,8 @@ export async function driveWant(vector: LayerVector, world: DriverWorld): Promis
   const given = checkGiven(vector);
   const id = given.service.id;
   world.register([
-    { manifest: { importName: consumerName, api: 1, services: { consumes: [{ id }] } }, entry: inertEntry },
-    { manifest: { importName: providerName, api: 1, services: { provides: [{ id }] }, entry: `${providerName}.ts` }, entry: inertEntry },
+    { manifest: { importName: consumerName, services: { consumes: [{ id }] } }, entry: inertEntry },
+    { manifest: { importName: providerName, services: { provides: [{ id }] }, entry: `${providerName}.ts` }, entry: inertEntry },
   ]);
   const consumer = world.open(consumerName);
   const provider = world.open(providerName);

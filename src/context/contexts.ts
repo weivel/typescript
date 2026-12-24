@@ -157,6 +157,11 @@ export class PluginContexts {
     };
   }
 
+  /** Answers `plugin` nothing under the service `id` from now on: a get, a settled want and a watch get nothing. */
+  withholdFrom(plugin: bigint, id: string): void {
+    this.#state.withhold(plugin, id);
+  }
+
   /** @implNote The object is in place before the registration is made, since the core settles a waiting want inside that call. */
   #firstOffer(id: string, plugin: bigint, service: unknown): PluginOffers {
     const registrant = this.#registrant(id);

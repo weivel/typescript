@@ -91,10 +91,11 @@ const weivel_service_wants = structOf({ items: koffi.pointer(weivel_service_want
 const weivel_capability_declarations = structOf({ provides: weivel_strings, consumes: weivel_strings });
 const weivel_service_declarations = structOf({ provides: weivel_service_offers, consumes: weivel_service_wants });
 const weivel_event_declarations = structOf({ publishes: weivel_strings, subscribes: weivel_strings });
+const weivel_contract = structOf({ ...sizeField, id: text, revision: "uint32_t" });
+const weivel_contracts = structOf({ items: koffi.pointer(weivel_contract), count: "uint32_t" });
 const weivel_manifest = structOf({
   ...sizeField,
   import_name: text,
-  api: "uint32_t",
   entry: text,
   targets: weivel_strings,
   capabilities: weivel_capability_declarations,
@@ -102,6 +103,7 @@ const weivel_manifest = structOf({
   permissions: weivel_strings,
   identity: text,
   events: weivel_event_declarations,
+  contracts: weivel_contracts,
 });
 const weivel_constraint_entry = structOf({
   ...sizeField,
@@ -114,11 +116,12 @@ const weivel_core_options = structOf({
   ...sizeField,
   initial_event_capacity: "uint32_t",
   minimum_log_level: "uint32_t",
-  api: "uint32_t",
   applications: weivel_strings,
   well_known_services: weivel_strings,
   constraint_vocabulary: weivel_constraint_vocabulary,
 });
+const weivel_offers = structOf({ ...sizeField, contracts: weivel_contracts, complete: "uint32_t" });
+const weivel_shortfall = structOf({ ...sizeField, id: text, built_with: "uint32_t", offered: "uint32_t" });
 const weivel_support = structOf({
   ...sizeField,
   supported: "uint32_t",
@@ -127,6 +130,8 @@ const weivel_support = structOf({
   storage: "void *",
   subject: text,
   has_fix: "uint32_t",
+  shortfalls: koffi.pointer(weivel_shortfall),
+  shortfall_count: "uint32_t",
 });
 const weivel_edge = structOf({ provider: handle, consumer: handle });
 const weivel_cycle = structOf({ members: koffi.pointer(handle), count: "uint32_t" });
@@ -226,10 +231,14 @@ export const coreStructs = {
   weivel_capability_declarations,
   weivel_service_declarations,
   weivel_event_declarations,
+  weivel_contract,
+  weivel_contracts,
   weivel_manifest,
   weivel_constraint_entry,
   weivel_constraint_vocabulary,
   weivel_core_options,
+  weivel_offers,
+  weivel_shortfall,
   weivel_support,
   weivel_edge,
   weivel_cycle,
@@ -277,7 +286,7 @@ const coreSignatures = {
   weivel_event_release: [status, [pointerTo("weivel_event")]],
   weivel_next_deadline: [status, [corePointer, koffi.out(koffi.pointer("int64_t")), pendingEvents]],
   weivel_advance: [status, [corePointer, "int64_t", pendingEvents]],
-  weivel_supports: [status, [corePointer, pointerTo("weivel_manifest"), pointerTo("weivel_support"), pendingEvents]],
+  weivel_supports: [status, [corePointer, pointerTo("weivel_manifest"), pointerTo("weivel_offers"), pointerTo("weivel_support"), pendingEvents]],
   weivel_support_release: [status, [pointerTo("weivel_support")]],
   weivel_register_manifest: [status, [corePointer, pointerTo("weivel_manifest"), handleOut, pendingEvents]],
   weivel_plan_activation: [

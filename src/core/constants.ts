@@ -98,7 +98,7 @@ export type Bound = ValueOf<typeof Bound>;
 export const Axis = {
   None: 0,
   Application: 1,
-  Api: 2,
+  Contract: 3,
 } as const;
 export type Axis = ValueOf<typeof Axis> | number;
 

@@ -30,10 +30,21 @@ export interface ServiceWant {
   readonly constraints?: readonly NamedNumber[];
 }
 
+/** A weivel_contract as a value: a contract by its id, and a revision of it, from 1. */
+export interface Contract {
+  readonly id: string;
+  readonly revision: number;
+}
+
+/** weivel_offers as a value: every contract offered, and whether that is everything a plugin could be given. */
+export interface Offers {
+  readonly contracts: readonly Contract[];
+  readonly complete?: boolean;
+}
+
 /** A weivel_manifest as a value; a field left out takes the header's default. */
 export interface Manifest {
   readonly importName: string;
-  readonly api?: number;
   readonly entry?: string;
   readonly targets?: readonly string[];
   readonly capabilities?: { readonly provides?: readonly string[]; readonly consumes?: readonly string[] };
@@ -41,6 +52,8 @@ export interface Manifest {
   readonly permissions?: readonly string[];
   readonly identity?: string;
   readonly events?: EventDeclarations;
+  /** The contracts it was built with, each at the revision it was built with. */
+  readonly contracts?: readonly Contract[];
 }
 
 /** The topics of the events a plugin publishes and subscribes to, as weivel_event_declarations holds them. */
@@ -59,7 +72,6 @@ export interface ConstraintEntry {
 export interface CoreOptions {
   readonly initialEventCapacity?: number;
   readonly minimumLogLevel?: number;
-  readonly api?: number;
   readonly applications?: readonly string[];
   readonly wellKnownServices?: readonly string[];
   readonly constraintVocabulary?: readonly ConstraintEntry[];
@@ -127,7 +139,6 @@ export function encodeManifest(manifest: Manifest) {
   return {
     size: sizeOf("weivel_manifest"),
     import_name: textForC(manifest.importName),
-    api: manifest.api ?? 0,
     entry: optionalTextForC(manifest.entry),
     targets: encodeStrings(manifest.targets),
     capabilities: {
@@ -141,7 +152,16 @@ export function encodeManifest(manifest: Manifest) {
     permissions: encodeStrings(manifest.permissions),
     identity: optionalTextForC(manifest.identity),
     events: encodeEventDeclarations(manifest.events),
+    contracts: encodeList(manifest.contracts, encodeContract),
   };
+}
+
+function encodeContract(contract: Contract) {
+  return { size: sizeOf("weivel_contract"), id: textForC(contract.id), revision: contract.revision };
+}
+
+export function encodeOffers(offers: Offers) {
+  return { size: sizeOf("weivel_offers"), contracts: encodeList(offers.contracts, encodeContract), complete: offers.complete === true ? 1 : 0 };
 }
 
 export function encodeEventDeclarations(events: EventDeclarations | undefined) {
@@ -162,7 +182,6 @@ export function encodeCoreOptions(options: CoreOptions) {
     size: sizeOf("weivel_core_options"),
     initial_event_capacity: options.initialEventCapacity ?? 0,
     minimum_log_level: options.minimumLogLevel ?? 0,
-    api: options.api ?? 0,
     applications: encodeStrings(options.applications),
     well_known_services: encodeStrings(options.wellKnownServices),
     constraint_vocabulary: encodeList(options.constraintVocabulary, encodeConstraintEntry),

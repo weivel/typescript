@@ -156,16 +156,27 @@ describe("an event of a kind this layer does not know", () => {
 
 describe("answers", () => {
   it("are read back from the core with every refusal's subject", () => {
-    const { core } = createRecordedCore({ options: { api: 1 } });
+    const { core } = createRecordedCore();
 
-    const support = core.supports({ importName: "needs-more", api: 2 });
+    const support = core.supports({ importName: "needs-more", contracts: [{ id: "kit.language", revision: 2 }] }, { contracts: [{ id: "kit.language", revision: 1 }] });
 
     expect(support.status).toBe(Status.Ok);
     expect(support.value).toEqual({
       supported: false,
-      axis: Axis.Api,
+      axis: Axis.Contract,
       refusal: expect.objectContaining({ code: RefusalCode.Incompatible, subject: "needs-more", hasFix: true }),
+      shortfalls: [],
     });
+  });
+
+  it("list what a supported plugin does without", () => {
+    const { core } = createRecordedCore();
+    const manifest = { importName: "wishes", services: { consumes: [{ id: "store" }] }, contracts: [{ id: "store", revision: 3 }] };
+
+    const support = core.supports(manifest, { contracts: [{ id: "store", revision: 2 }] });
+
+    expect(support.value).toMatchObject({ supported: true, shortfalls: [{ id: "store", builtWith: 3, offered: 2 }] });
+    expect(core.supports({ ...manifest, services: { consumes: [{ id: "store", optional: Choice.No }] } }, { contracts: [], complete: true }).value?.supported).toBe(false);
   });
 
   it("plan an activation as the core orders it", () => {

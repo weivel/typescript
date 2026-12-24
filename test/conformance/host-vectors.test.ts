@@ -196,6 +196,10 @@ describe("host/contract/a-capability-no-loaded-library-publishes-is-provided-unc
   it("runs as the vector states", () => judge("host/contract/a-capability-no-loaded-library-publishes-is-provided-unchecked"), hostTestTimeout);
 });
 
+describe("host/contract/an-implementation-lacking-only-an-appended-operation-is-accepted", () => {
+  it("runs as the vector states", () => judge("host/contract/an-implementation-lacking-only-an-appended-operation-is-accepted"), hostTestTimeout);
+});
+
 describe("host/contract/an-implementation-lacking-next-is-refused-at-provide", () => {
   it("runs as the vector states", () => judge("host/contract/an-implementation-lacking-next-is-refused-at-provide"), hostTestTimeout);
 });
@@ -214,6 +218,34 @@ describe("host/contract/an-implementation-offering-more-than-the-contract-is-acc
 
 describe("host/contract/the-first-missing-operation-the-description-lists-is-named", () => {
   it("runs as the vector states", () => judge("host/contract/the-first-missing-operation-the-description-lists-is-named"), hostTestTimeout);
+});
+
+describe("host/supports/a-plugin-built-with-a-contract-nobody-offers-is-refused", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-built-with-a-contract-nobody-offers-is-refused"), hostTestTimeout);
+});
+
+describe("host/supports/a-plugin-built-with-a-later-revision-of-its-language-is-refused", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-built-with-a-later-revision-of-its-language-is-refused"), hostTestTimeout);
+});
+
+describe("host/supports/a-plugin-built-with-the-revisions-offered-activates", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-built-with-the-revisions-offered-activates"), hostTestTimeout);
+});
+
+describe("host/supports/a-plugin-needing-a-later-revision-of-a-scope-service-is-refused", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-needing-a-later-revision-of-a-scope-service-is-refused"), hostTestTimeout);
+});
+
+describe("host/supports/a-plugin-needing-a-later-revision-of-its-further-service-is-refused", () => {
+  it("runs as the vector states", () => judge("host/supports/a-plugin-needing-a-later-revision-of-its-further-service-is-refused"), hostTestTimeout);
+});
+
+describe("host/supports/an-optional-service-at-an-earlier-revision-is-absent", () => {
+  it("runs as the vector states", () => judge("host/supports/an-optional-service-at-an-earlier-revision-is-absent"), hostTestTimeout);
+});
+
+describe("host/supports/an-optional-service-nobody-offers-is-absent", () => {
+  it("runs as the vector states", () => judge("host/supports/an-optional-service-nobody-offers-is-absent"), hostTestTimeout);
 });
 
 describe("host/events/a-full-queue-drops-its-oldest-and-the-next-event-counts-them", () => {

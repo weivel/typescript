@@ -13,10 +13,18 @@ import {
 } from "./memory.js";
 import type { Refusal } from "./values.js";
 
+/** What a supported plugin does without: a contract it only wishes for, offered at an earlier revision or, `offered` 0, not at all. */
+export interface Shortfall {
+  readonly id: string;
+  readonly builtWith: number;
+  readonly offered: number;
+}
+
 export interface Support {
   readonly supported: boolean;
   readonly axis: Axis;
   readonly refusal: Refusal;
+  readonly shortfalls: readonly Shortfall[];
 }
 
 export interface ActivationEdge {
@@ -78,6 +86,11 @@ export function readSupport(answer: object): Support {
     supported: support.supported === 1,
     axis: support.axis as Axis,
     refusal: readRefusal(support.refusal as DecodedRefusal, support.subject, support.has_fix),
+    shortfalls: readGrowingElements(support.shortfalls as NativePointer, support.shortfall_count as number, "weivel_shortfall").map((shortfall) => ({
+      id: shortfall.id as string,
+      builtWith: shortfall.built_with as number,
+      offered: shortfall.offered as number,
+    })),
   };
 }
 

@@ -1,10 +1,12 @@
 import { lstatSync, readFileSync } from "node:fs";
-import type { Logger } from "../context/index.js";
-import type { Refusal } from "../core/index.js";
+import { typescriptContract, typescriptContractRevision, type Logger } from "../context/index.js";
+import type { Contract, Manifest, Refusal } from "../core/index.js";
 import { messageOf } from "../host/activation-failure.js";
+import { readDescription } from "../host/description/reader.js";
 import type { ActivationOutcome, Host, LoadedLibrary, Plugin, PluginAction } from "../host/index.js";
 import { entryOnDisk, HostPluginState, type Standard } from "../standard/index.js";
 import { alive } from "./alive.js";
+import { offersOf, refusedForItsContracts } from "./compatibility.js";
 import type { PluginEvents, RunEvents } from "./events.js";
 import { isSet, type HostOutcome, type PlannedPlugin } from "./model.js";
 import { textForC } from "./provider.js";
@@ -13,6 +15,7 @@ import { PluginScopes, type OpenedScope } from "./scopes.js";
 interface RunPlugin {
   readonly planned: PlannedPlugin;
   readonly handle: bigint;
+  readonly manifest: Manifest;
   readonly entry: Plugin;
   /** Its scope, once opened. */
   scope?: OpenedScope;
@@ -49,6 +52,8 @@ export class PluginRun {
   readonly #scopes: PluginScopes;
   readonly #registered: RunPlugin[] = [];
   readonly #outcomes = new Map<string, HostOutcome>();
+  /** What every plugin is offered: the language's own contract, the events' and each loaded library's services. */
+  #offered: readonly Contract[] = [];
 
   constructor(host: Host, standard: Standard, entryExport: string, log: Logger) {
     this.#host = host;
@@ -58,9 +63,15 @@ export class PluginRun {
     this.#scopes = new PluginScopes(host, standard.serviceIds, log);
   }
 
-  /** Asks each plugin's scope of the first of the run's `libraries` that serves `weivel.scope`. */
+  /** Asks each plugin's scope of the first of the run's `libraries` that serves `weivel.scope`, and offers their services. */
   askScopesOf(libraries: readonly LoadedLibrary[]): void {
     this.#scopes.askOf(libraries);
+    const { host, scope, events } = this.#standard.serviceIds;
+    this.#offered = [
+      { id: typescriptContract, revision: typescriptContractRevision },
+      { id: events, revision: readDescription(this.#standard.eventsDescription()).revision },
+      ...offersOf(libraries, [host, scope, events]),
+    ];
   }
 
   /** Activates one plugin of the plan, offering it its events from `events`, and answers what became of it. */
@@ -81,16 +92,25 @@ export class PluginRun {
       return { manifest: planned.manifest, state: HostPluginState.Refused, detail: detailOf(scope.refused) };
     }
     plugin.scope = scope;
-    const refusedEvents = this.#openEvents(plugin, events);
-    if (refusedEvents !== undefined) {
+    const refused = this.#refusedContracts(plugin, scope) ?? this.#openEvents(plugin, events);
+    if (refused !== undefined) {
       this.#releaseScope(plugin);
-      return { manifest: planned.manifest, state: HostPluginState.Refused, detail: detailOf(refusedEvents) };
+      return { manifest: planned.manifest, state: HostPluginState.Refused, detail: detailOf(refused) };
     }
     const outcome = await this.#activateRegistered(plugin);
     if (outcome.state !== HostPluginState.Activated) {
       this.#closeEvents(plugin);
     }
     return outcome;
+  }
+
+  /** Why the plugin cannot be given what it was built with, or undefined. */
+  #refusedContracts(plugin: RunPlugin, scope: OpenedScope): string | undefined {
+    try {
+      return refusedForItsContracts(this.#host, plugin.handle, plugin.manifest, [...this.#offered, ...scope.offers], this.#log);
+    } catch (error) {
+      return `what it was built with could not be compared: ${messageOf(error)}`;
+    }
   }
 
   /** Offers the plugin its own events when it declares any; answers why they could not be, or undefined. */
@@ -137,7 +157,7 @@ export class PluginRun {
     if (answer.plugin === undefined) {
       return { detail: answer.refusal.detail ?? `the core refused to register it, code ${answer.refusal.code}` };
     }
-    const plugin = { planned, handle: answer.plugin, entry };
+    const plugin = { planned, handle: answer.plugin, manifest: loaded.value, entry };
     this.#registered.push(plugin);
     return { plugin };
   }

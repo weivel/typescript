@@ -14,7 +14,7 @@ const echoFunctions = [
 
 /** The echo library's declaration as the standard reads it. */
 function declaration(functions: readonly Record<string, unknown>[] = echoFunctions): LibraryDeclaration {
-  const json = JSON.stringify({ importName: "echo", version: "0.1.0", release: "echo_release", services: [{ id: "echo", functions }] });
+  const json = JSON.stringify({ importName: "echo", version: "0.1.0", release: "echo_release", services: [{ id: "echo", revision: 1, functions }] });
   const read = realStandard().readLibrary(json);
   if (read.value === undefined) {
     throw new Error(`the standard refused the echo declaration: ${read.refusal?.detail}`);
@@ -132,7 +132,7 @@ describe("a C library loaded as host services", () => {
   it("refuses a declaration built with a kind other than bytes or definition, binding and registering nothing", () => {
     const world = createHostWorld();
     const read = declaration();
-    const retired = { ...read, services: [{ id: "echo", functions: [{ name: "echo", symbol: "echo_echo", kind: 1, context: 0 }] }] };
+    const retired = { ...read, services: [{ id: "echo", revision: 1, functions: [{ name: "echo", symbol: "echo_echo", kind: 1, context: 0 }] }] };
 
     expect(() => alive(world.host.loadLibrary(retired, echoLibraryPath))).toThrow(/function echo is of kind 1; this layer binds the bytes and definition kinds alone/);
     expect(read.services[0]!.functions[0]!.kind).toBe(FunctionKind.Bytes);

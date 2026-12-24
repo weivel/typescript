@@ -67,11 +67,11 @@ describe("registration", () => {
       },
     };
 
-    const answer = alive(world.host.register({ importName: "inline", api: 1 }, entry));
+    const answer = alive(world.host.register({ importName: "inline" }, entry));
     const report = await activated(world.host, [answer.plugin!]);
 
     expect(answer.refusal).toBeUndefined();
-    expect(world.host.plugin(answer.plugin!)).toEqual({ plugin: answer.plugin, manifest: { importName: "inline", api: 1 }, entry });
+    expect(world.host.plugin(answer.plugin!)).toEqual({ plugin: answer.plugin, manifest: { importName: "inline" }, entry });
     expect(hostInternals(world.host).core.ledgerEntry(answer.plugin!).value?.importName).toBe("inline");
     expect(report.outcomes.map((outcome) => outcome.state)).toEqual(["active"]);
     expect(probe().activated).toEqual(["inline"]);
@@ -79,9 +79,9 @@ describe("registration", () => {
 
   it("answers the core's refusal to register a plugin as data", () => {
     const world = createHostWorld();
-    alive(world.host.register({ importName: "alpha", api: 1 }, { activate() {} }));
+    alive(world.host.register({ importName: "alpha" }, { activate() {} }));
 
-    const answer = alive(world.host.register({ importName: "alpha", api: 1 }, { activate() {} }));
+    const answer = alive(world.host.register({ importName: "alpha" }, { activate() {} }));
 
     expect(answer.plugin).toBeUndefined();
     expect(answer.refusal?.code).toBe(RefusalCode.NameTaken);

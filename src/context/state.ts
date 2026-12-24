@@ -36,11 +36,6 @@ export interface Offered {
   readonly offeredTo?: ReadonlyMap<bigint, unknown>;
 }
 
-/** What `plugin` reaches through an offered registration: its own object, where the host offers one per plugin. */
-export function objectFor(offered: Offered, plugin: bigint): unknown {
-  return offered.offeredTo === undefined ? offered.object : offered.offeredTo.get(plugin);
-}
-
 /** A contract a loaded library publishes for a capability, read from its description. */
 export interface PublishedContract {
   /** The operations an implementation of it offers. */
@@ -100,6 +95,8 @@ export class ContextState {
   readonly awaitingReleases = new HandleTable<AwaitingReleases>();
   /** Each capability a loaded library publishes a contract for, by capability. */
   readonly contracts = new Map<string, PublishedContract>();
+  /** The service ids withheld from a plugin, by plugin. */
+  readonly #withheld = new Map<bigint, Set<string>>();
   /** Each revoked holding the core keeps until its holder releases it: the registrations, by holder. */
   readonly #revokedHoldings = new Map<bigint, Set<bigint>>();
   readonly plugins = new Map<bigint, PluginState>();
@@ -202,11 +199,29 @@ export class ContextState {
     }
   }
 
+  /** Answers `plugin` nothing under the service `id` from now on, whoever registers it. */
+  withhold(plugin: bigint, id: string): void {
+    const ids = this.#withheld.get(plugin) ?? new Set();
+    ids.add(id);
+    this.#withheld.set(plugin, ids);
+  }
+
+  /**
+   * What `plugin` reaches through an offered service: its own object, where the host offers one per plugin, and nothing
+   * under an id withheld from it.
+   */
+  objectFor(offered: Offered, plugin: bigint): unknown {
+    if (this.#withheld.get(plugin)?.has(offered.id) === true) {
+      return undefined;
+    }
+    return offered.offeredTo === undefined ? offered.object : offered.offeredTo.get(plugin);
+  }
+
   hold(plugin: bigint, implementation: bigint, reach: ReachKind, offered: Offered): void {
     this.holdings.hold(plugin, implementation, {
       reach,
       id: offered.id,
-      implementation: objectFor(offered, plugin),
+      implementation: this.objectFor(offered, plugin),
       awaitsReleases: offered.awaitsReleases === true,
     });
   }

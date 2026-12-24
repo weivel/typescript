@@ -59,7 +59,7 @@ describe("a text with an embedded NUL", () => {
     const errors: unknown[] = [];
     const world = createHostWorld({}, { onListenerError: (error) => void errors.push(error) });
 
-    expect(() => world.host.register({ importName: "al\u0000pha", api: 1 }, inert)).toThrow(EmbeddedNulError);
+    expect(() => world.host.register({ importName: "al\u0000pha" }, inert)).toThrow(EmbeddedNulError);
     expect(() => world.host.registerHostService({ id: "echo\u0000x" }, {})).toThrow(EmbeddedNulError);
     expect(alive(world.host.ledger()).rows).toEqual([]);
     expect(errors).toEqual([]);
@@ -68,7 +68,7 @@ describe("a text with an embedded NUL", () => {
   it("is written out in the host's own reason when a plugin's activate threw one", async () => {
     const world = createHostWorld();
     const plugin = alive(
-      world.host.register({ importName: "thrower", api: 1 }, {
+      world.host.register({ importName: "thrower" }, {
         activate: () => {
           throw new Error("cut\u0000short");
         },

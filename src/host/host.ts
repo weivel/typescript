@@ -9,6 +9,8 @@ import {
   type CoreEvent,
   type LedgerSnapshot,
   type Manifest,
+  type Offers,
+  type Support,
   type QuarantineReason,
   type ReachRefusedEvent,
   type Refusal,
@@ -266,6 +268,37 @@ export class Host {
       throw failureOf("weivel_ledger", ledger);
     }
     return ledger.value;
+  }
+
+  /**
+   * Whether a plugin of `manifest` can be given what it was built with, compared with `offers`: a host asks for every
+   * plugin before it activates it, and withholds the answer's shortfalls from it.
+   *
+   * @throws RefusalError for offers the core calls malformed; Error when the core answers another status, out of memory
+   * among them.
+   */
+  supports(manifest: Manifest, offers: Offers): Support | HostDestroyed {
+    if (this.#destroyed) {
+      return hostDestroyed;
+    }
+    const support = this.#core.supports(manifest, offers);
+    if (support.value === undefined) {
+      throw failureOf("weivel_supports", support);
+    }
+    return support.value;
+  }
+
+  /**
+   * Withholds the service `id` from one registered plugin, as from one built with a later revision than is offered: it is
+   * answered nothing under that id from now on, as if nobody offered it, while every other plugin reaches it.
+   *
+   * @throws Error for a plugin the host never registered or has forgotten.
+   */
+  withholdFromPlugin(plugin: bigint, id: string): void {
+    if (!this.#destroyed) {
+      this.#record(plugin);
+      this.#contexts.withholdFrom(plugin, id);
+    }
   }
 
   /** The plugin the host registered under `plugin`, or undefined once it is forgotten or for a handle never known. */
