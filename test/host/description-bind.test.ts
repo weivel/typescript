@@ -6,7 +6,7 @@ import { bindDescribed, type BoundDefinition } from "../../src/host/description/
 import { HandleHoldings } from "../../src/host/description/handles.ts";
 import { DescribedKind, DescribedRole } from "../../src/host/description/layout.ts";
 import { readDescription, type Description } from "../../src/host/description/reader.ts";
-import { describedLibraryPath } from "./world.ts";
+import { describedDescription, describedLibraryPath } from "./world.ts";
 
 type Mutable<Value> = { -readonly [Key in keyof Value]: Value[Key] extends object ? Mutable<Value[Key]> : Value[Key] };
 
@@ -26,14 +26,10 @@ interface Mirror {
 
 /** The first service of the standard's described library: its struct and a mutable copy of its description. */
 function mirror(): Mirror {
-  const declared = JSON.parse(readFileSync(join(fixtureDirectory, "library.json"), "utf8")) as {
-    services: { description: string; functions: { symbol: string }[] }[];
-  };
-  const service = declared.services[0]!;
   const binary = koffi.load(describedLibraryPath);
   binaries.push(binary);
-  const pointer = (binary.func(service.functions[0]!.symbol, "void *", []) as () => object)();
-  const description = readDescription((binary.func(service.description, "void *", []) as () => object)());
+  const pointer = (binary.func("described_mirror_definition", "void *", []) as () => object)();
+  const description = readDescription(describedDescription("described-mirror"));
   return { pointer, description: structuredClone(description) as Mutable<Description> };
 }
 

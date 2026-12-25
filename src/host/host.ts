@@ -27,12 +27,11 @@ import {
 } from "../context/index.js";
 import { HandleTable } from "../handles/index.js";
 import type { LibraryDeclaration } from "../standard/answers.js";
-import { FunctionKind } from "../standard/constants.js";
 import { CoreTimer } from "../timer/index.js";
 import { activationFailureOf, type ActivationFailure } from "./activation-failure.js";
 import { writeCoreLog } from "./core-log.js";
 import { frozenCopyOf } from "./frozen-copy.js";
-import { bindLibrary, type BoundLibrary } from "./libraries.js";
+import { bindLibrary, isDefinition, type BoundLibrary } from "./libraries.js";
 import {
   hostDestroyed,
   type ActivationOutcome,
@@ -60,39 +59,38 @@ interface PluginRecord {
   context: PluginContext | undefined;
 }
 
-const boundKinds: readonly number[] = [FunctionKind.Bytes, FunctionKind.Definition];
+/** Every contract a library's text is held to: its definitions', the published ones and those made at run time. */
+function describedContracts(declaration: LibraryDeclaration): { readonly id: string; readonly revision: number }[] {
+  return [
+    ...declaration.services.filter(isDefinition),
+    ...(declaration.contracts ?? []).map(({ capability, revision }) => ({ id: capability, revision })),
+    ...(declaration.madeAtRunTime ?? []),
+  ];
+}
 
 /**
- * Refuses, as the caller's mistake, a declaration the standard's reader would refuse: one of neither a service nor a
- * contract, a kind of neither bytes nor definition, a definition beside another function or with context facts, or
- * bytes functions with no release, or a service or contract of no revision.
+ * Refuses, as the caller's mistake, a declaration the standard's reader would refuse: one that lists nothing, one of
+ * definitions or contracts naming no text or of neither naming one, bytes functions with no release, or a service or
+ * contract of no revision.
  */
 function refuseMisdeclared(declaration: LibraryDeclaration): void {
-  if (declaration.services.length === 0 && (declaration.contracts ?? []).length === 0) {
-    throw new Error(`${declaration.importName} declares neither a service nor a contract.`);
+  const { importName, services, describedBy } = declaration;
+  const described = describedContracts(declaration);
+  if (services.length === 0 && described.length === 0) {
+    throw new Error(`${importName} declares neither a service nor a contract.`);
   }
-  const unrevised = [...declaration.services.map(({ id, revision }) => ({ id, revision })), ...(declaration.contracts ?? []).map(({ capability, revision }) => ({ id: capability, revision }))].find(({ revision }) => !(revision >= 1));
+  const unrevised = [...services, ...described].find(({ revision }) => !(revision >= 1));
   if (unrevised !== undefined) {
-    throw new Error(`${declaration.importName} declares ${unrevised.id} at no revision.`);
+    throw new Error(`${importName} declares ${unrevised.id} at no revision.`);
   }
-  for (const service of declaration.services) {
-    const unbound = service.functions.find((declared) => !boundKinds.includes(declared.kind));
-    if (unbound !== undefined) {
-      throw new Error(`${declaration.importName}'s function ${unbound.name} is of kind ${unbound.kind}; this layer binds the bytes and definition kinds alone.`);
-    }
-    const definition = service.functions.find((declared) => declared.kind === FunctionKind.Definition);
-    if (definition !== undefined && service.functions.length > 1) {
-      throw new Error(`${declaration.importName}'s service ${service.id} declares the definition ${definition.name} beside another function.`);
-    }
-    if (definition !== undefined && definition.context !== 0) {
-      throw new Error(`${declaration.importName}'s definition ${definition.name} reads context facts, which a definition carries in its own struct.`);
-    }
-    if (definition === undefined && service.functions.length > 0 && declaration.release === null) {
-      throw new Error(`${declaration.importName} declares bytes functions and no release.`);
-    }
-    if (service.description !== undefined && (definition === undefined || service.description === "")) {
-      throw new Error(`${declaration.importName}'s service ${service.id} declares a description, which only a definition's service declares, by a symbol.`);
-    }
+  if (described.length > 0 && describedBy === undefined) {
+    throw new Error(`${importName} declares ${described[0]!.id} and names no text that describes it.`);
+  }
+  if (described.length === 0 && describedBy !== undefined) {
+    throw new Error(`${importName} names the text ${describedBy} and declares nothing it could describe.`);
+  }
+  if (declaration.release === null && services.some((service) => !isDefinition(service))) {
+    throw new Error(`${importName} declares bytes functions and no release.`);
   }
 }
 
@@ -135,7 +133,7 @@ function succeeded(call: string, result: { status: Status; events: readonly Core
 }
 
 /**
- * Registers, activates, releases and forgets plugins on one core, and offers the host's own services and C libraries
+ * Registers, activates, releases and forgets plugins on one core, and offers the host's own services and libraries
  * to them. Every decision is the core's; the host carries its answers out. It never needs the standard: reading
  * manifests, discovering plugins on disk and reading library declarations are the standard module's, which feeds
  * `register` and `loadLibrary`.
@@ -159,9 +157,9 @@ export class Host {
   /** Every plugin the host opened and has not released, in the order it opened them. */
   readonly #opened: PluginRecord[] = [];
   readonly #libraryUnloads = new Set<() => void>();
-  /** Every C library binary still open, closed once the core is destroyed whatever still holds it. */
+  /** Every library binary still open, closed once the core is destroyed whatever still holds it. */
   readonly #openBinaries = new Set<BoundLibrary>();
-  /** The import name of the live C library that declares each id. */
+  /** The import name of the live library that declares each id. */
   readonly #libraryIds = new Map<string, string>();
   /** Every release under way, so a destroy waits for each, one begun before it included. */
   readonly #releases = new Set<Promise<void>>();
@@ -327,7 +325,7 @@ export class Host {
   /**
    * Registers a service the host itself supplies under WEIVEL_HOST; the answer unregisters it.
    *
-   * @throws Error for an id a live C library declares, since a registration under the host replaces one; RefusalError
+   * @throws Error for an id a live library declares, since a registration under the host replaces one; RefusalError
    * when the core refuses it; EmbeddedNulError for an id that holds a NUL.
    */
   registerHostService<Service>(type: ServiceType<Service>, service: Service, options: RegisterOptions = {}): (() => void) | HostDestroyed {
@@ -346,7 +344,7 @@ export class Host {
    * decides reach as for any host service: every plugin offered an id shares one registration under WEIVEL_HOST, and
    * each plugin that reaches it gets the object offered to it, a plugin offered nothing under that id nothing.
    *
-   * @throws Error for a plugin the host never registered or has forgotten, an id a live C library declares or the
+   * @throws Error for a plugin the host never registered or has forgotten, an id a live library declares or the
    * host registered for every plugin, or one already offered to that plugin; RefusalError when the core refuses the
    * registration; EmbeddedNulError for an id that holds a NUL.
    */
@@ -367,7 +365,7 @@ export class Host {
   #refuseLibraryId(id: string): void {
     const library = this.#libraryIds.get(id);
     if (library !== undefined) {
-      throw new Error(`The C library ${library} declares ${id}, so the host may not register it under the host as well.`);
+      throw new Error(`The library ${library} declares ${id}, so the host may not register it under the host as well.`);
     }
   }
 
@@ -394,12 +392,12 @@ export class Host {
   }
 
   /**
-   * Binds each bytes function of a C library's declaration, read by the standard or built by the caller, calls each
-   * definition's symbol once, and registers each declared service under WEIVEL_HOST: a service of bytes functions as
-   * an object with one function per declared function, a definition that declares a description as the object its
-   * description binds (`BoundDefinition`), once the host's `descriptionCheck` has passed it, and any other definition
-   * as a LibraryDefinition carrying the very address its symbol answered, each definition registered awaiting
-   * releases. Each contract the declaration publishes is published to the plugins' contexts until the unload, so a
+   * Loads a library from its declaration, read by the standard or built by the caller, and registers each declared
+   * service under WEIVEL_HOST: a service of bytes functions as an object with one function per declared function, and
+   * a definition as the object its description binds (`BoundDefinition`), registered awaiting releases. What its
+   * definitions and contracts are stands in the text the library carries: the host's `contractsReader` reads it, holds
+   * the declaration to it, and holds what each definition's function answered to it, before anything is bound.
+   * Each contract the declaration publishes is published to the plugins' contexts until the unload, so a
    * plugin's provide of its capability is checked against its description.
    *
    * An id `options.withheld` names, and one of a service declared `hostOnly`, is bound as any other and registered for no plugin, so only the caller reaches it,
@@ -408,14 +406,13 @@ export class Host {
    * Unloading unregisters every service at once and refuses every later bytes call; the binary is closed once every
    * definition service has had every holding of it released, or once the host is destroyed.
    *
-   * @throws Error when a declaration the caller built declares neither a service nor a contract, names a kind other
-   * than bytes or definition, sets a definition beside another function or gives one context facts, or names bytes
-   * functions and no release; an id is declared twice or is already registered, by another live library, a plugin or
-   * the host itself; the library file is missing or lacks a symbol its declaration names; a definition answers NULL or
-   * a struct smaller than `2 * sizeof(void *)`; a description is declared beside no definition, to a host given no
-   * `descriptionCheck`, answers NULL, is refused by the check or disagrees with this platform's layout; or a contract
+   * @throws Error when a declaration the caller built lists nothing, names no text for what one describes or a text for
+   * nothing, or names bytes functions and no release; an id is declared twice or is already registered, by another live
+   * library, a plugin or the host itself; the library file is missing or lacks a symbol its declaration or its text
+   * names; it carries a text and the host was given no `contractsReader`, or the reader refuses the text, what the
+   * declaration says beside it or a definition; a description disagrees with this platform's layout; or a contract
    * is published for a capability another live library publishes one for: each the caller's mistake, reported to no
-   * sink, the binary closed again. OutOfMemoryError when the description check answers OUT_OF_MEMORY, the binary closed
+   * sink, the binary closed again. OutOfMemoryError when the reader answers OUT_OF_MEMORY, the binary closed
    * again. RefusalError when the core refuses one of its registrations, the load then undone as an unload.
    */
   loadLibrary(declaration: LibraryDeclaration, libraryPath: string, options: LoadLibraryOptions = {}): LoadedLibrary | HostDestroyed {
@@ -425,10 +422,10 @@ export class Host {
     refuseMisdeclared(declaration);
     const withheld = new Set([...(options.withheld ?? []), ...declaration.services.filter(({ hostOnly }) => hostOnly).map(({ id }) => id)]);
     this.#refuseHeldIds(declaration, withheld);
-    const bound = bindLibrary(libraryPath, declaration, () => this.#openBinaries.delete(bound), this.#options.descriptionCheck, this.#options.blockingCalls);
+    const bound = bindLibrary(libraryPath, declaration, () => this.#openBinaries.delete(bound), this.#options.contractsReader, this.#options.blockingCalls);
     this.#openBinaries.add(bound);
     const unregisters: (() => void)[] = [];
-    const ids = [...bound.services.keys(), ...bound.definitions.keys()].filter((id) => !withheld.has(id));
+    const ids = [...bound.services.keys(), ...bound.described.keys()].filter((id) => !withheld.has(id));
     const unload = (): void => {
       if (!this.#libraryUnloads.delete(unload)) {
         return;
@@ -448,7 +445,7 @@ export class Host {
       unload();
       throw error;
     }
-    return { declaration, services: bound.services, definitions: bound.definitions, described: bound.described, contracts: bound.contracts, unload };
+    return { declaration, services: bound.services, described: bound.described, contracts: bound.contracts, unload };
   }
 
   #registerLibraryServices(bound: BoundLibrary, unregisters: (() => void)[], withheld: ReadonlySet<string>): void {
@@ -457,13 +454,13 @@ export class Host {
         unregisters.push(this.#registerHostService({ id }, service, {}));
       }
     }
-    for (const [id, definition] of bound.definitions) {
+    for (const [id, definition] of bound.described) {
       if (withheld.has(id)) {
         continue;
       }
       bound.awaitRelease(id);
       try {
-        unregisters.push(this.#registerHostService({ id }, bound.described.get(id) ?? definition, {}, () => bound.released(id)));
+        unregisters.push(this.#registerHostService({ id }, definition, {}, () => bound.released(id)));
       } catch (error) {
         bound.released(id);
         throw error;
@@ -479,11 +476,11 @@ export class Host {
     const declared = new Set<string>();
     for (const { id } of declaration.services) {
       if (declared.has(id)) {
-        throw new Error(`The C library ${declaration.importName} declares ${id} twice.`);
+        throw new Error(`The library ${declaration.importName} declares ${id} twice.`);
       }
       declared.add(id);
       if (!withheld.has(id) && this.#contexts.registers(id)) {
-        throw new Error(`${id} is already registered, so the C library ${declaration.importName} may not register it under the host.`);
+        throw new Error(`${id} is already registered, so the library ${declaration.importName} may not register it under the host.`);
       }
     }
   }
@@ -820,7 +817,7 @@ export class Host {
 
   /**
    * Releases every plugin the host opened and has not released, the last opened first and one whose activate is in
-   * flight included, lets every event and step those releases left run, unloads every C library, stops the timer and
+   * flight included, lets every event and step those releases left run, unloads every library, stops the timer and
    * destroys the core. Inside a dispatch it waits as a step behind what is already queued. A release already under
    * way is waited for, however long its deactivate takes. Every other call is quiet from the moment this is called,
    * and a later call answers the first one's promise, which never rejects: what fails goes to the error sink.

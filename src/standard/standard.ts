@@ -30,6 +30,7 @@ import {
   type StandardFunctions,
   type StandardStructName,
 } from "./declarations.js";
+import { StandardContracts } from "./contracts.js";
 import { EventBus, type EventBusOptions } from "./event-bus.js";
 import { copyManifestView } from "./manifest.js";
 
@@ -230,7 +231,7 @@ export class Standard {
     return compared.value ?? { status: compared.status, value: undefined, refusal: compared.refusal };
   }
 
-  /** Reads a C library's declaration, which the host binds. */
+  /** Reads a library's declaration, which the host binds. */
   readLibrary(json: string): StandardAnswer<LibraryDeclaration> {
     const document = utf8(json);
     return this.#withStructAndRefusal("weivel_standard_library", "weivel_standard_library_release", (library, refusal) => {
@@ -293,22 +294,25 @@ export class Standard {
   }
 
   /**
-   * Checks a description a library answered, as weivel_standard_description_check does, before anything reads it,
-   * and then, given the definition a service's symbol answered, that the description answers it, as
-   * weivel_standard_description_answers does; a host is handed this as its `descriptionCheck`.
-   *
-   * @param definition null for a contract's description, which answers no definition.
+   * Reads a text of contracts, as weivel_standard_read_contracts does, copying what it keeps of it; its caller
+   * releases what it answers. A host takes a Standard as its `contractsReader`.
    */
-  checkDescription(description: object, definition: object | null): StandardAnswer<undefined> {
-    return this.#withRefusal((refusal) => ({ status: this.#checkAndCompare(description, definition, refusal), value: undefined }));
+  readContracts(text: Uint8Array): StandardAnswer<StandardContracts> {
+    const made: (object | null)[] = [null];
+    return this.#withRefusal((refusal) => {
+      const status = this.#functions.weivel_standard_read_contracts(text, text.length, made, refusal) as Status;
+      const set = made[0] ?? undefined;
+      return { status, value: set === undefined ? undefined : new StandardContracts(this.#functions, (call) => this.#refusing(call), set) };
+    });
   }
 
-  #checkAndCompare(description: object, definition: object | null, refusal: object): Status {
-    const checked = this.#functions.weivel_standard_description_check(description, refusal) as Status;
-    if (checked !== Status.Ok || definition === null) {
-      return checked;
-    }
-    return this.#functions.weivel_standard_description_answers(description, definition, refusal) as Status;
+  /** Checks one description that no text holds, as one carried beside a definition made at run time. */
+  checkDescription(description: object): StandardAnswer<undefined> {
+    return this.#refusing((refusal) => this.#functions.weivel_standard_description_check(description, refusal) as Status);
+  }
+
+  #refusing(call: (refusal: object) => Status): StandardAnswer<undefined> {
+    return this.#withRefusal((refusal) => ({ status: call(refusal), value: undefined }));
   }
 
   /** Makes an event bus of the standard's. @throws EventBusError for a capacity the bus refuses. */

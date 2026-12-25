@@ -3,7 +3,7 @@
 How this package reads the core's `docs/contract/program.md`, and how to run the host program. The code is in
 [src/program/](../source/src/program/README.md).
 
-`program` runs any C library serving the standard's `weivel.host` (`weivel/host.h`): `runHost(options)` answers a
+`program` runs any library serving the standard's `weivel.host` (`weivel/host.h`): `runHost(options)` answers a
 promise of the exit code, and `node dist/program/bin.js <host library> <arguments...>` (the package's `weivel-host`)
 is the same run from a command line, SIGINT and SIGTERM, or SIGINT and SIGBREAK on Windows, its stop request.
 `startHost(options)` is the same run hosted by a process that goes on doing its own work: it answers a `RunningHost`
@@ -17,11 +17,10 @@ run or calls the named action in an ACTION run and tells `finished`, releases ev
 forgets its events, destroys the event bus, and calls `stop` last, exiting with its code. It withholds `weivel.host`,
 `weivel.scope` and `weivel.events` of every library it loads from every plugin, and a withheld id is not the
 library's, so the program may offer it. Before the first activation it opens each plugin's scope from the first loaded
-library serving a described `weivel.scope`, the host library first, and offers that plugin alone each definition the
+library serving `weivel.scope`, the host library first, and offers that plugin alone each definition the
 scope answers under the standard's ids (`weivel.config`, `weivel.secrets`, `weivel.paths`, `weivel.log`), bound by its
 description, and then each further service the scope lists, when its provider wrote the list, under that service's own
-id, bound through the description beside it once `weivel_standard_description_check` alone passed it (a definition
-made for one plugin has no `answered_by` to call); with no such library it offers nothing, and a refused scope tells
+id, bound through the description beside it once `weivel_standard_description_check` passed it; with no such library it offers nothing, and a refused scope tells
 the plugin as `refused`, never activated. It reads the clock and passes it in; every other decision is the library's.
 A plugin that cannot be registered, its manifest unreadable or refused, is told as `refused` with why; an activation
 that throws, as `failed` with the reason its quarantine carries. Once `start` answered OK, whatever ends the run

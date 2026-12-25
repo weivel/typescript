@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { Status } from "../../src/core/index.ts";
-import { ContextFact, FunctionKind, IdentityKind, StandardRefusalCode } from "../../src/standard/index.ts";
+import { ContextFact, IdentityKind, StandardRefusalCode } from "../../src/standard/index.ts";
 import { directoryWith, realStandard } from "../real-standard.ts";
 
 const standard = realStandard();
@@ -146,12 +146,12 @@ describe("a library declaration", () => {
         version: "0.1.0",
         release: "echo_release",
         services: [
-          { id: "echo", revision: 1, functions: [{ name: "repeat", symbol: "echo_repeat", kind: FunctionKind.Bytes, context: 0 }] },
+          { id: "echo", revision: 1, functions: [{ name: "repeat", symbol: "echo_repeat", context: 0 }] },
           {
             id: "echo-twice",
             revision: 1,
             functions: [
-              { name: "twice", symbol: "echo_twice", kind: FunctionKind.Bytes, context: ContextFact.Home | ContextFact.Arguments },
+              { name: "twice", symbol: "echo_twice", context: ContextFact.Home | ContextFact.Arguments },
             ],
           },
         ],
@@ -162,11 +162,11 @@ describe("a library declaration", () => {
 
   it("is read with the contracts it publishes, in their order", () => {
     const contracts = [
-      { capability: "echo.shouting", revision: 1, description: "echo_shouting_description" },
-      { capability: "echo.whispering", revision: 1, description: "echo_whispering_description" },
+      { capability: "echo.shouting", revision: 1 },
+      { capability: "echo.whispering", revision: 1 },
     ];
 
-    expect(standard.readLibrary(JSON.stringify({ ...declaration, contracts })).value?.contracts).toEqual(contracts);
+    expect(standard.readLibrary(JSON.stringify({ ...declaration, contracts, describedBy: "echo_contracts" })).value?.contracts).toEqual(contracts);
   });
 
   it("is refused at the field the standard names", () => {
@@ -194,10 +194,10 @@ describe("a library declaration", () => {
 
     const read = standard.readLibrary(JSON.stringify({ ...declaration, services: [{ id: "echo", revision: 1, functions: three }] }));
 
-    expect(read.value?.services[0]?.functions.map((declared) => [declared.name, declared.symbol, declared.kind])).toEqual([
-      ["first", "echo_first", FunctionKind.Bytes],
-      ["second", "echo_second", FunctionKind.Bytes],
-      ["third", "echo_third", FunctionKind.Bytes],
+    expect(read.value?.services[0]?.functions.map((declared) => [declared.name, declared.symbol])).toEqual([
+      ["first", "echo_first"],
+      ["second", "echo_second"],
+      ["third", "echo_third"],
     ]);
   });
 });

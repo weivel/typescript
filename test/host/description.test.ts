@@ -3,7 +3,7 @@ import { join } from "node:path";
 import koffi from "koffi";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EmbeddedNulError, Status } from "../../src/core/index.ts";
-import { RefusalError } from "../../src/context/index.ts";
+import type { RevokedPluginEvent } from "../../src/context/index.ts";
 import {
   boundDefinitionOf,
   DescribedCallError,
@@ -11,7 +11,9 @@ import {
   none,
   OutOfMemoryError,
   type BoundDefinition,
+  type ContractsReader,
   type DescribedHandle,
+  type LibraryContracts,
   type LoadedLibrary,
 } from "../../src/host/index.ts";
 import type { LibraryDeclaration } from "../../src/standard/index.ts";
@@ -39,7 +41,7 @@ function declaration(file = "library.json"): LibraryDeclaration {
 
 function checkedWorld(): HostWorld {
   const standard = realStandard();
-  return createHostWorld({}, { descriptionCheck: (description, definition) => standard.checkDescription(description, definition) });
+  return createHostWorld({}, { contractsReader: standard });
 }
 
 interface Loaded {
@@ -87,15 +89,22 @@ function loadError(file: string, world: HostWorld = checkedWorld()): unknown {
 }
 
 describe("a library declaration read by the standard", () => {
-  it("carries each service's description symbol, and none for a service that declares none", () => {
+  it("carries the function answering the library's text, and what the text describes in its lists", () => {
     const read = declaration();
-    const mirrorAlone = realStandard().readLibrary(
-      JSON.stringify({ importName: "described", version: "1.0.0", services: [{ id: mirrorId, revision: 1, functions: read.services[0]!.functions.map((declared) => ({ ...declared, kind: "definition", context: undefined })) }] }),
-    );
 
-    expect(read.services.map((service) => typeof service.description)).toEqual(["string", "string"]);
-    expect(read.services[0]!.description).not.toBe(read.services[1]!.description);
-    expect(mirrorAlone.value?.services[0]).not.toHaveProperty("description");
+    expect(read.describedBy).toBe("described_contracts");
+    expect(read.services).toEqual([
+      { id: mirrorId, revision: 1, functions: [] },
+      { id: walkerId, revision: 1, functions: [] },
+    ]);
+    expect(read.contracts).toEqual([{ capability: "described.mirroring", revision: 1 }]);
+    expect(read).not.toHaveProperty("madeAtRunTime");
+  });
+
+  it("carries the contracts a library makes at run time", () => {
+    const wire = realStandard().readLibrary(readFileSync(join(fixtureDirectory, "..", "wire", "library.json"), "utf8"));
+
+    expect(wire.value?.madeAtRunTime).toEqual([{ id: "wire.releasing", revision: 1 }]);
   });
 });
 
@@ -120,11 +129,14 @@ describe("a described definition loaded through the host", () => {
     expect(reached.found).toBe("the first letter");
   });
 
-  it("stands for the very struct its definition symbol answered, and is frozen", () => {
-    const { library, mirror, walker } = loaded();
+  it("stands for the very struct its definition's function answered, and is frozen", () => {
+    const { mirror, walker } = loaded();
+    const binary = koffi.load(describedLibraryPath);
+    const answeredBy = (symbol: string): bigint => koffi.address((binary.func(symbol, "void *", []) as () => object)());
 
-    expect(koffi.address(boundDefinitionOf(mirror)!.pointer)).toBe(koffi.address(library.definitions.get(mirrorId)!.pointer));
-    expect(koffi.address(boundDefinitionOf(walker)!.pointer)).toBe(koffi.address(library.definitions.get(walkerId)!.pointer));
+    expect(koffi.address(boundDefinitionOf(mirror)!.pointer)).toBe(answeredBy("described_mirror_definition"));
+    expect(koffi.address(boundDefinitionOf(walker)!.pointer)).toBe(answeredBy("described_walker_definition"));
+    binary.unload();
     expect(Object.isFrozen(mirror)).toBe(true);
     expect(mirror.find!({ key: "alpha" })).toBeInstanceOf(Promise);
     expect(boundDefinitionOf({})).toBeUndefined();
@@ -145,37 +157,107 @@ describe("a described definition loaded through the host", () => {
   });
 });
 
-describe("loading a described library", () => {
-  it("refuses, as the caller's mistake, a description whose offset disagrees with koffi's layout, which the check passes", () => {
-    const world = checkedWorld();
-    const error = loadError("library-broken-offset.json", world);
+/** Every set of contracts a reader read, and whether each was released since. */
+function recordingReader(change: Partial<LibraryContracts> = {}): ContractsReader & { readonly released: boolean[] } {
+  const standard = realStandard();
+  const released: boolean[] = [];
+  return {
+    released,
+    checkDescription: (description) => standard.checkDescription(description),
+    readContracts: (text) => {
+      const answer = standard.readContracts(text);
+      const contracts = answer.value;
+      if (contracts === undefined) {
+        return { ...answer, value: undefined };
+      }
+      const at = released.push(false) - 1;
+      const recorded: LibraryContracts = {
+        check: (declared) => contracts.check(declared),
+        checkDefinitions: (declared, definitions) => contracts.checkDefinitions(declared, definitions),
+        named: (id) => contracts.named(id),
+        release: () => {
+          released[at] = true;
+          contracts.release();
+        },
+        ...change,
+      };
+      return { ...answer, value: recorded };
+    },
+  };
+}
 
-    expect(error).not.toBeInstanceOf(RefusalError);
-    expect((error as Error).message).toMatch(/\.skip is described at offset (\d+) and size 8, where this platform lays it out at offset (\d+) and size 8/);
-    const [, described, laidOut] = /offset (\d+) and size 8, where this platform lays it out at offset (\d+)/.exec((error as Error).message)!;
-    expect(Number(described) - Number(laidOut)).toBe(4);
+describe("loading a described library", () => {
+  it.each([
+    ["a text its reader refuses", { describedBy: "described_newer_contracts" }, "line 1"],
+    ["a definition of another size than its text says", { describedBy: "described_swapped_contracts" }, "services[0]"],
+    ["a declaration that says another revision", { contracts: [{ capability: "described.mirroring", revision: 9 }] }, "contracts[0].revision"],
+  ])("refuses %s, naming where, and keeps nothing of it", (_case, change, where) => {
+    const reader = recordingReader();
+    const world = createHostWorld({}, { contractsReader: reader });
+
+    expect(() => world.host.loadLibrary({ ...declaration(), ...change }, describedLibraryPath)).toThrow(`at \`${where}\``);
+    expect(reader.released).not.toContain(false);
     expect(world.host.loadLibrary(declaration(), describedLibraryPath)).toBeDefined();
   });
 
-  it("refuses a description the standard's check refuses, naming where", () => {
-    const error = loadError("library-broken-count.json");
+  it("names a function the text names and the library does not export", () => {
+    const missing = { ...declaration(), describedBy: "described_misnamed_contracts" };
 
-    expect(error).not.toBeInstanceOf(RefusalError);
-    expect((error as Error).message).toMatch(/was refused by the check, status 2 at types\[1\]\.members\[3\]\.count/);
+    expect(() => checkedWorld().host.loadLibrary(missing, describedLibraryPath)).toThrow("does not export described_walker_defintion");
   });
 
-  it("fails the load as out of memory, never as the caller's mistake, when the check answers OUT_OF_MEMORY", () => {
-    const world = createHostWorld({}, { descriptionCheck: () => ({ status: Status.OutOfMemory, refusal: undefined }) });
+  it("fails the load as out of memory, never as the caller's mistake, when the reader answers OUT_OF_MEMORY", () => {
+    const empty = { status: Status.OutOfMemory, value: undefined, refusal: undefined };
+    const world = createHostWorld({}, { contractsReader: { readContracts: () => empty, checkDescription: () => empty } });
     const error = loadError("library.json", world);
 
     expect(error).toBeInstanceOf(OutOfMemoryError);
-    expect((error as Error).message).toMatch(/check of described's description described_\w+_description ran out of memory/);
+    expect((error as Error).message).toBe("The reading of described ran out of memory.");
   });
 
-  it("refuses a described library on a host given no check", () => {
+  it("refuses a library that carries a text on a host given no reader", () => {
     const error = loadError("library.json", createHostWorld());
 
-    expect((error as Error).message).toMatch(/declares a description, and the host was given no descriptionCheck/);
+    expect((error as Error).message).toMatch(/carries its contracts in a text, and the host was given no contractsReader/);
+  });
+
+  it("refuses what a text describes in a declaration naming none, and a text that describes nothing", () => {
+    const world = checkedWorld();
+    const { describedBy, ...undescribed } = declaration();
+    const undeclared = { importName: "described", version: "1.0.0", release: "gone", services: [{ id: "bytes", revision: 1, functions: [{ name: "a", symbol: "b", context: 0 }] }], describedBy: describedBy! };
+
+    expect(() => world.host.loadLibrary(undescribed, describedLibraryPath)).toThrow("names no text that describes it");
+    expect(() => world.host.loadLibrary(undeclared, describedLibraryPath)).toThrow("declares nothing it could describe");
+  });
+
+  it("keeps what it read while a holder keeps a definition of the unloaded library, and calls it to its end", async () => {
+    const reader = recordingReader();
+    const world = createHostWorld({}, { contractsReader: reader });
+    const library = alive(world.host.loadLibrary(declaration(), describedLibraryPath));
+    const handles = registerDirectory(world, pluginDirectory([plugin({ importName: "holder", services: { consumes: [mirrorId] } })]));
+    const context = alive(world.host.open(handles.registered.get("holder")!));
+    const revoked: RevokedPluginEvent[] = [];
+    context.events.listen((event) => void (event.kind === "revoked" && revoked.push(event)));
+    const mirror = context.services.get(context.service(mirrorId)) as BoundDefinition;
+
+    library.unload();
+
+    expect(await mirror.negate!({ number: 5 })).toBe(-5);
+    expect(reader.released).toEqual([false]);
+    revoked[0]!.release();
+    expect(reader.released).toEqual([true]);
+  });
+
+  it("refuses every way to a description of a library that is closed", async () => {
+    const { library, mirror, world } = loaded();
+    const contract = library.contracts.get("described.mirroring")!;
+    expect(contract.pointer).toBeDefined();
+
+    await world.host.destroy();
+
+    expect(() => contract.pointer).toThrow(LibraryUnloadedError);
+    expect(contract.operations).toContain("negate");
+    await expect(mirror.negate!({ number: 5 })).rejects.toBeInstanceOf(LibraryUnloadedError);
   });
 });
 

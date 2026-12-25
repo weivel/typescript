@@ -1,12 +1,12 @@
-# C libraries as host services
+# Libraries as host services
 
-How the `host` module loads a C library and offers its functions to plugins as host services: what a load refuses, a
-definition with no description, the contracts a library publishes, how a revoked definition is let go, and what a bytes
-function's failure throws. A definition that declares a description is bound as [descriptions.md](descriptions.md) says.
+How the `host` module loads a library and offers its functions to plugins as host services: what a load reads
+and refuses, the contracts a library publishes, how a revoked definition is let go, and what a bytes function's failure
+throws. How a definition is bound is in [descriptions.md](descriptions.md).
 The code is in [src/host/](../source/src/host/README.md), mostly `libraries.ts`.
 
-A plugin reaches a definition service as it reaches any service, through [its context](context.md). For a definition
-bound from a description, the whole call is:
+A plugin reaches a definition service as it reaches any service, through [its context](context.md). For a definition,
+the whole call is:
 
 ```ts
 import type { BoundDefinition } from "@weivel/typescript/host";
@@ -25,14 +25,16 @@ bound object, and the operation's promise resolves with its answer, or `none`, o
   library's among the plugins, so the host may offer that id to a plugin itself, as the program offers each plugin its
   own `weivel.events`. A load the core refuses partway is undone as an
   unload before it throws: what it registered is unregistered and its binary closed.
-- A definition service that declares no description is registered as a frozen `LibraryDefinition`,
-  `{ library, pointer }`: the import name it came from and koffi's pointer to the very struct its symbol answered,
-  never a copy. A definition that answers NULL, or a struct whose `size` is below `2 * sizeof(void *)`, makes
-  `loadLibrary` throw, as the caller's mistake, before anything is registered.
-  `LoadedLibrary.definitions` hands its caller the same raw addresses, and that caller holds no registration of
-  them, so its use keeps nothing open: each address dies with the binary.
+- A service that lists no functions is a definition. What a library's definitions and contracts are stands in a text it
+  carries, answered by the function its declaration names in `describedBy`, and such a library loads only on a host
+  given a `contractsReader`: a `Standard` is one. `loadLibrary` has the text read and compared with the declaration,
+  calls the function it names for each definition once and has what it answered compared with the text, and only then
+  looks up the release and the bytes functions. Each fault makes it throw, as the caller's mistake, naming where it is,
+  before anything is registered; a reader answering OUT_OF_MEMORY makes it throw an `OutOfMemoryError`. What was read is
+  kept until the binary is unmapped and handed out no longer: a published contract's `pointer` then throws a
+  `LibraryUnloadedError`, as a call through a definition rejects with one.
 - A library's `contracts`, read by the standard beside its services or in place of them, since a library may publish
-  contracts alone and declare no service, are each checked by `descriptionCheck` and read
+  contracts alone and declare no service, are each read
   at the load as the operations of its description that answer a status, in its order; the releases, which answer
   nothing, are not among them. Until the unload, `context.provide` of that capability throws a
   `ContractMismatchError` (`code` `contract-mismatch`, `subject` the first of those operations the object does not
@@ -45,8 +47,7 @@ bound object, and the operation's promise resolves with its answer, or `none`, o
   Until the unload, `context.capabilities.enumsOf` answers the contract's enums, as
   [descriptions.md](descriptions.md) says a bound definition's are answered, and undefined for a capability no loaded
   library publishes a contract for. A provide owes the
-  operations of the contract's first shape alone, since a later revision added the rest. A service or contract declared
-  at another `revision` than its description states refuses the load.
+  operations of the contract's first shape alone, since a later revision added the rest.
 - A holder lets go of a revoked definition by calling the `release()` of the `revoked` event it was handed, once it
   has released everything the definition gave it; for any other revocation `release()` does nothing. A holding a
   watch made counts the same. The event object grants the release: whoever the plugin hands it to can end the

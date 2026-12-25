@@ -35,7 +35,6 @@ const nativeLibraries: NativeLibrary[] = [
     buildName: "core",
     targets: [
       { target: "weivel_core_shared", fileName: sharedLibraryFileName("weivel_core"), destination: nativeDirectory },
-      { target: "echo", fileName: sharedLibraryFileName("echo"), destination: testLibraryDirectory },
     ],
     configureDefinitions: [],
     companions: [],
@@ -48,6 +47,11 @@ const nativeLibraries: NativeLibrary[] = [
       {
         target: "weivel_standard_described",
         fileName: sharedLibraryFileName("weivel_standard_described"),
+        destination: testLibraryDirectory,
+      },
+      {
+        target: "weivel_standard_echo",
+        fileName: sharedLibraryFileName("weivel_standard_echo"),
         destination: testLibraryDirectory,
       },
       { target: "layouts", fileName: executableFileName("layouts"), destination: testLibraryDirectory },
@@ -72,7 +76,7 @@ const nativeLibraries: NativeLibrary[] = [
       `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
       `-DLIBFFI_SOURCE_DIR=${join(siblingsDirectory, "libffi")}`,
     ],
-    companions: ["library.json", "library-declares-log.json", "library-declares-events.json", "library-declares-a-host-only-service.json", "library-declares-a-contract.json", "library-publishes-the-relay.json"].map((name) => ({ source: name, destination: join(stubHostDirectory, name) })),
+    companions: ["library.json", "library-serves-no-scope.json", "library-serves-the-scope.json", "library-declares-log.json", "library-declares-events.json", "library-declares-a-host-only-service.json", "library-declares-a-contract.json", "library-publishes-the-relay.json", "library-publishes-two-relays.json"].map((name) => ({ source: name, destination: join(stubHostDirectory, name) })),
   },
   {
     sibling: join("conformance", "benchmarks"),

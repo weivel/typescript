@@ -55,7 +55,7 @@ function eventsOf(
   const opened: unknown[] = [null];
   expect(functions.weivel_standard_event_bus_open(bus, publisher, encodeEventDeclarations(topics), opened)).toBe(Status.Ok);
   const standard = realStandard();
-  return bindDefinition(opened[0] as object, description, (checked, definition) => standard.checkDescription(checked, definition));
+  return bindDefinition(opened[0] as object, description, (checked) => standard.checkDescription(checked));
 }
 
 const pointerSize = koffi.sizeof("void *");

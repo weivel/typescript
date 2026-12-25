@@ -8,7 +8,10 @@ import { coreLibraryPath } from "../real-core.ts";
 import { standardLibraryPath } from "../real-standard.ts";
 import { hostTestTimeout, hostVector, stubHostCopy, stubHostDirectory, stubHostLibraryPath, temporaryDirectory, witness } from "./world.ts";
 
-const stubHostDeclaration = JSON.parse(readFileSync(join(stubHostDirectory, "library.json"), "utf8")) as { services: { id: string }[] };
+/** A declaration the kit ships beside its stub host. */
+function kitDeclaration(name: string): unknown {
+  return JSON.parse(readFileSync(join(stubHostDirectory, name), "utf8"));
+}
 
 function serveWithNoPlugin(stubHost: Record<string, unknown>, stopAfter?: string): ReturnType<typeof hostVector> {
   return hostVector("program/serve", { stubHost: { mode: "serve", plugins: [], ...stubHost }, plugins: [], ...(stopAfter === undefined ? {} : { stopAfter }) });
@@ -26,8 +29,7 @@ describe("the host program's start", () => {
   });
 
   it("exits non-zero and calls nothing when the host library serves no weivel.host", async () => {
-    const declaration = { ...stubHostDeclaration, services: stubHostDeclaration.services.filter((service) => service.id !== "weivel.host") };
-    const hostLibraryPath = stubHostCopy(declaration);
+    const hostLibraryPath = stubHostCopy(kitDeclaration("library-declares-log.json"));
     const directory = temporaryDirectory();
     const log = recordingLogger();
 
@@ -35,7 +37,7 @@ describe("the host program's start", () => {
 
     expect(exit).toBe(failedRunExit);
     expect(existsSync(join(directory, "record.txt"))).toBe(false);
-    expect(log.entries.map((entry) => entry.message)).toEqual([expect.stringMatching(/serves no described weivel\.host/)]);
+    expect(log.entries.map((entry) => entry.message)).toEqual([expect.stringMatching(/serves no weivel\.host/)]);
   });
 
   it("exits non-zero and calls nothing else when start refuses", async () => {
@@ -156,8 +158,7 @@ describe("the host program's plugins", () => {
   });
 
   it("offers every plugin nothing, and opens no scope, when no loaded library serves weivel.scope", async () => {
-    const declaration = { ...stubHostDeclaration, services: stubHostDeclaration.services.filter((service) => service.id !== "weivel.scope") };
-    const hostLibraryPath = stubHostCopy(declaration);
+    const hostLibraryPath = stubHostCopy(kitDeclaration("library-serves-no-scope.json"));
     const absent = ["weivel.config", "weivel.secrets", "weivel.paths", "weivel.log"].map((id) => ({ absent: id }));
     const vector = hostVector("program/plugins", withPlugins(["alpha"], { mode: "serve", refuse: { started: "enough" } }, [{ name: "alpha", activate: absent }]));
 
@@ -196,8 +197,7 @@ describe("the host program's own services", () => {
   });
 
   it("loads a plan library that also serves weivel.scope, and asks the scope of the library it was started with", async () => {
-    const declaration = join(temporaryDirectory(), "library.json");
-    writeFileSync(declaration, JSON.stringify({ ...stubHostDeclaration, importName: "second-scope", services: stubHostDeclaration.services.filter((service) => service.id === "weivel.scope") }));
+    const declaration = join(stubHostDirectory, "library-serves-the-scope.json");
     const libraries = [{ binary: stubHostLibraryPath, declaration }];
     const vector = hostVector("program/own", withPlugins(["alpha"], { mode: "serve", libraries, refuse: { started: "enough" } }));
 
@@ -209,11 +209,7 @@ describe("the host program's own services", () => {
 
 describe("the host program's scopes", () => {
   it("tells a plugin whose scope cannot be offered as refused with why, and attempts the next", async () => {
-    const logLibrary = stubHostCopy({
-      importName: "log-library",
-      version: "1.0.0",
-      services: [{ id: "weivel.log", revision: 1, functions: [{ name: "definition", symbol: "stub_host_definition", kind: "definition" }] }],
-    });
+    const logLibrary = stubHostCopy(kitDeclaration("library-declares-log.json"));
     const libraries = [{ binary: logLibrary, declaration: join(dirname(logLibrary), "library.json") }];
     const given = withPlugins(["alpha", "beta"], { mode: "serve", libraries, refuse: { started: "enough" } });
     const stubHost = given.stubHost as { plugins: Record<string, unknown>[] };

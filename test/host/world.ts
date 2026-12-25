@@ -6,13 +6,13 @@ import { EdgeSource, sharedLibraryFileName, type CoreOptions, type Refusal } fro
 import type { PluginContext } from "../../src/context/index.ts";
 import { Host, isHostDestroyed, type ActivationOutcome, type ActivationStart, type HostDestroyed, type HostOptions } from "../../src/host/index.ts";
 import type { ActivationPlan } from "../../src/core/index.ts";
-import { registrationOf, type DiscoveryFailure, type StandardRefusal } from "../../src/standard/index.ts";
+import { registrationOf, type DiscoveryFailure, type StandardContracts, type StandardRefusal } from "../../src/standard/index.ts";
 import type { Scheduler } from "../../src/timer/index.ts";
 import { ManualClock, recordingLogger, type RecordingLogger } from "../context/world.ts";
 import { coreLibraryPath } from "../real-core.ts";
 import { realStandard } from "../real-standard.ts";
 
-export const echoLibraryPath = join(import.meta.dirname, "..", "..", "native", "test", sharedLibraryFileName("echo"));
+export const echoLibraryPath = join(import.meta.dirname, "..", "..", "native", "test", sharedLibraryFileName("weivel_standard_echo"));
 
 /** The standard's `described` test library, which every description vector and binding test loads. */
 export const describedLibraryPath = join(import.meta.dirname, "..", "..", "native", "test", sharedLibraryFileName("weivel_standard_described"));
@@ -237,4 +237,16 @@ export function planned(answer: ActivationStart | HostDestroyed): StartedPlan {
     throw new Error(`the core refused the plan: ${started.refusal.detail ?? started.refusal.code}`);
   }
   return started;
+}
+
+let describedContracts: StandardContracts | undefined;
+
+/**
+ * The described library's own description of its contract `id`, for a test that binds a definition by hand; read once
+ * and kept for the process, so it outlives whatever is bound through it.
+ */
+export function describedDescription(id: string): object {
+  const text = readFileSync(join(import.meta.dirname, "..", "..", "siblings", "standard", "test", "contracts", "described.contracts"));
+  describedContracts ??= realStandard().readContracts(text).value!;
+  return describedContracts.named(id)!.description;
 }

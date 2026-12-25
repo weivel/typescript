@@ -2,9 +2,8 @@ import { existsSync } from "node:fs";
 import koffi from "koffi";
 import { Status } from "../core/constants.js";
 import { optionalTextForC, textForC } from "../core/text.js";
-import { FunctionKind } from "../standard/constants.js";
 import type { PublishedContract } from "../context/state.js";
-import type { LibraryDeclaration, LibraryFunction as DeclaredFunction } from "../standard/index.js";
+import type { LibraryDeclaration, LibraryFunction as DeclaredFunction, ReadContract } from "../standard/index.js";
 import { bindDescribed, LibraryCalls, type BlockingCalls, type BoundDefinition } from "./description/definition.js";
 import { HandleHoldings } from "./description/handles.js";
 import { DescribedReturn } from "./description/layout.js";
@@ -42,13 +41,13 @@ export class LibraryUnloadedError extends Error {
   readonly symbol: string;
 
   constructor(symbol: string) {
-    super(`${symbol} belongs to a C library that has been unloaded.`);
+    super(`${symbol} belongs to a library that has been unloaded.`);
     this.name = "LibraryUnloadedError";
     this.symbol = symbol;
   }
 }
 
-/** A load that ran out of memory where the platform could not go on, as a description check answering OUT_OF_MEMORY: never the caller's mistake. */
+/** A load that ran out of memory where the platform could not go on, as a reader answering OUT_OF_MEMORY: never the caller's mistake. */
 export class OutOfMemoryError extends Error {
   constructor(what: string) {
     super(`${what} ran out of memory.`);
@@ -84,19 +83,41 @@ function callTrackingOf(state: LoadState): CallTracking {
   };
 }
 
-/** What a description check answered: OK, or another status with the refusal saying why. */
-export interface DescriptionCheckAnswer {
+/** What a reader answered: its value where the status is OK, or another status with the refusal saying why. */
+export interface ReaderAnswer<Value> {
   readonly status: number;
-  readonly refusal: { readonly detail: string | null; readonly path: string } | undefined;
+  readonly value: Value | undefined;
+  readonly refusal: { readonly detail: string | null; readonly fix: string | null; readonly path: string } | undefined;
+}
+
+/** Checks one description before the host reads anything of it, as weivel_standard_description_check does. */
+export type DescriptionCheck = (description: object) => ReaderAnswer<undefined>;
+
+/**
+ * Reads the text a library carries its contracts in, and checks a description no text holds. The host never loads the
+ * standard itself, so its caller hands it the standard's: a `Standard` is one.
+ */
+export interface ContractsReader {
+  /** Reads a text, copying what it keeps of it; the host releases what it answers. */
+  readContracts(text: Uint8Array): ReaderAnswer<LibraryContracts>;
+  checkDescription(description: object): ReaderAnswer<undefined>;
 }
 
 /**
- * Checks a description before the host reads anything of it, as weivel_standard_description_check does, and, given
- * the definition a service's symbol answered, that the description answers that definition, as
- * weivel_standard_description_answers does: the host never loads the standard itself, so its caller hands it the
- * standard's check. `definition` is null for a contract's description, which answers no definition.
+ * The contracts of one library's text. The host keeps them until the library's binary is unmapped, so every
+ * description they answer lives as long as anything bound through it can be called.
  */
-export type DescriptionCheck = (description: object, definition: object | null) => DescriptionCheckAnswer;
+export interface LibraryContracts {
+  /** Whether `declaration` and the text say the same. */
+  check(declaration: LibraryDeclaration): ReaderAnswer<undefined>;
+  /**
+   * Whether each definition the library answered is the one its text describes: for each of the declaration's services,
+   * in their order, what its function answered, null for NULL and for a service of bytes functions.
+   */
+  checkDefinitions(declaration: LibraryDeclaration, definitions: readonly (object | null)[]): ReaderAnswer<undefined>;
+  named(id: string): ReadContract | undefined;
+  release(): void;
+}
 
 function utf8TextOf(body: Uint8Array): string | undefined {
   try {
@@ -160,10 +181,7 @@ function bindService(
   );
 }
 
-/**
- * A definition service's object: the struct its symbol answered, at the library's own address, never a copy of it.
- * Its layout and operations are the library's, published in its own header; the host reads nothing of it but `size`.
- */
+/** A definition's struct at the library's own address, never a copy of it. */
 export interface LibraryDefinition {
   /** The import name of the library it came from. */
   readonly library: string;
@@ -171,98 +189,113 @@ export interface LibraryDefinition {
   readonly pointer: object;
 }
 
-/** The smallest struct a definition answers: its `uint32_t size` and one pointer, under the platform's alignment. */
-export const definitionSizeFloor = 2 * koffi.sizeof("void *");
-
-type DefinitionSymbol = () => object | null;
-
-/** A declared definition's symbol, resolved and not yet called. */
-interface ResolvedDefinition {
-  readonly symbol: string;
-  readonly call: DefinitionSymbol;
+/** A declared service without functions is one definition, which the library's text describes. */
+export function isDefinition(service: { readonly functions: readonly unknown[] }): boolean {
+  return service.functions.length === 0;
 }
 
-function definitionSymbolOf(functions: readonly DeclaredFunction[]): string | undefined {
-  return functions.find((declared) => declared.kind === FunctionKind.Definition)?.symbol;
+type PointerSymbol = () => object | null;
+
+/** @throws Error, the caller's mistake, when the library does not export `symbol`. */
+function callSymbol(library: koffi.IKoffiLib, importName: string, symbol: string): object | null {
+  let bound: PointerSymbol;
+  try {
+    bound = library.func(textForC(symbol), "void *", []) as PointerSymbol;
+  } catch (error) {
+    throw new Error(`The library ${importName} does not export ${symbol}.`, { cause: error });
+  }
+  return bound();
 }
 
-/** @throws Error when the library does not export a definition's symbol. */
-function resolveDefinitions(library: koffi.IKoffiLib, declaration: LibraryDeclaration): Map<string, ResolvedDefinition> {
-  const resolved = new Map<string, ResolvedDefinition>();
-  for (const service of declaration.services) {
-    const symbol = definitionSymbolOf(service.functions);
-    if (symbol !== undefined) {
-      resolved.set(service.id, { symbol, call: library.func(symbol, "void *", []) as DefinitionSymbol });
+/** How much of a text is looked at before its end is looked for further on: no page smaller than this is ever mapped. */
+const textStep = 4096;
+
+/**
+ * The bytes of the NUL-terminated text at `pointer`, copied.
+ *
+ * @implNote koffi reads a text as UTF-8 and mends what is none, so the reader would judge another text than the library
+ * carries. A step ends where a page may end, so nothing past the text's own last page is read.
+ */
+function textBytesAt(pointer: object): Uint8Array {
+  let length = textStep - Number(koffi.address(pointer) % BigInt(textStep));
+  for (let from = 0; ; length += textStep) {
+    const seen = new Uint8Array(koffi.view(pointer, length));
+    const end = seen.indexOf(0, from);
+    if (end !== -1) {
+      return seen.slice(0, end);
     }
+    from = length;
   }
-  return resolved;
-}
-
-/** @throws Error, the caller's mistake, for a definition that answers NULL or a struct smaller than the floor. */
-function readDefinition(importName: string, definition: ResolvedDefinition): LibraryDefinition {
-  const answered = definition.call();
-  if (answered === null) {
-    throw new Error(`${importName}'s definition ${definition.symbol} answered NULL.`);
-  }
-  const size = koffi.decode(answered, "uint32_t") as number;
-  if (size < definitionSizeFloor) {
-    throw new Error(`${importName}'s definition ${definition.symbol} answered a struct of size ${size}, below ${definitionSizeFloor}.`);
-  }
-  return Object.freeze({ library: importName, pointer: answered });
-}
-
-function readDefinitions(importName: string, resolved: ReadonlyMap<string, ResolvedDefinition>): Map<string, LibraryDefinition> {
-  return new Map([...resolved].map(([id, definition]) => [id, readDefinition(importName, definition)] as const));
-}
-
-type DescriptionSymbol = () => object | null;
-
-/** The definition a service's description must answer: what its symbol answered, and the symbol, as an error names it. */
-interface AnsweredDefinition {
-  readonly pointer: object;
-  readonly symbol: string;
 }
 
 /**
- * The description `symbol` answers, once `check` has passed it and, for a service, found it answers `answered`.
+ * The value of an OK answer.
  *
- * @param subject what declares the description, as an error names it.
- * @param answered the service's definition, or null for a contract's description.
- * @param revision the revision the declaration states, which a plugin is told it is offered.
- * @throws Error, the caller's mistake, for no `check`, or a description that answers NULL, the check refuses or states another
- * revision;
- * OutOfMemoryError for a check answering OUT_OF_MEMORY.
+ * @param about what was asked about, as an error names it.
+ * @throws Error, the caller's mistake, naming where and why the reader refused; OutOfMemoryError for OUT_OF_MEMORY.
  */
-function checkedDescription(
-  library: koffi.IKoffiLib,
-  importName: string,
-  symbol: string,
-  subject: string,
-  check: DescriptionCheck | undefined,
-  answered: AnsweredDefinition | null,
-  revision: number,
-): Description {
-  if (check === undefined) {
-    throw new Error(`${importName}'s ${subject} declares a description, and the host was given no descriptionCheck.`);
+function valueOf<Value>(answer: ReaderAnswer<Value>, about: string): Value | undefined {
+  if (answer.status === Status.OutOfMemory) {
+    throw new OutOfMemoryError(`The reading of ${about}`);
   }
-  const description = (library.func(symbol, "void *", []) as DescriptionSymbol)();
-  if (description === null) {
-    throw new Error(`${importName}'s description ${symbol} answered NULL.`);
+  if (answer.status !== statusOk) {
+    const { path, detail, fix } = answer.refusal ?? { path: "", detail: `status ${answer.status}`, fix: null };
+    throw new Error(`The reader refused ${about} at \`${path}\`: ${detail}${fix === null ? "" : `. Fix: ${fix}`}`);
   }
-  const checked = check(description, answered?.pointer ?? null);
-  if (checked.status === Status.OutOfMemory) {
-    throw new OutOfMemoryError(`The check of ${importName}'s description ${symbol}`);
+  return answer.value;
+}
+
+/**
+ * Reads the library's text and compares the declaration with it, answering undefined for a library that carries none.
+ *
+ * @throws Error, the caller's mistake, for no `reader`, a text the library does not export, one that is NULL or one the
+ * reader refuses alone or beside the declaration.
+ */
+function readText(library: koffi.IKoffiLib, declaration: LibraryDeclaration, reader: ContractsReader | undefined): LibraryContracts | undefined {
+  if (declaration.describedBy === undefined) {
+    return undefined;
   }
-  if (checked.status !== statusOk) {
-    const where = checked.refusal === undefined ? "" : ` at ${checked.refusal.path === "" ? "its root" : checked.refusal.path}: ${checked.refusal.detail}`;
-    const describing = answered === null ? "" : ` for the definition ${answered.symbol}`;
-    throw new Error(`${importName}'s description ${symbol}, which its ${subject} declares${describing}, was refused by the check, status ${checked.status}${where}.`);
+  const { importName, describedBy } = declaration;
+  if (reader === undefined) {
+    throw new Error(`The library ${importName} carries its contracts in a text, and the host was given no contractsReader.`);
   }
-  const read = readDescription(description);
-  if (read.revision !== revision) {
-    throw new Error(`${importName}'s ${subject} is declared at revision ${revision}, and its description ${symbol} says ${read.revision}.`);
+  const text = callSymbol(library, importName, describedBy);
+  if (text === null) {
+    throw new Error(`${importName}'s text ${describedBy} answered NULL.`);
   }
-  return read;
+  const contracts = valueOf(reader.readContracts(textBytesAt(text)), importName)!;
+  try {
+    valueOf(contracts.check(declaration), importName);
+  } catch (error) {
+    contracts.release();
+    throw error;
+  }
+  return contracts;
+}
+
+/** One definition the library answered, and its contract. */
+interface AnsweredDefinition {
+  readonly definition: LibraryDefinition;
+  readonly contract: ReadContract;
+}
+
+/**
+ * Calls the function of each definition once and has each held to the text before anything of it is read.
+ *
+ * @throws Error, the caller's mistake, for a function the library does not export, or a definition the reader refuses.
+ */
+function answeredDefinitions(library: koffi.IKoffiLib, declaration: LibraryDeclaration, contracts: LibraryContracts): Map<string, AnsweredDefinition> {
+  const { importName } = declaration;
+  const described = declaration.services.map((service) => (isDefinition(service) ? contracts.named(service.id) : undefined));
+  const pointers = described.map((contract) => (contract === undefined ? null : callSymbol(library, importName, contract.answeredBy ?? "")));
+  valueOf(contracts.checkDefinitions(declaration, pointers), importName);
+  const answered = new Map<string, AnsweredDefinition>();
+  described.forEach((contract, at) => {
+    if (contract !== undefined) {
+      answered.set(contract.id, { definition: Object.freeze({ library: importName, pointer: pointers[at]! }), contract });
+    }
+  });
+  return answered;
 }
 
 /**
@@ -275,83 +308,76 @@ function contractOperations(description: Description): readonly string[] {
   return Object.freeze(owed.map((operation) => operation.name));
 }
 
-/** A contract's description as the contexts publish it: its operations and its enums. */
-function publishedContract(description: Description): PublishedContract {
-  return { operations: contractOperations(description), enums: enumsByName(description), description, pointer: descriptionPointerOf(description)! };
-}
-
 /**
- * Reads every contract a declaration publishes, by capability.
- *
- * @throws Error, the caller's mistake, for a contract whose description is not exported, answers NULL or is refused
- * by the check, or declared to a host given no `check`; OutOfMemoryError for a check answering OUT_OF_MEMORY.
+ * A contract's description as the contexts publish it: its operations and its enums, copied, and its address for as long
+ * as the library is mapped.
  */
-function readContracts(library: koffi.IKoffiLib, declaration: LibraryDeclaration, check: DescriptionCheck | undefined): Map<string, PublishedContract> {
-  const contracts = new Map<string, PublishedContract>();
-  for (const contract of declaration.contracts ?? []) {
-    const subject = `contract ${contract.capability}`;
-    const description = checkedDescription(library, declaration.importName, contract.description, subject, check, null, contract.revision);
-    contracts.set(contract.capability, publishedContract(description));
-  }
-  return contracts;
-}
-
-/**
- * Binds every described definition from its description, after the check has passed it.
- *
- * @throws Error, the caller's mistake, for a description symbol that is not exported or answers NULL, one the check
- * refuses, or one whose layout this platform disagrees with; OutOfMemoryError for a check answering OUT_OF_MEMORY.
- */
-function bindDescribedDefinitions(
-  library: koffi.IKoffiLib,
-  declaration: LibraryDeclaration,
-  definitions: ReadonlyMap<string, LibraryDefinition>,
-  check: DescriptionCheck | undefined,
-  binding: { holdings: HandleHoldings; state: LoadState; libraryCalls: LibraryCalls | undefined },
-): Map<string, BoundDefinition> {
-  const bound = new Map<string, BoundDefinition>();
-  for (const service of declaration.services) {
-    if (service.description === undefined) {
-      continue;
-    }
-    const definition = definitions.get(service.id)!;
-    const answered = { pointer: definition.pointer, symbol: definitionSymbolOf(service.functions)! };
-    const description = checkedDescription(library, declaration.importName, service.description, `service ${service.id}`, check, answered, service.revision);
-    bound.set(
-      service.id,
-      bindDescribed({
-        definition,
-        description,
-        holdings: binding.holdings,
-        isOpen: () => binding.state.binaryOpen,
-        canRelease: () => binding.state.mapped,
-        calls: callTrackingOf(binding.state),
-        check,
-        ...(binding.libraryCalls === undefined ? {} : { libraryCalls: binding.libraryCalls }),
-      }),
-    );
-  }
-  return bound;
-}
-
-/** @throws Error when the library does not export its release or a symbol a bytes function names, or names no release for one. */
-function bindBytesServices(library: koffi.IKoffiLib, declaration: LibraryDeclaration, state: LoadState): Map<string, LibraryService> {
-  const release = declaration.release === null ? undefined : (library.func(declaration.release, "void", ["void *"]) as NativeFunction);
-  const bytesServices = declaration.services.filter((service) => definitionSymbolOf(service.functions) === undefined);
-  return new Map(
-    bytesServices.map((service) => {
-      if (service.functions.length > 0 && release === undefined) {
-        throw new Error(`${declaration.importName} declares bytes functions and no release.`);
+function publishedContract(importName: string, description: Description, state: LoadState): PublishedContract {
+  const address = descriptionPointerOf(description)!;
+  return {
+    operations: contractOperations(description),
+    enums: enumsByName(description),
+    description,
+    get pointer(): object {
+      if (!state.mapped) {
+        throw new LibraryUnloadedError(`The description of ${description.definition} in ${importName}`);
       }
-      return [service.id, bindService(library, service.functions, release!, state)] as const;
+      return address;
+    },
+  };
+}
+
+/** Reads every contract a declaration publishes, by capability. */
+function readContracts(declaration: LibraryDeclaration, contracts: LibraryContracts | undefined, state: LoadState): Map<string, PublishedContract> {
+  return new Map(
+    (declaration.contracts ?? []).map(({ capability }) => {
+      const contract = contracts!.named(capability)!;
+      return [capability, publishedContract(declaration.importName, readDescription(contract.description), state)] as const;
     }),
   );
 }
 
+/**
+ * Binds every definition from its contract's description.
+ *
+ * @throws Error, the caller's mistake, for a description whose layout this platform disagrees with.
+ */
+function bindDefinitions(
+  answered: ReadonlyMap<string, AnsweredDefinition>,
+  check: DescriptionCheck | undefined,
+  binding: { holdings: HandleHoldings; state: LoadState; libraryCalls: LibraryCalls | undefined },
+): Map<string, BoundDefinition> {
+  return new Map(
+    [...answered].map(([id, { definition, contract }]) => [
+      id,
+      bindDescribed({
+        definition,
+        description: readDescription(contract.description),
+        holdings: binding.holdings,
+        isOpen: () => binding.state.binaryOpen,
+        canRelease: () => binding.state.mapped,
+        calls: callTrackingOf(binding.state),
+        ...(check === undefined ? {} : { check }),
+        ...(binding.libraryCalls === undefined ? {} : { libraryCalls: binding.libraryCalls }),
+      }),
+    ]),
+  );
+}
+
+/** @throws Error, the caller's mistake, when the library does not export its release or a symbol a bytes function names. */
+function bindBytesServices(library: koffi.IKoffiLib, declaration: LibraryDeclaration, state: LoadState): Map<string, LibraryService> {
+  try {
+    const release = declaration.release === null ? undefined : (library.func(declaration.release, "void", ["void *"]) as NativeFunction);
+    const bytesServices = declaration.services.filter((service) => !isDefinition(service));
+    return new Map(bytesServices.map((service) => [service.id, bindService(library, service.functions, release!, state)] as const));
+  } catch (error) {
+    throw new Error(`The library ${declaration.importName} does not export every symbol it declares.`, { cause: error });
+  }
+}
+
 export interface BoundLibrary {
   readonly services: ReadonlyMap<string, LibraryService>;
-  readonly definitions: ReadonlyMap<string, LibraryDefinition>;
-  /** Each definition service that declares a description, by id, as the object its description binds. */
+  /** Each definition service, by id, as the object its description binds. */
   readonly described: ReadonlyMap<string, BoundDefinition>;
   /** Each contract the library publishes, by capability. */
   readonly contracts: ReadonlyMap<string, PublishedContract>;
@@ -360,7 +386,7 @@ export interface BoundLibrary {
   /** Says every holding of a definition service has ended since it was unregistered, or that it never was registered. */
   released(id: string): void;
   /**
-   * Refuses every later bytes call, releases every handle a described definition answered and nobody released, and
+   * Refuses every later bytes call, releases every handle a definition answered and nobody released, and
    * closes the binary once no definition service awaits its release.
    */
   unload(): void;
@@ -387,6 +413,7 @@ class BinaryClosing {
     readonly state: LoadState,
     readonly holdings: HandleHoldings,
     readonly libraryCalls: LibraryCalls | undefined,
+    readonly contracts: LibraryContracts | undefined,
     readonly onClosed: () => void,
   ) {}
 
@@ -424,6 +451,7 @@ class BinaryClosing {
     this.state.whenIdle = undefined;
     this.state.mapped = false;
     this.libraryCalls?.release();
+    this.contracts?.release();
     this.library.unload();
     this.onClosed();
   }
@@ -439,62 +467,54 @@ class BinaryClosing {
 function refuseTextsCutShort(path: string, declaration: LibraryDeclaration): void {
   textForC(path);
   optionalTextForC(declaration.release);
-  declaration.services.forEach((service) => {
-    optionalTextForC(service.description);
-    service.functions.forEach((declared) => textForC(declared.symbol));
-  });
-  declaration.contracts?.forEach((contract) => textForC(contract.description));
+  optionalTextForC(declaration.describedBy);
+  declaration.services.forEach((service) => service.functions.forEach((declared) => textForC(declared.symbol)));
 }
 
 /**
- * Binds every bytes function of a declaration the layer accepted, calls each definition's symbol once, and binds each
- * definition that declares a description from it, once `check` has passed it, and reads each contract it publishes
- * from its description, checked the same way.
+ * Loads a library of a declaration the layer accepted: reads its text and compares the declaration with it, calls each
+ * definition's function once and compares what it answered with the text, then looks up its release and bytes functions,
+ * and binds each service.
  *
  * @param onClosed called once the binary is closed.
- * @throws Error when the file is missing, does not export a symbol the declaration names, a definition answers NULL or
- * a struct smaller than `2 * sizeof(void *)`, or a description is declared with no `check`, answers NULL, is refused
- * by the check or disagrees with this platform's layout; OutOfMemoryError for a check answering OUT_OF_MEMORY; the
- * binary is closed again before it throws.
+ * @throws Error, the caller's mistake, when the file is missing, does not export a symbol the declaration or the text
+ * names, carries a text on a host given no `reader`, or is refused by the reader or by this platform's layout;
+ * OutOfMemoryError for a reader answering OUT_OF_MEMORY; the binary is closed again before it throws.
  */
 export function bindLibrary(
   path: string,
   declaration: LibraryDeclaration,
   onClosed: () => void = () => {},
-  check?: DescriptionCheck,
+  reader?: ContractsReader,
   blockingCalls?: BlockingCalls,
 ): BoundLibrary {
   refuseTextsCutShort(path, declaration);
   if (!existsSync(path)) {
-    throw new Error(`The C library ${declaration.importName} is not at ${path}.`);
+    throw new Error(`The library ${declaration.importName} is not at ${path}.`);
   }
   const library = koffi.load(path);
   const state: LoadState = { openToCalls: true, binaryOpen: true, mapped: true, running: 0, whenIdle: undefined };
   const holdings = new HandleHoldings();
   const libraryCalls = blockingCalls === undefined ? undefined : new LibraryCalls(blockingCalls);
+  let text: LibraryContracts | undefined;
   let services: Map<string, LibraryService>;
-  let definitions: Map<string, LibraryDefinition>;
   let described: Map<string, BoundDefinition>;
   let contracts: Map<string, PublishedContract>;
   try {
-    let resolved: Map<string, ResolvedDefinition>;
-    try {
-      services = bindBytesServices(library, declaration, state);
-      resolved = resolveDefinitions(library, declaration);
-    } catch (error) {
-      throw new Error(`The C library at ${path} does not export every symbol ${declaration.importName} declares.`, { cause: error });
-    }
-    definitions = readDefinitions(declaration.importName, resolved);
-    described = bindDescribedDefinitions(library, declaration, definitions, check, { holdings, state, libraryCalls });
-    contracts = readContracts(library, declaration, check);
+    text = readText(library, declaration, reader);
+    const answered = text === undefined ? new Map<string, AnsweredDefinition>() : answeredDefinitions(library, declaration, text);
+    services = bindBytesServices(library, declaration, state);
+    const check = reader === undefined ? undefined : (description: object) => reader.checkDescription(description);
+    described = bindDefinitions(answered, check, { holdings, state, libraryCalls });
+    contracts = readContracts(declaration, text, state);
   } catch (error) {
+    text?.release();
     library.unload();
     throw error;
   }
-  const closing = new BinaryClosing(library, state, holdings, libraryCalls, onClosed);
+  const closing = new BinaryClosing(library, state, holdings, libraryCalls, text, onClosed);
   return {
     services,
-    definitions,
     described,
     contracts,
     awaitRelease: (id) => closing.awaitRelease(id),

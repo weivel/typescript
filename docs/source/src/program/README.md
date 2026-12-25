@@ -1,4 +1,4 @@
-The `program` module: the host program, which runs a C library serving the standard's `weivel.host` from `start` to `stop`, in process (`startHost`, `runHost`) or as the `weivel-host` command. What a run does, step by step, is in [program.md](../../../modules/program.md).
+The `program` module: the host program, which runs a library serving the standard's `weivel.host` from `start` to `stop`, in process (`startHost`, `runHost`) or as the `weivel-host` command. What a run does, step by step, is in [program.md](../../../modules/program.md).
 
 <!-- generated: source-children -->
 - [alive.ts](../../../../src/program/alive.ts) - the answer of a call on the run's host, which the run destroys only once it has ended

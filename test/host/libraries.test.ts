@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { HOST, Status } from "../../src/core/index.ts";
 import { LibraryCallError, LibraryUnloadedError, type LibraryService } from "../../src/host/index.ts";
-import { FunctionKind, type LibraryDeclaration } from "../../src/standard/index.ts";
+import type { LibraryDeclaration } from "../../src/standard/index.ts";
 import { realStandard } from "../real-standard.ts";
 import { activated, alive, createHostWorld, echoLibraryPath, plugin, pluginDirectory, registerDirectory, type HostWorld } from "./world.ts";
 import { hostInternals } from "../../src/host/host.ts";
@@ -30,7 +30,7 @@ function hostReaches(world: HostWorld, id: string): boolean {
   return hostInternals(world.host).core.getService(HOST, id).status === Status.Ok;
 }
 
-describe("a C library loaded as host services", () => {
+describe("a library loaded as host services", () => {
   it("is reached by a plugin as the host's own object, each bytes function answering the library's bytes", async () => {
     const world = createHostWorld();
     const echo = loadedEcho(world);
@@ -104,7 +104,7 @@ describe("a C library loaded as host services", () => {
     library.unload();
 
     expect(() => held.echo!(new Uint8Array([1]))).toThrow(LibraryUnloadedError);
-    expect(() => held.echo!(new Uint8Array([1]))).toThrow("echo_echo belongs to a C library that has been unloaded.");
+    expect(() => held.echo!(new Uint8Array([1]))).toThrow("echo_echo belongs to a library that has been unloaded.");
   });
 
   it("unload once, so a second unload leaves a later load of the same file working", () => {
@@ -129,21 +129,11 @@ describe("a C library loaded as host services", () => {
     expect(() => library.unload()).not.toThrow();
   });
 
-  it("refuses a declaration built with a kind other than bytes or definition, binding and registering nothing", () => {
-    const world = createHostWorld();
-    const read = declaration();
-    const retired = { ...read, services: [{ id: "echo", revision: 1, functions: [{ name: "echo", symbol: "echo_echo", kind: 1, context: 0 }] }] };
-
-    expect(() => alive(world.host.loadLibrary(retired, echoLibraryPath))).toThrow(/function echo is of kind 1; this layer binds the bytes and definition kinds alone/);
-    expect(read.services[0]!.functions[0]!.kind).toBe(FunctionKind.Bytes);
-    expect(hostReaches(world, "echo")).toBe(false);
-  });
-
   it("throws for a library that does not export a symbol its declaration names, registering nothing", () => {
     const world = createHostWorld();
 
     expect(() => alive(world.host.loadLibrary(declaration([{ name: "echo", symbol: "echo_absent", kind: "bytes" }]), echoLibraryPath))).toThrow(
-      /does not export every symbol echo declares/,
+      /echo does not export every symbol it declares/,
     );
     expect(() => alive(world.host.loadLibrary(declaration(), `${echoLibraryPath}.absent`))).toThrow(/is not at/);
     expect(hostReaches(world, "echo")).toBe(false);

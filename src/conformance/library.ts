@@ -1,25 +1,12 @@
 import koffi from "koffi";
 import { RefusalError, type PluginContext } from "../context/index.js";
-import { OutOfMemoryError, type LibraryDefinition, type LibraryService, type LoadedLibrary } from "../host/index.js";
-import type { LibraryContract, LibraryDeclaration } from "../standard/answers.js";
-import { FunctionKind } from "../standard/constants.js";
+import { boundDefinitionOf, OutOfMemoryError, type LibraryDefinition, type LibraryService, type LoadedLibrary } from "../host/index.js";
+import { isDefinition } from "../host/libraries.js";
+import type { LibraryDeclaration } from "../standard/index.js";
 import { refuseUnknownKeys, type Observer } from "./expectations.js";
+import { declarationOf, readAnsweredContracts, refusedAt, type GivenDeclaration } from "./given-library.js";
 import type { LayerVector } from "./vectors.js";
 import { alive, inertEntry, settled, type BuiltPlugin, type DriverWorld } from "./world.js";
-
-interface GivenFunction {
-  readonly name: string;
-  readonly symbol: string;
-  readonly kind: string;
-}
-
-interface GivenDeclaration {
-  readonly importName: string;
-  readonly version: string;
-  readonly release?: string;
-  readonly services?: readonly { readonly id: string; readonly revision: number; readonly functions: readonly GivenFunction[] }[];
-  readonly contracts?: readonly LibraryContract[];
-}
 
 type Step =
   | { readonly load: true }
@@ -48,7 +35,6 @@ interface LibraryGiven {
   readonly steps: readonly Step[];
 }
 
-const kinds: Readonly<Record<string, number>> = { bytes: FunctionKind.Bytes, definition: FunctionKind.Definition };
 const stepKeys = [
   "load",
   "get",
@@ -88,7 +74,8 @@ const neverProvided = "never-provided";
 
 /** The head of the echo library's `echo_definition`, as its `test/echo/echo.h` lays it out. */
 const echoDefinition = koffi.struct({ size: "uint32_t", context: "void *", echo: "void *", release: "void *", count_unloads: "void *" });
-const echoOperation = koffi.proto("int32_t", ["void *", "const void *", "size_t", "_Out_ void **", "_Out_ size_t *"]);
+const echoAnswer = koffi.struct({ size: "uint32_t", bytes: "void *", length: "size_t" });
+const echoOperation = koffi.proto("int32_t", ["void *", "const void *", "size_t", "void *"]);
 const releaseOperation = koffi.proto("void", ["void *", "void *"]);
 const countUnloadsOperation = koffi.proto("void", ["void *", "void *"]);
 
@@ -114,33 +101,8 @@ function checkGiven(vector: LayerVector): LibraryGiven {
   return given;
 }
 
-/** The declaration as the suite builds it, each kind read by the standard's constant and no function given context facts. */
-function declarationOf(given: GivenDeclaration | undefined): LibraryDeclaration {
-  if (given === undefined) {
-    return { importName: "", version: "", release: null, services: [] };
-  }
-  return {
-    importName: given.importName,
-    version: given.version,
-    release: given.release ?? null,
-    services: (given.services ?? []).map((service) => ({
-      id: service.id,
-      revision: service.revision,
-      functions: service.functions.map((declared) => {
-        const kind = kinds[declared.kind];
-        if (kind === undefined) {
-          throw new Error(`The declaration names the kind ${declared.kind}, which this driver does not know.`);
-        }
-        return { name: declared.name, symbol: declared.symbol, kind, context: 0 };
-      }),
-    })),
-    ...(given.contracts === undefined ? {} : { contracts: given.contracts }),
-  };
-}
-
-function isDefinition(object: unknown): object is LibraryDefinition {
-  return typeof object === "object" && object !== null && "pointer" in object && "library" in object;
-}
+/** What a run declares when its vector gives no declaration. */
+const nothingDeclared: LibraryDeclaration = { importName: "", version: "", release: null, services: [] };
 
 function definitionOperations(definition: LibraryDefinition): Record<string, unknown> {
   return koffi.decode(definition.pointer, echoDefinition) as Record<string, unknown>;
@@ -154,6 +116,7 @@ class LibraryRun {
   readonly holdingsReleased: [string, string][] = [];
   loaded = false;
   callersMistake = false;
+  refusedAt = "";
   readonly #declaration: LibraryDeclaration;
   readonly #contexts = new Map<string, PluginContext>();
   /** Each holder's latest resolved object, by `<holder> <id>`. */
@@ -175,7 +138,7 @@ class LibraryRun {
     readonly given: LibraryGiven,
     readonly readsAddresses: boolean,
   ) {
-    this.#declaration = declarationOf(given.declaration);
+    this.#declaration = given.declaration === undefined ? nothingDeclared : declarationOf(given.declaration);
     const owners = given.owners ?? [];
     world.register([...owners.map((owner) => this.#owner(owner)), ...given.holders.map((holder) => this.#holder(holder))]);
     for (const owner of owners) {
@@ -343,6 +306,7 @@ class LibraryRun {
       this.#library = alive(this.world.host.loadLibrary(this.#declaration, this.echoLibraryPath));
       this.loaded = true;
     } catch (error) {
+      this.refusedAt = refusedAt(error);
       this.callersMistake = !(error instanceof RefusalError || error instanceof OutOfMemoryError);
       return;
     }
@@ -351,23 +315,10 @@ class LibraryRun {
     }
   }
 
-  /**
-   * Reads each definition's address by calling its symbol on a handle of the suite's own, opened while the layer holds
-   * the binary, so it is the same mapping, and closed again before the next step.
-   */
   #readAddresses(): void {
-    const binary = koffi.load(this.echoLibraryPath);
-    try {
-      for (const service of this.#declaration.services) {
-        const definition = service.functions.find((declared) => declared.kind === FunctionKind.Definition);
-        if (definition !== undefined) {
-          const answered = (binary.func(definition.symbol, "void *", []) as () => object | null)();
-          this.#addresses.set(service.id, answered === null ? 0n : koffi.address(answered));
-        }
-      }
-    } finally {
-      binary.unload();
-    }
+    readAnsweredContracts(this.echoLibraryPath, this.#declaration, this.world.standard, (id, { address }) => {
+      this.#addresses.set(id, address);
+    });
   }
 
   #get(holder: string, id: string): void {
@@ -383,22 +334,22 @@ class LibraryRun {
   }
 
   #declaresDefinition(id: string): boolean {
-    return this.#declaration.services.some((service) => service.id === id && service.functions.some((declared) => declared.kind === FunctionKind.Definition));
+    return this.#declaration.services.some((service) => service.id === id && isDefinition(service));
   }
 
   #echo(definition: LibraryDefinition, text: string): string {
     const operations = definitionOperations(definition);
     const input = new TextEncoder().encode(text);
-    const output: (object | null)[] = [null];
-    const outputLength: number[] = [0];
-    const status = koffi.call(operations.echo, echoOperation, operations.context, input, input.length, output, outputLength) as number;
+    const answer = koffi.alloc(echoAnswer, 1) as object;
+    koffi.encode(answer, echoAnswer, { size: koffi.sizeof(echoAnswer), bytes: null, length: 0 });
     try {
-      const answered = output[0] === null || output[0] === undefined ? new Uint8Array(0) : new Uint8Array(koffi.view(output[0], Number(outputLength[0])));
+      const status = koffi.call(operations.echo, echoOperation, operations.context, input, input.length, answer) as number;
+      const { bytes, length } = koffi.decode(answer, echoAnswer) as { bytes: object | null; length: number };
+      const answered = bytes === null ? new Uint8Array(0) : new Uint8Array(koffi.view(bytes, Number(length)));
       return status === 0 ? new TextDecoder().decode(answered) : `status ${status}`;
     } finally {
-      if (output[0] !== null && output[0] !== undefined) {
-        koffi.call(operations.release, releaseOperation, operations.context, output[0]);
-      }
+      koffi.call(operations.release, releaseOperation, operations.context, answer);
+      koffi.free(answer);
     }
   }
 
@@ -419,7 +370,7 @@ class LibraryRun {
   }
 
   #definitionOf(holder: string): LibraryDefinition {
-    const definition = [...this.#resolved].reverse().find(([key, object]) => key.startsWith(`${holder} `) && isDefinition(object))?.[1];
+    const definition = [...this.#resolved].reverse().map(([key, object]) => (key.startsWith(`${holder} `) ? boundDefinitionOf(object) : undefined)).find((bound) => bound !== undefined);
     if (definition === undefined) {
       throw new Error(`${holder} resolved no definition.`);
     }
@@ -445,7 +396,7 @@ class LibraryRun {
   #sameObject(): boolean {
     return (
       this.#servedDefinitions.length > 0 &&
-      this.#servedDefinitions.every(([id, object]) => isDefinition(object) && koffi.address(object.pointer) === this.#addresses.get(id))
+      this.#servedDefinitions.every(([id, object]) => koffi.address(boundDefinitionOf(object)?.pointer ?? null) === this.#addresses.get(id))
     );
   }
 
@@ -453,6 +404,7 @@ class LibraryRun {
     return {
       loaded: () => this.loaded,
       callersMistake: () => this.callersMistake,
+      refusedAt: () => this.refusedAt,
       got: () => [...this.got],
       sameObject: () => this.#sameObject(),
       echoed: () => [...this.echoed],
@@ -475,7 +427,7 @@ class LibraryRun {
  */
 export async function driveLibrary(vector: LayerVector, world: DriverWorld, echoLibraryPath: string | undefined): Promise<Record<string, Observer>> {
   if (echoLibraryPath === undefined) {
-    throw new Error(`The vector ${vector.id} loads the core's echo library, and the driver was given no echoLibraryPath.`);
+    throw new Error(`The vector ${vector.id} loads the standard's echo library, and the driver was given no echoLibraryPath.`);
   }
   const given = checkGiven(vector);
   const run = new LibraryRun(world, echoLibraryPath, given, "sameObject" in vector.then);

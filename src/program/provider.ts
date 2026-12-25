@@ -27,11 +27,11 @@ export class HostProvider {
     this.#bound = bound;
   }
 
-  /** @throws Error when the library serves no described definition under `id`. */
+  /** @throws Error when the library serves no definition under `id`. */
   static of(library: LoadedLibrary, id: string): HostProvider {
     const bound = library.described.get(id);
     if (bound === undefined) {
-      throw new Error(`The host library ${library.declaration.importName} serves no described ${id}.`);
+      throw new Error(`The host library ${library.declaration.importName} serves no ${id}.`);
     }
     return new HostProvider(bound);
   }

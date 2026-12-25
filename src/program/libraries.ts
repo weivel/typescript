@@ -8,7 +8,7 @@ import type { Standard } from "../standard/index.js";
 export const declarationFileName = "library.json";
 
 /**
- * Loads a C library from its binary and the declaration the standard reads, as host services, withholding
+ * Loads a library from its binary and the declaration the standard reads, as host services, withholding
  * `weivel.host`, `weivel.scope` and `weivel.events` from every plugin: the program binds the first two for itself, a
  * scope is made for one plugin and handed to no other, and the events a plugin is offered are always the bus's own.
  *

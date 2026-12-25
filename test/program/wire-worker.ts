@@ -14,11 +14,11 @@ const description = readDescription(pointer);
 const addon = loadWireAddon(addonPath);
 const standard = loadStandard(standardPath);
 const exporter = new Wire(addon, standard, {});
-exporter.contract("probe", description, koffi.address(pointer));
+exporter.contract("wire.probe", description, koffi.address(pointer));
 const at = process.platform === "win32" ? `\\\\.\\pipe\\weivel-worker-${randomBytes(6).toString("hex")}` : join(mkdtempSync("/tmp/weivel-worker-"), "w");
 const secret = randomBytes(32);
-const exportId = exporter.listen(["probe"], at, secret) as number;
-exporter.provide(exportId, "p", "p", new Map([["probe", { scalars: ({ flags }: { flags: number }) => ({ inverted: ~flags >>> 0, doubled: 0, negated: 0, half: 0, grown: 0 }) }]]));
+const exportId = exporter.listen(["wire.probe"], at, secret) as number;
+exporter.provide(exportId, "p", "p", new Map([["wire.probe", { scalars: ({ flags }: { flags: number }) => ({ inverted: ~flags >>> 0, doubled: 0, negated: 0, half: 0, grown: 0 }) }]]));
 let mirrored: (mirror: WireMirror) => void = () => {};
 const mirror = new Promise<WireMirror>((resolve) => (mirrored = resolve));
 const importer: Wire = new Wire(addon, standard, {
@@ -27,7 +27,7 @@ const importer: Wire = new Wire(addon, standard, {
     mirrored(offered);
   },
 });
-importer.contract("probe", description, koffi.address(pointer));
+importer.contract("wire.probe", description, koffi.address(pointer));
 importer.connect(at, secret);
 const probe = (await mirror).capabilities[0]!.implementation as { scalars(inputs: object): Promise<unknown> };
 for (let call = 0; call < 20; call++) {

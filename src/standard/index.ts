@@ -12,6 +12,8 @@ export type {
   Discovery,
   LibraryFunction,
   LibraryContract,
+  LibraryMadeAtRunTime,
+  ReadContract,
   LibraryService,
   LibraryDeclaration,
 } from "./answers.js";
@@ -27,6 +29,7 @@ export {
   type Secrets,
   type SettingValue,
 } from "./services.js";
+export { StandardContracts } from "./contracts.js";
 export { EventBus, EventBusError, type EventBusOptions } from "./event-bus.js";
 export {
   Standard,

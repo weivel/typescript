@@ -20,7 +20,7 @@ interface ProbeContract {
 const warmUpCalls = 200;
 const timedCalls = 2000;
 const repetitions = 5;
-const capability = "probe";
+const capability = "wire.probe";
 const boundMillis = 30_000;
 
 export interface EngineCallOptions {
@@ -44,7 +44,7 @@ export interface EngineCallReading {
 function probeContract(standardLibraryPath: string | undefined, probeLibraryPath: string): ProbeContract {
   const standard = loadStandard(standardLibraryPath);
   const pointer = (koffi.load(probeLibraryPath).func("wire_probe_description", "void *", []) as () => object)();
-  if (standard.checkDescription(pointer, null).status !== Status.Ok) {
+  if (standard.checkDescription(pointer).status !== Status.Ok) {
     throw new Error("The standard refuses the probe's description.");
   }
   return { description: readDescription(pointer), pointer: koffi.address(pointer) };

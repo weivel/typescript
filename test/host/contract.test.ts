@@ -310,7 +310,7 @@ const echoDeclaration = (ids: readonly string[]): LibraryDeclaration => ({
   importName: "echo",
   version: "0.1.0",
   release: "echo_release",
-  services: ids.map((id) => ({ id, revision: 1, functions: [{ name: "echo", symbol: "echo_echo", kind: FunctionKind.Bytes, context: 0 }] })),
+  services: ids.map((id) => ({ id, revision: 1, functions: [{ name: "echo", symbol: "echo_echo", context: 0 }] })),
 });
 
 afterEach(() => {
@@ -348,9 +348,9 @@ function countLibraryCalls(): LibraryCounts {
   return counts;
 }
 
-const echoFunctions = ["echo", "fail", "garbage"].map((name) => ({ name, symbol: `echo_${name}`, kind: FunctionKind.Bytes, context: 0 }));
+const echoFunctions = ["echo", "fail", "garbage"].map((name) => ({ name, symbol: `echo_${name}`, context: 0 }));
 
-describe("loading a C library", () => {
+describe("loading a library", () => {
   it("releases the library's output after every call, a failed one included", () => {
     const world = sinkingWorld();
     const counts = countLibraryCalls();

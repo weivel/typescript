@@ -3,6 +3,7 @@ The `standard` module: the standard's library loaded through koffi, its declarat
 <!-- generated: source-children -->
 - [answers.ts](../../../../src/standard/answers.ts) - the standard's answers as values: refusals, manifests, identities, discovered plugins, library declarations
 - [constants.ts](../../../../src/standard/constants.ts) - the standard's refusal, identity and function kind codes
+- [contracts.ts](../../../../src/standard/contracts.ts) - `StandardContracts`: the contracts of a library's text, and what holds a library to them
 - [declarations.ts](../../../../src/standard/declarations.ts) - the standard's structs and function signatures for koffi
 - [entry.ts](../../../../src/standard/entry.ts) - `registrationOf`: a discovered plugin's manifest and an entry that imports its module and activates the export named
 - [event-bus.ts](../../../../src/standard/event-bus.ts) - `EventBus`: the standard's event bus, its wake a koffi registered callback

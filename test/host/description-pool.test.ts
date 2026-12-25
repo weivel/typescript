@@ -23,7 +23,7 @@ function walkerWith(blockingCalls: BlockingCalls | undefined): { readonly walker
   const declaration = standard.readLibrary(readFileSync(join(fixtureDirectory, "library.json"), "utf8")).value as LibraryDeclaration;
   const world = createHostWorld(
     {},
-    { descriptionCheck: (description, definition) => standard.checkDescription(description, definition), ...(blockingCalls === undefined ? {} : { blockingCalls }) },
+    { contractsReader: standard, ...(blockingCalls === undefined ? {} : { blockingCalls }) },
   );
   alive(world.host.loadLibrary(declaration, describedLibraryPath));
   const handles = registerDirectory(world, pluginDirectory([plugin({ importName: "holder", services: { consumes: [walkerId] } })]));

@@ -2,12 +2,11 @@ import koffi from "koffi";
 import { createCore, EdgeSource, loadCoreLibrary, Status, type Core, type CoreLibrary, type Manifest } from "../core/index.js";
 import { wrapperHooks } from "../core/core.js";
 import { PluginContexts, type Logger, type PluginContext } from "../context/index.js";
-import type { BlockingCalls, BoundDefinition } from "../host/description/definition.js";
+import { boundDefinitionOf, type BlockingCalls, type BoundDefinition } from "../host/description/definition.js";
 import { Host, hostInternals } from "../host/host.js";
 import type { HostOptions } from "../host/model.js";
-import { bindBareBytesFunction, type LibraryDefinition } from "../host/libraries.js";
+import { bindBareBytesFunction } from "../host/libraries.js";
 import type { LibraryDeclaration } from "../standard/answers.js";
-import { FunctionKind } from "../standard/constants.js";
 import { standardStructs } from "../standard/declarations.js";
 import { loadStandard } from "../standard/standard.js";
 import { standardBlockingCalls } from "../program/wire/blocking.js";
@@ -33,8 +32,10 @@ export interface BenchmarkOptions {
 }
 
 export interface LibraryBenchmarkOptions extends BenchmarkOptions {
-  /** A build of the core's `echo` test library, whose `echo_echo` answers its input. */
+  /** A build of the standard's `echo` test library, whose `echo_echo` answers its input. */
   readonly echoLibraryPath: string;
+  /** The standard whose reader the host is given; the package's own `native/` when absent. */
+  readonly standardLibraryPath?: string;
 }
 
 /** The plain object a provider registers; the call measured is `add`. */
@@ -43,7 +44,7 @@ export interface Arithmetic {
 }
 
 const arithmeticId = "provider:arithmetic";
-const echoId = "echo";
+const echoId = "echo-bytes";
 
 const silentLogger: Logger = { debug() {}, info() {}, warn() {}, error() {} };
 
@@ -74,7 +75,8 @@ function openPlugin(core: Core, contexts: PluginContexts, manifest: Manifest): O
 }
 
 const providerManifest: Manifest = { importName: "provider", services: { provides: [{ id: arithmeticId }] } };
-const echoDefinitionId = "echo-definition";
+const echoDefinitionId = "echo";
+const walkerId = "described-walker";
 const mirrorId = "described-mirror";
 const consumerManifest: Manifest = {
   importName: "consumer",
@@ -248,7 +250,7 @@ const echoDeclaration: LibraryDeclaration = {
   importName: "echo",
   version: "0.1.0",
   release: "echo_release",
-  services: [{ id: echoId, revision: 1, functions: [{ name: "echo", symbol: "echo_echo", kind: FunctionKind.Bytes, context: 0 }] }],
+  services: [{ id: echoId, revision: 1, functions: [{ name: "echo", symbol: "echo_echo", context: 0 }] }],
 };
 
 /** `echo_echo` called through a bare koffi binding of the host's bytes ABI, its answer released as the host releases it. */
@@ -270,7 +272,7 @@ function bareEcho(library: koffi.IKoffiLib, input: Uint8Array): MeasuredPath {
 }
 
 /**
- * Times a call into a C library through the host's bytes binding, 16 bytes in and the same 16 back, against the same
+ * Times a call into a library through the host's bytes binding, 16 bytes in and the same 16 back, against the same
  * `echo_echo` with the same input called through a bare koffi binding, its answer released as the host releases it.
  */
 export async function benchmarkLibraryCall(options: LibraryBenchmarkOptions): Promise<FfiCallSummaries> {
@@ -300,12 +302,15 @@ const echoDefinitionDeclaration: LibraryDeclaration = {
   importName: "echo",
   version: "0.2.0",
   release: null,
-  services: [{ id: echoDefinitionId, revision: 1, functions: [{ name: "definition", symbol: "echo_service_definition", kind: FunctionKind.Definition, context: 0 }] }],
+  services: [{ id: echoDefinitionId, revision: 1, functions: [] }],
+  describedBy: "echo_contracts",
 };
 
 /** The head of the echo library's `echo_definition`: its size, context and the two operations the call makes. */
 const echoDefinitionHead = koffi.struct({ size: "uint32_t", context: "void *", echo: "void *", release: "void *" });
-const echoOperation = koffi.proto("int32_t", ["void *", "const void *", "size_t", "_Out_ void **", "_Out_ size_t *"]);
+/** The echo library's `echo_answer`. */
+const echoAnswer = koffi.struct({ size: "uint32_t", bytes: "void *", length: "size_t" });
+const echoOperation = koffi.proto("int32_t", ["void *", "const void *", "size_t", "void *"]);
 const releaseOperation = koffi.proto("void", ["void *", "void *"]);
 
 /**
@@ -316,15 +321,14 @@ const releaseOperation = koffi.proto("void", ["void *", "void *"]);
  */
 function definitionEcho(definition: object, input: Uint8Array): MeasuredPath {
   const head = koffi.decode(definition, echoDefinitionHead) as { context: unknown; echo: unknown; release: unknown };
-  const output: (object | null)[] = [null];
-  const outputLength: number[] = [0];
+  const answer = sizedBlock(echoAnswer);
+  const lengthAt = koffi.offsetof(echoAnswer, "length");
   return () => {
-    const status = koffi.call(head.echo, echoOperation, head.context, input, input.length, output, outputLength) as number;
-    if (output[0] !== null) {
-      koffi.call(head.release, releaseOperation, head.context, output[0]);
-    }
-    if (status !== 0 || Number(outputLength[0]) !== input.length) {
-      throw new Error(`The definition's echo answered status ${String(status)} with ${String(outputLength[0])} bytes.`);
+    const status = koffi.call(head.echo, echoOperation, head.context, input, input.length, answer) as number;
+    const length = Number(koffi.decode(answer, lengthAt, "size_t"));
+    koffi.call(head.release, releaseOperation, head.context, answer);
+    if (status !== 0 || length !== input.length) {
+      throw new Error(`The definition's echo answered status ${String(status)} with ${String(length)} bytes.`);
     }
     return status;
   };
@@ -339,13 +343,13 @@ function definitionEcho(definition: object, input: Uint8Array): MeasuredPath {
  * before it: the address the consumer resolved is the address the symbol answered, or the benchmark throws.
  */
 export async function benchmarkDefinitionCall(options: LibraryBenchmarkOptions): Promise<SameLanguageCallSummaries> {
-  const host = benchmarkHost(options);
+  const host = benchmarkHost(options, { contractsReader: loadStandard(options.standardLibraryPath) });
   const bareLibrary = koffi.load(options.echoLibraryPath);
   try {
     host.loadLibrary(echoDefinitionDeclaration, options.echoLibraryPath);
     const { core, contexts } = hostInternals(host);
     const consumer = openPlugin(core, contexts, consumerManifest).context;
-    const resolved = consumer.services.get(consumer.service<LibraryDefinition>(echoDefinitionId));
+    const resolved = boundDefinitionOf(consumer.services.get(consumer.service(echoDefinitionId)));
     const answered = (bareLibrary.func("echo_service_definition", "void *", []) as () => object)();
     if (resolved === undefined || koffi.address(resolved.pointer) !== koffi.address(answered)) {
       throw new Error("The definition the consumer resolved is not the pointer echo_service_definition answered.");
@@ -369,8 +373,6 @@ export async function benchmarkDefinitionCall(options: LibraryBenchmarkOptions):
 export interface DescribedBenchmarkOptions extends LibraryBenchmarkOptions {
   /** A build of the standard's `described` test library. */
   readonly describedLibraryPath: string;
-  /** The standard whose check the host runs on the description; the package's own `native/` when absent. */
-  readonly standardLibraryPath?: string;
 }
 
 export interface DescribedCallSummaries extends FfiCallSummaries {
@@ -378,18 +380,17 @@ export interface DescribedCallSummaries extends FfiCallSummaries {
   readonly echoCall: Summary;
 }
 
+/** The described library, whose mirror and walker the benchmarks call. */
 const describedDeclaration: LibraryDeclaration = {
   importName: "described",
   version: "1.0.0",
   release: null,
   services: [
-    {
-      id: mirrorId,
-      revision: 1,
-      description: "described_mirror_description",
-      functions: [{ name: "definition", symbol: "described_mirror_definition", kind: FunctionKind.Definition, context: 0 }],
-    },
+    { id: mirrorId, revision: 1, functions: [] },
+    { id: walkerId, revision: 1, functions: [] },
   ],
+  contracts: [{ capability: "described.mirroring", revision: 1 }],
+  describedBy: "described_contracts",
 };
 
 /** The text and counted array both paths hand `reflect`, shaped as a request's path and header names. */
@@ -538,7 +539,7 @@ function refuseUnlessReflected(reflected: Reflected | undefined, path: string): 
 export async function benchmarkDescribedCall(options: DescribedBenchmarkOptions): Promise<DescribedCallSummaries> {
   const standard = loadStandard(options.standardLibraryPath);
   const host = benchmarkHost(options, {
-    descriptionCheck: (description, definition) => standard.checkDescription(description, definition),
+    contractsReader: standard,
   });
   const bareLibrary = koffi.load(options.describedLibraryPath);
   let hand: HeldPath | undefined;
@@ -576,22 +577,7 @@ export async function benchmarkDescribedCall(options: DescribedBenchmarkOptions)
   }
 }
 
-const walkerId = "described-walker";
 const walkerConsumerManifest: Manifest = { importName: "walker-consumer", services: { consumes: [{ id: walkerId }] } };
-const walkerDeclaration: LibraryDeclaration = {
-  importName: "described",
-  version: "1.0.0",
-  release: null,
-  services: [
-    {
-      id: walkerId,
-      revision: 1,
-      description: "described_walker_description",
-      functions: [{ name: "definition", symbol: "described_walker_definition", kind: FunctionKind.Definition, context: 0 }],
-    },
-  ],
-};
-
 /** The walker's head up to `wait`, declared by hand as a binding written for one operation declares it. */
 const handWalkerHead = koffi.struct({
   size: "uint32_t",
@@ -656,12 +642,12 @@ async function sampleBlockingPair(direct: MeasuredPath, awaited: AwaitedPath, sa
 export async function benchmarkBlockingCall(options: DescribedBenchmarkOptions): Promise<FfiCallSummaries> {
   const standard = loadStandard(options.standardLibraryPath);
   const host = benchmarkHost(options, {
-    descriptionCheck: (description, definition) => standard.checkDescription(description, definition),
+    contractsReader: standard,
   });
   const bareLibrary = koffi.load(options.describedLibraryPath);
   const waited = koffi.alloc("uint64_t", 1) as object;
   try {
-    host.loadLibrary(walkerDeclaration, options.describedLibraryPath);
+    host.loadLibrary(describedDeclaration, options.describedLibraryPath);
     const { core, contexts } = hostInternals(host);
     const consumer = openPlugin(core, contexts, walkerConsumerManifest).context;
     const walker = consumer.services.get(consumer.service<BoundDefinition>(walkerId));
@@ -697,10 +683,10 @@ export interface EngineInvokeOptions extends DescribedBenchmarkOptions {
 async function walkerWait(options: DescribedBenchmarkOptions, blockingCalls: BlockingCalls | undefined): Promise<{ wait: AwaitedPath; host: Host }> {
   const standard = loadStandard(options.standardLibraryPath);
   const host = benchmarkHost(options, {
-    descriptionCheck: (description, definition) => standard.checkDescription(description, definition),
+    contractsReader: standard,
     ...(blockingCalls === undefined ? {} : { blockingCalls }),
   });
-  host.loadLibrary(walkerDeclaration, options.describedLibraryPath);
+  host.loadLibrary(describedDeclaration, options.describedLibraryPath);
   const { core, contexts } = hostInternals(host);
   const consumer = openPlugin(core, contexts, walkerConsumerManifest).context;
   const walker = consumer.services.get(consumer.service<BoundDefinition>(walkerId));

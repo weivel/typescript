@@ -180,8 +180,8 @@ export class RunEvents {
   }
 
   #offer(plugin: bigint, definition: object): PluginEvents {
-    const bound = bindDefinitionSynchronously(definition, this.#standard.eventsDescription(), (description, answered) =>
-      this.#standard.checkDescription(description, answered),
+    const bound = bindDefinitionSynchronously(definition, this.#standard.eventsDescription(), (description) =>
+      this.#standard.checkDescription(description),
     );
     const offered = new OfferedEvents(bound, this.#log);
     let withdraw: (() => void) | undefined = alive(this.#host.registerPluginService(plugin, { id: this.#eventsId }, offered));

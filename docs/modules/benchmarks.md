@@ -1,6 +1,6 @@
 # The `benchmarks` module
 
-How this package samples the rows of the core's `docs/contract/benchmarks.md` that reach C libraries; the gates and
+How this package samples the rows of the core's `docs/contract/benchmarks.md` that reach libraries; the gates and
 their budgets are the conformance kit's `docs/benchmarks.md`, read from its `benchmarks/typescript.txt`. The code is in
 [src/benchmarks/](../source/src/benchmarks/README.md).
 

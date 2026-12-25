@@ -5,7 +5,7 @@ import { HandleHoldings } from "../../src/host/description/handles.ts";
 import { DescribedKind, DescribedReturn, DescribedRole } from "../../src/host/description/layout.ts";
 import { readDescription, type DescribedParameter, type Description } from "../../src/host/description/reader.ts";
 import { bindDefinition, OperationNotOfferedError, type BoundDefinition, type DescribedHandle } from "../../src/host/index.ts";
-import { describedLibraryPath } from "./world.ts";
+import { describedDescription, describedLibraryPath } from "./world.ts";
 
 const pointerSize = koffi.sizeof("void *");
 const lendPrototype = koffi.proto("int", ["void *", "void *"]);
@@ -91,7 +91,7 @@ function lent(lendingCopy = false): Lent {
   binaries.push(binary);
   const symbol = (name: string): object => (binary.func(name, "void *", []) as () => object)();
   const walkerPointer = symbol("described_walker_definition");
-  const walker = readDescription(symbol("described_walker_description"));
+  const walker = readDescription(describedDescription("described-walker"));
   const events: string[] = [];
   const walkerSize = koffi.decode(walkerPointer, "uint32_t") as number;
   const copy = koffi.alloc("uint8_t", walkerSize) as object;
@@ -116,7 +116,7 @@ function lent(lendingCopy = false): Lent {
   return {
     lender: bindDescribed({ definition: { library: "lender", pointer: block }, description: lenderDescription(walker), holdings, isOpen: () => true }),
     ownWalker: bindDescribed({ definition: { library: "lender", pointer: walkerPointer }, description: walker, holdings, isOpen: () => true }),
-    mirror: bindDefinition(symbol("described_mirror_definition"), symbol("described_mirror_description")),
+    mirror: bindDefinition(symbol("described_mirror_definition"), describedDescription("described-mirror")),
     events,
     releaseCursor: koffi.address(koffi.decode(walkerPointer, releaseCursorOffset, "void *") as object),
     releaseLoan: koffi.address(releaseLoan),

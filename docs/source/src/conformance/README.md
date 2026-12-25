@@ -5,6 +5,7 @@ The `conformance` module: the driver that reads the kit's layer vectors and witn
 - [description.ts](../../../../src/conformance/description.ts) - the `description` op: a described library loaded, bound and called, its holders, blocking operations and refusals
 - [driver.ts](../../../../src/conformance/driver.ts) - `witnessLayerVector`: runs one vector by its op and answers what it observed, the logs and the error sink
 - [expectations.ts](../../../../src/conformance/expectations.ts) - matching each `then` field to the observer that answers it, refusing a field no observer knows
+- [given-library.ts](../../../../src/conformance/given-library.ts) - a vector's library declaration as a value, what the library's text names read on the suite's own, and where a refused load says its fault is
 - [host-plugins.ts](../../../../src/conformance/host-plugins.ts) - the manifests and generated entries of a `host` vector's plugins, and the interpreter of their steps
 - [host.ts](../../../../src/conformance/host.ts) - `witnessHostVector`: lays a `host` vector out, runs the host program over it under the 30-second bound, and answers its record and exit code
 - [index.ts](../../../../src/conformance/index.ts) - the module's exports

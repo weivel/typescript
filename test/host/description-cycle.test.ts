@@ -48,8 +48,8 @@ const comparison = koffi.proto("int", ["const void *", "const void *"]);
  * through the type's call type during the call, and reads it back inside that call, while the memory koffi wrote it
  * into is still alive.
  *
- * @implNote The C function is the C library's qsort, over two copies, since its comparison is the one callback every
- * platform's C library offers; koffi itself crashes calling back into a callback it registered.
+ * @implNote The C function is the library's qsort, over two copies, since its comparison is the one callback every
+ * platform's library offers; koffi itself crashes calling back into a callback it registered.
  */
 function throughC<Answer>(layouts: DescribedLayouts, type: LaidOutType, object: unknown, read: (pointer: object) => Answer): Answer {
   const arena = new CallArena();

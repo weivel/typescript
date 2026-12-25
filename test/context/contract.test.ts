@@ -10,6 +10,7 @@ import { stubHostDirectory, stubHostLibraryPath } from "../program/world.ts";
 import { realStandard } from "../real-standard.ts";
 
 const tally = "stub-host.tally";
+const relay = "stub-host.relay";
 const unpublished = "elsewhere.tally";
 
 function contractDeclaration(): LibraryDeclaration {
@@ -22,7 +23,7 @@ function contractDeclaration(): LibraryDeclaration {
 
 function checkingWorld(): HostWorld {
   const standard = realStandard();
-  return createHostWorld({}, { descriptionCheck: (description, definition) => standard.checkDescription(description, definition) });
+  return createHostWorld({}, { contractsReader: standard });
 }
 
 function loadContract(world: HostWorld): LoadedLibrary {
@@ -30,7 +31,7 @@ function loadContract(world: HostWorld): LoadedLibrary {
 }
 
 function providerContext(world: HostWorld): PluginContext {
-  const manifest = { importName: "provider", capabilities: { provides: [tally, unpublished] } } as Manifest;
+  const manifest = { importName: "provider", capabilities: { provides: [tally, relay, unpublished] } } as Manifest;
   const plugin = alive(world.host.register(manifest, { activate() {} })).plugin!;
   return alive(world.host.open(plugin));
 }
@@ -131,21 +132,19 @@ describe("a provide of a capability no loaded library publishes a contract for",
 describe("a library publishing a contract", () => {
   it("publishes it with no service, read by the standard, registering nothing", () => {
     const world = checkingWorld();
-    const contractsAlone = JSON.parse(readFileSync(join(stubHostDirectory, "library-declares-a-contract.json"), "utf8"));
-    delete contractsAlone.services;
-    const read = realStandard().readLibrary(JSON.stringify(contractsAlone));
+    const read = realStandard().readLibrary(readFileSync(join(stubHostDirectory, "library-publishes-the-relay.json"), "utf8"));
 
     const library = alive(world.host.loadLibrary(read.value!, stubHostLibraryPath));
     const context = providerContext(world);
 
     expect(read.value?.services).toEqual([]);
-    expect([library.services.size, library.definitions.size, library.described.size]).toEqual([0, 0, 0]);
-    expect(mismatchOf(() => context.provide(context.capability(tally), implementation("run"))).subject).toBe("count");
+    expect([library.services.size, library.described.size]).toEqual([0, 0]);
+    expect(mismatchOf(() => context.provide(context.capability(relay), implementation())).capability).toBe(relay);
   });
 
   it("is refused by the standard's read and by the host when it declares neither a service nor a contract", () => {
     const world = checkingWorld();
-    const neither: LibraryDeclaration = { ...contractDeclaration(), services: [], contracts: [] };
+    const neither: LibraryDeclaration = { ...contractDeclaration(), services: [], contracts: [], describedBy: undefined };
 
     expect(realStandard().readLibrary(JSON.stringify({ importName: "neither", version: "1.0.0" })).value).toBeUndefined();
     expect(() => world.host.loadLibrary(neither, stubHostLibraryPath)).toThrow("declares neither a service nor a contract");
@@ -163,15 +162,15 @@ describe("a library publishing a contract", () => {
 
   it("is refused at the load while another live library publishes one for the same capability", () => {
     const world = checkingWorld();
-    loadContract(world);
-    const second: LibraryDeclaration = { ...contractDeclaration(), importName: "second-tally", services: [] };
+    const publishing = realStandard().readLibrary(readFileSync(join(stubHostDirectory, "library-publishes-the-relay.json"), "utf8")).value!;
+    alive(world.host.loadLibrary(publishing, stubHostLibraryPath));
 
-    expect(() => world.host.loadLibrary(second, stubHostLibraryPath)).toThrow(`A contract for ${tally} is already published`);
+    expect(() => world.host.loadLibrary({ ...publishing, importName: "second-relay" }, stubHostLibraryPath)).toThrow(`A contract for ${relay} is already published`);
   });
 
-  it("is refused at the load when its contract's description is declared to a host given no description check", () => {
+  it("is refused at the load when the library carries a text and the host was given no reader", () => {
     const world = createHostWorld();
 
-    expect(() => world.host.loadLibrary(contractDeclaration(), stubHostLibraryPath)).toThrow("given no descriptionCheck");
+    expect(() => world.host.loadLibrary(contractDeclaration(), stubHostLibraryPath)).toThrow("given no contractsReader");
   });
 });

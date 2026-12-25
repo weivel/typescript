@@ -54,7 +54,7 @@ function endpoint(): string {
 
 function wireWith(listener: ConstructorParameters<typeof Wire>[2]): Wire {
   const made = new Wire(addon, standard, listener);
-  made.contract("probe", description, koffi.address(pointer));
+  made.contract("wire.probe", description, koffi.address(pointer));
   opened.push(new WeakRef(made));
   return made;
 }
@@ -130,8 +130,8 @@ async function closeBetweenPrograms(): Promise<void> {
   const provider = { scalars: () => serve(answered), open: () => serve({ cursor: true }), step: () => serve(1), release_cursor: () => {} };
   const at = endpoint();
   const secret = randomBytes(32);
-  const exportId = exporter.listen(["probe"], at, secret) as number;
-  exporter.provide(exportId, "p", "p", new Map([["probe", provider]]));
+  const exportId = exporter.listen(["wire.probe"], at, secret) as number;
+  exporter.provide(exportId, "p", "p", new Map([["wire.probe", provider]]));
   const imported = importerOf(at, secret);
   importer = imported.importer;
   if (pick(10) === 0) {
