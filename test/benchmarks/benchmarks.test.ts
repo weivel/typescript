@@ -200,7 +200,7 @@ describe("a core control call through koffi", () => {
   });
 });
 
-describe("a C library call through the host's bytes binding", () => {
+describe("a library call through the host's bytes binding", () => {
   it("costs at most its budgeted multiple of a bare call into the library", { timeout }, async () => {
     const ratio = reportFfiPair("library-call", await benchmarkLibraryCall({ ...libraries, echoLibraryPath }));
 
@@ -231,7 +231,7 @@ describe("a C library call through the host's bytes binding", () => {
   });
 });
 
-describe("a C library definition called through the definition a consumer resolved", () => {
+describe("a library definition called through the definition a consumer resolved", () => {
   it("costs what the same operation called through the symbol's own pointer costs, within the run's noise", { timeout }, async () => {
     const pair = await benchmarkDefinitionCall({ ...libraries, echoLibraryPath });
     report("library-call-definition-direct", pair.direct);

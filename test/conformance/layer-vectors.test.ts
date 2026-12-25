@@ -155,7 +155,7 @@ describe("library/a-null-definition-fails-the-load", () => {
 });
 
 describe("library/a-definition-below-its-size-fails-the-load", () => {
-  it("refuses a struct one byte below two pointers as the caller's mistake, registering nothing", async () => {
+  it("refuses a struct one byte below what its text comes to as the caller's mistake, registering nothing", async () => {
     const { vector, witness: seen } = await witness("library/a-definition-below-its-size-fails-the-load");
 
     expect(Object.keys(seen.observed)).toEqual(Object.keys(vector.then));
@@ -163,8 +163,17 @@ describe("library/a-definition-below-its-size-fails-the-load", () => {
   });
 });
 
+describe("library/a-definition-above-its-size-fails-the-load", () => {
+  it("refuses a struct one byte above what its text comes to as the caller's mistake, registering nothing", async () => {
+    const { vector, witness: seen } = await witness("library/a-definition-above-its-size-fails-the-load");
+
+    expect(Object.keys(seen.observed)).toEqual(Object.keys(vector.then));
+    expect(seen.observed).toEqual(vector.then);
+  });
+});
+
 describe("library/a-definition-at-its-size-loads", () => {
-  it("loads a struct of exactly two pointers and serves it", async () => {
+  it("loads a struct of exactly what its text comes to and serves it", async () => {
     const { vector, witness: seen } = await witness("library/a-definition-at-its-size-loads");
 
     expect(Object.keys(seen.observed)).toEqual(Object.keys(vector.then));

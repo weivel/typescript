@@ -4,7 +4,7 @@ import type { PublishedContract } from "../context/state.js";
 import type { LibraryDeclaration } from "../standard/answers.js";
 import type { BlockingCalls, BoundDefinition } from "./description/definition.js";
 import type { NativeValue } from "./description/values.js";
-import type { DescriptionCheck, LibraryDefinition } from "./libraries.js";
+import type { ContractsReader } from "./libraries.js";
 import type { Clock, Scheduler, TimerMoveListener } from "../timer/index.js";
 
 /**
@@ -50,12 +50,10 @@ export interface HostOptions {
   /** Where an error thrown by code the layer calls goes; the wrapper's default by default. */
   readonly onListenerError?: ListenerErrorSink;
   /**
-   * Checks each description a library declares before the host binds it, and that a service's description answers
-   * the definition its symbol answered: the standard's
-   * `(description, definition) => standard.checkDescription(description, definition)`. A host given none refuses a
-   * library that declares one.
+   * Reads the text a library carries its contracts in, and checks the description a definition made at run time comes
+   * with: a `Standard` is one. A host given none refuses a library that carries a text.
    */
-  readonly descriptionCheck?: DescriptionCheck;
+  readonly contractsReader?: ContractsReader;
   /**
    * The standard's pool, on which a `@blocking` operation of a described definition runs whose parameters after the
    * context are scalars, answers and refusals; every other blocking call runs on koffi's worker, as without it.
@@ -120,7 +118,7 @@ export function isHostDestroyed(answer: unknown): answer is HostDestroyed {
   return answer === hostDestroyed;
 }
 
-/** How `Host.loadLibrary` binds a C library. */
+/** How `Host.loadLibrary` binds a library. */
 export interface LoadLibraryOptions {
   /**
    * Ids of the declaration that are bound but registered for no plugin: the caller reaches each through the loaded
@@ -129,20 +127,12 @@ export interface LoadLibraryOptions {
   readonly withheld?: readonly string[];
 }
 
-/** A C library bound as host services. */
+/** A library bound as host services. */
 export interface LoadedLibrary {
   readonly declaration: LibraryDeclaration;
   /** Each service of bytes functions, by id, as bound, registered under the host unless withheld: a method per function. */
   readonly services: ReadonlyMap<string, LibraryService>;
-  /**
-   * Each definition service, by id, as bound, registered under the host unless withheld.
-   *
-   * @remarks This hands the caller the raw address of each struct, and the caller holds no registration of it, so its
-   * use keeps nothing open: the address dies with the binary, which closes once every holder has released it after
-   * the unload, or once the host is destroyed.
-   */
-  readonly definitions: ReadonlyMap<string, LibraryDefinition>;
-  /** Each definition service that declares a description, by id, as the bound object, registered unless withheld. */
+  /** Each definition service, by id, as the bound object, registered under the host unless withheld. */
   readonly described: ReadonlyMap<string, BoundDefinition>;
   /** Each contract the library publishes, by capability. */
   readonly contracts: ReadonlyMap<string, PublishedContract>;
@@ -153,7 +143,7 @@ export interface LoadedLibrary {
   unload(): void;
 }
 
-/** A bytes function of a C library: the bytes handed in, the bytes it answered out. */
+/** A bytes function of a library: the bytes handed in, the bytes it answered out. */
 export type LibraryFunction = (input: Uint8Array) => Uint8Array;
 
 export type LibraryService = Readonly<Record<string, LibraryFunction>>;

@@ -14,11 +14,16 @@ import { DescribedRole } from "../../src/host/description/layout.ts";
 import { readDescription } from "../../src/host/description/reader.ts";
 import { defaultWireAddonPath, loadWireAddon, type WireAddonModule } from "../../src/program/wire/addon.ts";
 import { Wire, type WireListener, type WireMirror } from "../../src/program/wire/wire.ts";
+import { describedDescription } from "../host/world.ts";
 import { realStandard, standardLibraryPath } from "../real-standard.ts";
 
 const testNative = join(import.meta.dirname, "..", "..", "native", "test");
-const probeContract = { capability: "probe", library: join(testNative, sharedLibraryFileName("weivel_standard_wire_probe")), symbol: "wire_probe_description" };
-const mirrorContract = { capability: "mirror", library: join(testNative, sharedLibraryFileName("weivel_standard_described")), symbol: "described_mirror_description" };
+const probePath = join(testNative, sharedLibraryFileName("weivel_standard_wire_probe"));
+const probeContract = {
+  capability: "wire.probe",
+  describe: () => (koffi.load(probePath).func("wire_probe_description", "void *", []) as () => object)(),
+};
+const mirrorContract = { capability: "described.mirroring", describe: () => describedDescription("described.mirroring") };
 type Contract = typeof probeContract;
 const opened: Wire[] = [];
 const directories: string[] = [];
@@ -31,8 +36,8 @@ afterEach(() => {
 
 function contractOf(contract: Contract): { description: ReturnType<typeof readDescription>; pointer: bigint } {
   const standard = realStandard();
-  const pointer = (koffi.load(contract.library).func(contract.symbol, "void *", []) as () => object)();
-  expect(standard.checkDescription(pointer, null).status).toBe(Status.Ok);
+  const pointer = contract.describe();
+  expect(standard.checkDescription(pointer).status).toBe(Status.Ok);
   return { description: readDescription(pointer), pointer: koffi.address(pointer) };
 }
 
@@ -179,7 +184,7 @@ describe("a mirror's surface", () => {
     let entry = 0;
     const { importer, probe: mirror } = pair({ scalars }, { mirror: (offered) => (entry = offered.capabilities[0]!.entry) });
     const offered = await mirror;
-    const bound = bindDefinitionSynchronously(pointerAt(importer.standIn(entry)!), (koffi.load(probeContract.library).func(probeContract.symbol, "void *", []) as () => object)());
+    const bound = bindDefinitionSynchronously(pointerAt(importer.standIn(entry)!), probeContract.describe());
     expect(Object.keys(offered).sort()).toEqual(Object.keys(bound).sort());
     expect(Object.keys(offered).filter((name) => name.startsWith("release_"))).toEqual([]);
   });
@@ -232,11 +237,11 @@ describe("a C caller in a JavaScript program", () => {
         connected = importer.connect(at, secret);
         expect(typeof connected).toBe("number");
       }, { timeout: 10_000, interval: 50 });
-      const offered = (await mirror).capabilities.find((capability) => capability.capability === "probe")!;
+      const offered = (await mirror).capabilities.find((capability) => capability.capability === "wire.probe")!;
       const address = importer.standIn(offered.entry);
       expect(address).not.toBeNull();
       const contract = contractOf(probeContract);
-      const standIn = bindDefinitionSynchronously(pointerAt(address!), (koffi.load(probeContract.library).func(probeContract.symbol, "void *", []) as () => object)());
+      const standIn = bindDefinitionSynchronously(pointerAt(address!), probeContract.describe());
       expect(contract.description.operations.some((operation) => operation.name === "scalars")).toBe(true);
       expect(standIn.scalars!({ flags: 5, big: 4, delta: -7, ratio: 9, amount: 2 })).toEqual({ inverted: ~5 >>> 0, doubled: 8, negated: 7, half: 4.5, grown: 3 });
     } finally {
@@ -248,7 +253,7 @@ describe("a C caller in a JavaScript program", () => {
 type Probe = Record<string, (inputs?: object) => Promise<unknown>>;
 
 function probeDescriptionPointer(): object {
-  return (koffi.load(probeContract.library).func(probeContract.symbol, "void *", []) as () => object)();
+  return probeContract.describe();
 }
 
 /** The C definition the engine stands for a mirror's entry, bound as any C definition is: the same provider, both ways. */
@@ -292,7 +297,7 @@ async function mirrorOfPeer(at: string, secret: Buffer) {
   );
   await vi.waitFor(() => expect(typeof importer.connect(at, secret)).toBe("number"), { timeout: 10_000, interval: 50 });
   const offered = await mirror;
-  const { entry, implementation } = offered.capabilities.find((capability) => capability.capability === "probe")!;
+  const { entry, implementation } = offered.capabilities.find((capability) => capability.capability === "wire.probe")!;
   return { id: offered.id, probe: implementation as Probe, bound: () => boundStandIn(importer, entry), withdrawn };
 }
 
@@ -386,14 +391,14 @@ describe("a C caller on the marked loop whose call is served by calling back int
     );
     const endA = endpoint();
     const secret = randomBytes(32);
-    const exportA = side.listen(["probe"], endA, secret) as number;
-    side.provide(exportA, "pa", "pa", new Map([["probe", { scalars: ({ flags }: { flags: number }) => ({ inverted: ~flags >>> 0, doubled: 1, negated: 2, half: 3, grown: 4 }) }]]));
-    const peer = spawn(process.execPath, [peerBundle, standardLibraryPath, defaultWireAddonPath(), probeContract.library, endA, secret.toString("hex"), mode], { stdio: ["pipe", "pipe", "inherit"] });
+    const exportA = side.listen(["wire.probe"], endA, secret) as number;
+    side.provide(exportA, "pa", "pa", new Map([["wire.probe", { scalars: ({ flags }: { flags: number }) => ({ inverted: ~flags >>> 0, doubled: 1, negated: 2, half: 3, grown: 4 }) }]]));
+    const peer = spawn(process.execPath, [peerBundle, standardLibraryPath, defaultWireAddonPath(), probePath, endA, secret.toString("hex"), mode], { stdio: ["pipe", "pipe", "inherit"] });
     try {
       const endB = await new Promise<string>((resolve) => peer.stdout!.once("data", (chunk: Buffer) => resolve(chunk.toString().trim())));
       side.connect(endB, secret);
       const offered = (await mirror).capabilities[0]!;
-      const standIn = bindDefinitionSynchronously(pointerAt(side.standIn(offered.entry)!), (koffi.load(probeContract.library).func(probeContract.symbol, "void *", []) as () => object)());
+      const standIn = bindDefinitionSynchronously(pointerAt(side.standIn(offered.entry)!), probeContract.describe());
       const startedAt = Date.now();
       expect(() => standIn.scalars!({ flags: 7, big: 1, delta: 1, ratio: 1, amount: 1 })).toThrow(DescribedCallError);
       expect(Date.now() - startedAt).toBeLessThan(5_000);
@@ -420,8 +425,8 @@ describe("a wire's life", () => {
     const exporter = wire({ ended: () => (endedAt = Date.now()) }, probeContract, 1_000);
     const at = endpoint();
     const secret = randomBytes(32);
-    const exportId = exporter.listen(["probe"], at, secret) as number;
-    const providerId = exporter.provide(exportId, "p", "p", new Map([["probe", { scalars }]]))!;
+    const exportId = exporter.listen(["wire.probe"], at, secret) as number;
+    const providerId = exporter.provide(exportId, "p", "p", new Map([["wire.probe", { scalars }]]))!;
     let mirrored: () => void = () => {};
     const mirror = new Promise<void>((resolve) => (mirrored = resolve));
     const importer: Wire = wire({ mirror: (offered) => (importer.mirrored(offered.id, true), mirrored()), withdrawn: () => {} }, probeContract);
@@ -437,7 +442,7 @@ describe("a wire's life", () => {
   it("frees a wire left open when its worker ends, so terminated workers leave no threads behind", async () => {
     const workerBundle = join(import.meta.dirname, "..", "..", "build", "tests", "wire-worker.mjs");
     await build({ entryPoints: [join(import.meta.dirname, "wire-worker.ts")], outfile: workerBundle, bundle: true, format: "esm", platform: "node", target: "node22", external: ["koffi"], logLevel: "silent" });
-    const workerData = { standardPath: standardLibraryPath, addonPath: defaultWireAddonPath(), probePath: probeContract.library };
+    const workerData = { standardPath: standardLibraryPath, addonPath: defaultWireAddonPath(), probePath: probePath };
     const counts: number[] = [];
     for (let round = 0; round < 5; round++) {
       const worker = new Worker(workerBundle, { workerData });
@@ -456,7 +461,7 @@ describe("a wire's life", () => {
     for (const [entry, outfile] of [["wire-worker.ts", workerBundle], ["worker-only.ts", mainBundle]] as const) {
       await build({ entryPoints: [join(import.meta.dirname, entry)], outfile, bundle: true, format: "esm", platform: "node", target: "node22", external: ["koffi"], logLevel: "silent" });
     }
-    const child = spawn(process.execPath, [mainBundle, workerBundle, standardLibraryPath, defaultWireAddonPath(), probeContract.library], { stdio: ["ignore", "pipe", "inherit"] });
+    const child = spawn(process.execPath, [mainBundle, workerBundle, standardLibraryPath, defaultWireAddonPath(), probePath], { stdio: ["ignore", "pipe", "inherit"] });
     let printed = "";
     child.stdout!.on("data", (chunk: Buffer) => (printed += chunk.toString()));
     const code = await new Promise<number | null>((resolve) => child.once("exit", resolve));

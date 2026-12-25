@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { bindDefinition, blockingOperationsOf, DescribedCallError, type BoundDefinition, type LoadedLibrary } from "../../src/host/index.ts";
 import type { LibraryDeclaration } from "../../src/standard/index.ts";
 import { realStandard } from "../real-standard.ts";
-import { alive, createHostWorld, describedLibraryPath, plugin, pluginDirectory, registerDirectory } from "./world.ts";
+import { alive, createHostWorld, describedDescription, describedLibraryPath, plugin, pluginDirectory, registerDirectory } from "./world.ts";
 
 const fixtureDirectory = join(import.meta.dirname, "..", "..", "siblings", "standard", "test", "described");
 const mirrorId = "described-mirror";
@@ -34,7 +34,7 @@ interface Loaded {
 
 function loaded(): Loaded {
   const standard = realStandard();
-  const world = createHostWorld({}, { descriptionCheck: (description, definition) => standard.checkDescription(description, definition) });
+  const world = createHostWorld({}, { contractsReader: standard });
   const library = alive(world.host.loadLibrary(declaration(), describedLibraryPath));
   const handles = registerDirectory(world, pluginDirectory([plugin({ importName: "holder", services: { consumes: [mirrorId, walkerId] } })]));
   const context = alive(world.host.open(handles.registered.get("holder")!));
@@ -111,8 +111,8 @@ describe("binding a definition a host got some other way", () => {
     const binary = koffi.load(describedLibraryPath);
     binaries.push(binary);
     const pointer = (binary.func("described_walker_definition", "void *", []) as () => object)();
-    const description = (binary.func("described_walker_description", "void *", []) as () => object)();
-    expect(realStandard().checkDescription(description, pointer).status).toBe(0);
+    const description = describedDescription("described-walker");
+    expect(realStandard().checkDescription(description).status).toBe(0);
 
     const walker = bindDefinition(pointer, description);
     const loan = (await walker.lend!()) as Loan;

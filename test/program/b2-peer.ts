@@ -22,17 +22,17 @@ const wire: Wire = new Wire(loadWireAddon(addonPath), loadStandard(standardPath)
   },
   withdrawn: (id) => wire.forget(id),
 });
-wire.contract("probe", description, koffi.address(pointer));
+wire.contract("wire.probe", description, koffi.address(pointer));
 const endB = process.platform === "win32" ? `\\\\.\\pipe\\weivel-b2-${randomBytes(6).toString("hex")}` : join(mkdtempSync("/tmp/weivel-b2-"), "b");
 const secret = Buffer.from(secretHex, "hex");
-const exportB = wire.listen(["probe"], endB, secret) as number;
+const exportB = wire.listen(["wire.probe"], endB, secret) as number;
 wire.provide(
   exportB,
   "pb",
   "pb",
   new Map([
     [
-      "probe",
+      "wire.probe",
       {
         scalars: async ({ flags }: { flags: number }) => {
           await Promise.resolve();

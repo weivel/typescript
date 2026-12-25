@@ -5,10 +5,11 @@ export {
   LibraryCallError,
   LibraryUnloadedError,
   OutOfMemoryError,
-  definitionSizeFloor,
+  type ContractsReader,
   type DescriptionCheck,
-  type DescriptionCheckAnswer,
+  type LibraryContracts,
   type LibraryDefinition,
+  type ReaderAnswer,
 } from "./libraries.js";
 export {
   bindDefinition,

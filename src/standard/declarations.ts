@@ -68,19 +68,35 @@ const weivel_standard_library_function = structOf({
   kind: "uint32_t",
   context: "uint32_t",
 });
-const weivel_standard_library_service = structOf({ id: text, functions: pointer, function_count: count, revision: "uint32_t", host_only: "uint32_t" });
-const weivel_standard_library_contract = structOf({ capability: text, description: text, revision: "uint32_t" });
+const weivel_standard_library_service = structOf({
+  id: text,
+  functions: koffi.pointer(weivel_standard_library_function),
+  function_count: count,
+  revision: "uint32_t",
+  host_only: "uint32_t",
+});
+const weivel_standard_library_contract = structOf({ capability: text, revision: "uint32_t" });
+const weivel_standard_library_made = structOf({ id: text, revision: "uint32_t" });
 const weivel_standard_library = structOf({
   ...sizeField,
   import_name: text,
   version: text,
   release: text,
-  services: pointer,
+  services: koffi.pointer(weivel_standard_library_service),
   service_count: count,
   storage: pointer,
-  descriptions: pointer,
-  contracts: pointer,
+  contracts: koffi.pointer(weivel_standard_library_contract),
   contract_count: count,
+  described_by: text,
+  made_at_run_time: koffi.pointer(weivel_standard_library_made),
+  made_at_run_time_count: count,
+});
+const weivel_standard_contract = structOf({
+  id: text,
+  revision: "uint32_t",
+  table: "uint32_t",
+  answered_by: text,
+  description: pointer,
 });
 const weivel_standard_mirror_list = structOf({
   ...sizeField,
@@ -458,6 +474,8 @@ export const standardStructs = {
   weivel_standard_library_function,
   weivel_standard_library_service,
   weivel_standard_library_contract,
+  weivel_standard_library_made,
+  weivel_standard_contract,
   weivel_standard_library,
   weivel_standard_mirror_list,
   weivel_standard_service_refusal,
@@ -582,7 +600,18 @@ const standardSignatures = {
   weivel_standard_is_sha256_hex: ["int", [text]],
   weivel_standard_verify_download: [status, [bytes, count, text, pointerTo("weivel_standard_refusal")]],
   weivel_standard_description_check: [status, [pointer, pointerTo("weivel_standard_refusal")]],
-  weivel_standard_description_answers: [status, [pointer, pointer, pointerTo("weivel_standard_refusal")]],
+  weivel_standard_read_contracts: [status, [bytes, count, pointerOut, pointerTo("weivel_standard_refusal")]],
+  weivel_standard_contract_named: [pointer, [pointer, text]],
+  weivel_standard_contracts_all: [pointer, [pointer, koffi.out(koffi.pointer(count))]],
+  weivel_standard_contracts_release: ["void", [pointer]],
+  weivel_standard_library_check: [
+    status,
+    [pointerTo("weivel_standard_library"), pointer, pointerTo("weivel_standard_refusal")],
+  ],
+  weivel_standard_library_check_tables: [
+    status,
+    [pointerTo("weivel_standard_library"), pointer, koffi.pointer(pointer), count, pointerTo("weivel_standard_refusal")],
+  ],
   weivel_standard_event_bus_create: [status, [pointerTo("weivel_standard_event_bus_options"), pointerOut]],
   weivel_standard_event_bus_open: [status, [pointer, text, koffi.pointer(coreStructs.weivel_event_declarations), pointerOut]],
   weivel_standard_event_bus_close: [status, [pointer, pointer]],

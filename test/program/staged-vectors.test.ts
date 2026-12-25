@@ -32,7 +32,7 @@ function contract(name: string): Description {
     return known;
   }
   const pointer = (probe.func(`wire_${name}_description`, "void *", []) as () => object)();
-  expect(standard.checkDescription(pointer, null).status).toBe(Status.Ok);
+  expect(standard.checkDescription(pointer).status).toBe(Status.Ok);
   const read = readDescription(pointer);
   descriptions.set(name, read);
   return read;

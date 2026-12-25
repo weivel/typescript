@@ -7,7 +7,7 @@ import type { DescribedParameter, Description } from "../../src/host/description
 import type { BlockingCalls, BoundDefinition, DescriptionCheck } from "../../src/host/index.ts";
 import { standardBlockingCalls } from "../../src/program/wire/blocking.ts";
 import { realStandard } from "../real-standard.ts";
-import { describedLibraryPath } from "./world.ts";
+import { describedDescription, describedLibraryPath } from "./world.ts";
 
 const pointerSize = koffi.sizeof("void *");
 const lendPrototype = koffi.proto("int", ["void *", "void *"]);
@@ -86,7 +86,7 @@ interface Lending {
 interface Lender {
   readonly lender: BoundDefinition;
   readonly events: string[];
-  readonly checked: { description: object; definition: object | null }[];
+  readonly checked: object[];
 }
 
 function symbolOf(binary: koffi.IKoffiLib, name: string): object {
@@ -112,11 +112,11 @@ function lenderOf(lending: Lending = {}, withCheck = true): Lender {
   const binary = koffi.load(describedLibraryPath);
   binaries.push(binary);
   const walker = symbolOf(binary, "described_walker_definition");
-  const walkerDescription = symbolOf(binary, "described_walker_description");
+  const walkerDescription = describedDescription("described-walker");
   const lentDefinition = lending.definition === null ? null : lending.definition === "mirror" ? symbolOf(binary, "described_mirror_definition") : walker;
   const lentDescriptions = {
     walker: () => walkerDescription,
-    mirror: () => symbolOf(binary, "described_mirror_description"),
+    mirror: () => describedDescription("described-mirror"),
     copied: () => copyOf(walkerDescription),
     malformed: () => malformedCopyOf(walkerDescription),
   };
@@ -140,10 +140,10 @@ function lenderOf(lending: Lending = {}, withCheck = true): Lender {
   koffi.encode(block, 2 * pointerSize, "void *", lend);
   koffi.encode(block, 3 * pointerSize, "void *", releaseLoan);
   const standard = realStandard();
-  const checked: { description: object; definition: object | null }[] = [];
-  const check: DescriptionCheck = (description, definition) => {
-    checked.push({ description, definition });
-    return standard.checkDescription(description, definition);
+  const checked: object[] = [];
+  const check: DescriptionCheck = (description) => {
+    checked.push(description);
+    return standard.checkDescription(description);
   };
   const lender = bindDescribed({
     definition: { library: "lender", pointer: block },
@@ -169,7 +169,6 @@ describe("a definition described by the description beside it", () => {
     expect(checked).toEqual([]);
     expect(await loan.walker!.wait!({ ticks: 7 })).toBe(7);
     expect(checked).toHaveLength(1);
-    expect(checked[0]!.definition).toBeNull();
     loan.release();
   });
 
@@ -224,7 +223,7 @@ describe("a definition described by the description beside it", () => {
     const { lender } = lenderOf({}, false);
     const loan = (await lender.lend!()) as Loan;
 
-    expect(() => loan.walker).toThrow(/no descriptionCheck/);
+    expect(() => loan.walker).toThrow(/nothing to check it with/);
     loan.release();
   });
 
@@ -294,7 +293,7 @@ describe("a blocking operation of a definition described beside it, on the stand
     }
 
     expect(new Set(prepared.map(({ description }) => description)).size).toBe(3);
-    expect(prepared.map(({ description }) => description)).toEqual(checked.map(({ description }) => koffi.address(description)));
+    expect(prepared.map(({ description }) => description)).toEqual(checked.map((description) => koffi.address(description)));
   });
 
   it("is prepared at its first call alone, and its calls are freed once the running one returned, before the answer is", async () => {

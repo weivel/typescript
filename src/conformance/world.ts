@@ -1,17 +1,17 @@
 import { EdgeSource, type CoreOptions, type Manifest } from "../core/index.js";
 import type { Logger, PluginContext } from "../context/index.js";
 import { Host, isHostDestroyed, type HostDestroyed, type Plugin } from "../host/index.js";
-import { loadStandard } from "../standard/standard.js";
+import { loadStandard, type Standard } from "../standard/standard.js";
 import type { Clock, Scheduler } from "../timer/index.js";
 
 /** Where the driver finds the core; `native/` beside the package by default, as for the host. */
 export interface DriverOptions {
   readonly coreLibraryPath?: string;
-  /** A build of the core's `echo` test library, which a `library` vector loads. */
+  /** A build of the standard's `echo` test library, which a `library` vector loads. */
   readonly echoLibraryPath?: string;
   /** A build of the standard's `described` test library, which a `description` vector loads. */
   readonly describedLibraryPath?: string;
-  /** The standard whose check the host's descriptionCheck runs; `native/` beside the package by default. */
+  /** The standard whose reader the host is given; `native/` beside the package by default. */
   readonly standardLibraryPath?: string;
   /** Sees the host after the last step, before the driver destroys it. */
   readonly inspect?: (host: Host) => void;
@@ -114,6 +114,7 @@ export function alive<Answer>(answer: Answer | HostDestroyed): Answer {
 /** A host on virtual time over plugins the driver builds as values, every log recorded. */
 export class DriverWorld {
   readonly host: Host;
+  readonly standard: Standard;
   readonly time = new VirtualTime();
   readonly logs: DriverLogEntry[] = [];
   /** What reached the host's error sink. */
@@ -123,6 +124,7 @@ export class DriverWorld {
   readonly #plugins = new Map<string, bigint>();
 
   constructor(options: DriverOptions, core: CoreOptions = {}, edgeSource: EdgeSource = EdgeSource.Capabilities) {
+    this.standard = loadStandard(options.standardLibraryPath);
     this.host = Host.create({
       edgeSource,
       ...(options.coreLibraryPath === undefined ? {} : { coreLibraryPath: options.coreLibraryPath }),
@@ -133,7 +135,7 @@ export class DriverWorld {
       pluginLog: (manifest: Manifest) => recordingLogger(manifest.importName, this.logs),
       onListenerError: (error) => void this.sunk.push(error),
       onTimerMove: (deadline) => void this.timerMoves.push([this.time.now(), deadline ?? null]),
-      descriptionCheck: (description, definition) => loadStandard(options.standardLibraryPath).checkDescription(description, definition),
+      contractsReader: this.standard,
     });
   }
 

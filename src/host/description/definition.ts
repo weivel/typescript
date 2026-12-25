@@ -482,8 +482,8 @@ function bindingOf(description: Description): DescribedBinding {
 }
 
 /**
- * The description beside a definition, read, and the binding it shares with every one that says the same, once the standard's check alone passed
- * that description: no function answers a definition made at run time, so `answered_by` is never read. The check
+ * The description beside a definition, read, and the binding it shares with every one that says the same, once the standard's check passed
+ * that description. The check
  * runs on every read; the binding is made once per distinct description.
  *
  * @throws Error for a NULL description, no check, or one the check refuses; OutOfMemoryError for a check answering
@@ -500,9 +500,9 @@ function checkedCarriedDescription(description: object | null, check: Descriptio
     throw new Error("The definition was answered with no description beside it, so it cannot be bound.");
   }
   if (check === undefined) {
-    throw new Error("The definition carries its description beside it, and the binding was given no descriptionCheck.");
+    throw new Error("The definition carries its description beside it, and the binding was given nothing to check it with.");
   }
-  const checked = check(description, null);
+  const checked = check(description);
   if (checked.status === Status.OutOfMemory) {
     throw new OutOfMemoryError("The check of a description carried beside its definition");
   }

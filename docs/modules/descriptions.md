@@ -1,23 +1,18 @@
 # Definitions bound from a description
 
-How the `host` module binds a definition service from the description its library answers: the load, the bound
+How the `host` module binds a definition service from what its library's text says of it: the load, the bound
 object's methods, what they take and answer, handles, which thread a call runs on, and an operation the provider does
 not offer. The code is in [src/host/description/](../source/src/host/description/README.md).
 
-- A definition service that declares a `description` is registered as its `BoundDefinition`, built from the description
-  alone ([src/host/description/](../source/src/host/description/README.md)): no file of this package names a type of any
-  library it binds. The host never loads the standard, so its caller hands it the standard's check as `descriptionCheck`
-  (`(description, definition) => standard.checkDescription(description, definition)`); a host given none refuses a
-  library that declares a description, and a check answering OUT_OF_MEMORY makes `loadLibrary` throw an
-  `OutOfMemoryError`, never the caller's mistake. The check is handed the definition the service's symbol answered,
-  and after weivel_standard_description_check passes the description it calls weivel_standard_description_answers, so
-  a description that answers another definition than the one the service serves refuses the load as the caller's
-  mistake, whatever its layout; a contract's description, which answers no definition, is handed none and only checked.
-  At the load each description is checked, then read, and every struct it names is built as a koffi struct from
+- A definition service is registered as its `BoundDefinition`, built from what the library's text says of it alone
+  ([src/host/description/](../source/src/host/description/README.md)): no file of this package names a type of any
+  library it binds. The host's `contractsReader` reads the text and holds the library to it first, as
+  [libraries.md](libraries.md) says.
+  At the load each description is read, and every struct it names is built as a koffi struct from
   its members in order, each member's offset and size and the struct's size compared with what koffi computes, and a
   definition's operations laid among its members by offset; any difference, or a kind this binding does not know,
   refuses the load as the caller's mistake. Which kinds each role takes, the shape of a refusal and a release, and where
-  the context lies are the check's rules, which this binding does not repeat. The layouts and every operation's
+  the context lies are the reader's rules, which this binding does not repeat. The layouts and every operation's
   prototype are built once per distinct description, whichever library or run of the process loads it, never on a call.
   Beside each struct's layout the load builds the struct koffi writes
   from a JavaScript value, its texts, arrays and the structs they reach typed, so a call hands koffi one checked image
@@ -69,11 +64,11 @@ not offer. The code is in [src/host/description/](../source/src/host/description
   member of the same struct) is bound only when its member is read, never while the answer is, so the answer holds a
   getter in its place, not enumerable, so a spread or a JSON of the answer reads none, and the DESCRIPTION member
   answers nothing: the first read passes the description to the
-  host's `descriptionCheck` with no definition, so `answered_by` is never read, reads it, and binds the definition
+  host's `contractsReader` to be checked, reads it, and binds the definition
   through it, frozen and the same object at every read after. The check runs at every such read, and the layouts and
   prototypes are built once per distinct description, kept by what it says rather than where it lies, since koffi
   frees no type it made and a provider answers a definition of one description again and again. A NULL definition is left out, its description unread;
-  a NULL description, one the check refuses, or a binding given no check throws at that read, and a member first read
+  a NULL description, one the check refuses, or a binding given nothing to check it with throws at that read, and a member first read
   once its answer was released throws a `TypeError`. An answer holding such a member is kept until its `release()`,
   as one carrying a definition is, and releasing it ends every definition read from it before the answer is freed.
 - A handle answer becomes a frozen object whose only member is `release()`, handed back as an input of an operation

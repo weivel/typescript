@@ -2,9 +2,9 @@ import koffi from "koffi";
 import { describe, expect, it } from "vitest";
 import { HOST, Status } from "../../src/core/index.ts";
 import type { PluginContext, PluginEvent, RevokedPluginEvent } from "../../src/context/index.ts";
-import { definitionSizeFloor, LibraryUnloadedError, type LibraryDefinition } from "../../src/host/index.ts";
+import { boundDefinitionOf, LibraryUnloadedError, type BoundDefinition } from "../../src/host/index.ts";
 import { hostInternals } from "../../src/host/host.ts";
-import { ContextFact, FunctionKind, type LibraryDeclaration, type LibraryFunction } from "../../src/standard/index.ts";
+import type { LibraryDeclaration, LibraryFunction } from "../../src/standard/index.ts";
 import { realStandard } from "../real-standard.ts";
 import { alive, createHostWorld, echoLibraryPath, type HostWorld } from "./world.ts";
 
@@ -13,17 +13,20 @@ const countUnloadsOperation = koffi.proto("void", ["void *", "void *"]);
 /** Counters a binary writes when it closes, which may be at process exit, so none is ever freed. */
 const counters: object[] = [];
 
-function definitionFunction(symbol = "echo_service_definition"): LibraryFunction {
-  return { name: "definition", symbol, kind: FunctionKind.Definition, context: 0 };
+const bytesFunction: LibraryFunction = { name: "echo", symbol: "echo_echo", context: 0 };
+const echoDefinitionService = { id: "echo", revision: 1, functions: [] };
+
+function declaration(services: LibraryDeclaration["services"], release: string | null = null, describedBy = "echo_contracts"): LibraryDeclaration {
+  return { importName: "echo", version: "0.2.0", release, services, describedBy };
 }
 
-const bytesFunction: LibraryFunction = { name: "echo", symbol: "echo_echo", kind: FunctionKind.Bytes, context: 0 };
+const definitionOnly = declaration([echoDefinitionService]);
+const bothKinds = declaration([{ id: "echo-bytes", revision: 1, functions: [bytesFunction] }, echoDefinitionService], "echo_release");
 
-function declaration(services: LibraryDeclaration["services"], release: string | null = null): LibraryDeclaration {
-  return { importName: "echo", version: "0.2.0", release, services };
+/** A host that reads a library's text through the standard. */
+function readingWorld(options: Parameters<typeof createHostWorld>[1] = {}): HostWorld {
+  return createHostWorld({}, { contractsReader: realStandard(), ...options });
 }
-
-const definitionOnly = declaration([{ id: "echo", revision: 1, functions: [definitionFunction()] }]);
 
 /** A plugin opened on the host, consuming `ids`, with every event the host hands it recorded. */
 function holder(world: HostWorld, name: string, ids: readonly string[], provides: readonly string[] = []): { context: PluginContext; events: PluginEvent[] } {
@@ -37,8 +40,8 @@ function holder(world: HostWorld, name: string, ids: readonly string[], provides
 }
 
 /** Hands the binary a counter it adds one to when it is closed, through `definition`, and answers how to read it. */
-function countUnloads(definition: LibraryDefinition): () => number {
-  const operations = koffi.decode(definition.pointer, echoDefinition) as Record<string, unknown>;
+function countUnloads(definition: unknown): () => number {
+  const operations = koffi.decode(boundDefinitionOf(definition)!.pointer, echoDefinition) as Record<string, unknown>;
   const counter = koffi.alloc("uint64_t", 1) as object;
   koffi.encode(counter, "uint64_t", 0);
   counters.push(counter);
@@ -59,56 +62,49 @@ function hostReaches(world: HostWorld, id: string): boolean {
 }
 
 describe("a definition service", () => {
-  it("is the struct's own address, at least two pointers long, carrying the library it came from", () => {
-    const world = createHostWorld();
+  it("stands for the struct's own address, carrying the library it came from", () => {
+    const world = readingWorld();
     const library = alive(world.host.loadLibrary(definitionOnly, echoLibraryPath));
-    const definition = library.definitions.get("echo")!;
+    const definition = library.described.get("echo")!;
     const { context } = holder(world, "agenda", ["echo"]);
 
-    expect(definitionSizeFloor).toBe(2 * koffi.sizeof("void *"));
     expect(context.services.get(context.service("echo"))).toBe(definition);
-    expect(definition.library).toBe("echo");
-    expect(koffi.decode(definition.pointer, "uint32_t")).toBe(koffi.sizeof(echoDefinition));
+    expect(boundDefinitionOf(definition)!.library).toBe("echo");
+    expect(koffi.decode(boundDefinitionOf(definition)!.pointer, "uint32_t")).toBe(koffi.sizeof(echoDefinition));
   });
 
   it("is bound for the host and registered for nobody when the library keeps it for the host", () => {
-    const world = createHostWorld();
-    const kept = declaration([{ id: "echo", revision: 1, hostOnly: true, functions: [definitionFunction()] }]);
+    const world = readingWorld();
+    const kept = declaration([{ ...echoDefinitionService, hostOnly: true }]);
     const library = alive(world.host.loadLibrary(kept, echoLibraryPath));
 
-    expect(library.definitions.get("echo")).toBeDefined();
+    expect(library.described.get("echo")).toBeDefined();
     expect(hostReaches(world, "echo")).toBe(false);
   });
 
-  it("is read by the standard as the definition kind, and needs no release when every service is one", () => {
+  it("is read by the standard as a service without functions, and needs no release when every service is one", () => {
     const read = realStandard().readLibrary(
-      JSON.stringify({ importName: "echo", version: "0.2.0", services: [{ id: "echo", revision: 1, functions: [{ name: "definition", symbol: "echo_service_definition", kind: "definition" }] }] }),
+      JSON.stringify({ importName: "echo", version: "0.2.0", describedBy: "echo_contracts", services: [{ id: "echo", revision: 1, kind: "definition" }] }),
     );
 
-    expect(read.value?.release).toBeNull();
-    expect(read.value?.services[0]!.functions[0]!.kind).toBe(FunctionKind.Definition);
-    expect(() => alive(createHostWorld().host.loadLibrary(read.value!, echoLibraryPath))).not.toThrow();
+    expect(read.value).toEqual({ ...definitionOnly, contracts: [] });
+    expect(() => alive(readingWorld().host.loadLibrary(read.value!, echoLibraryPath))).not.toThrow();
   });
 
-  it.each([
-    ["beside another function", declaration([{ id: "echo", revision: 1, functions: [definitionFunction(), bytesFunction] }], "echo_release"), /beside another function/],
-    ["with context facts", declaration([{ id: "echo", revision: 1, functions: [{ ...definitionFunction(), context: ContextFact.Home }] }]), /reads context facts/],
-    ["with bytes functions and no release", declaration([{ id: "echo", revision: 1, functions: [bytesFunction] }]), /bytes functions and no release/],
-  ])("refuses a declaration the caller built %s, registering nothing", (_case, built, message) => {
-    const world = createHostWorld();
+  it("refuses a declaration the caller built with bytes functions and no release, registering nothing", () => {
+    const world = readingWorld();
+    const { describedBy: _text, ...built } = declaration([{ id: "echo", revision: 1, functions: [bytesFunction] }]);
 
-    expect(() => world.host.loadLibrary(built, echoLibraryPath)).toThrow(message);
+    expect(() => world.host.loadLibrary(built, echoLibraryPath)).toThrow(/bytes functions and no release/);
     expect(hostReaches(world, "echo")).toBe(false);
   });
 
   it("is revoked at the unload while the binary stays open, and a bytes call made after it is still refused", () => {
-    const world = createHostWorld();
-    const library = alive(
-      world.host.loadLibrary(declaration([{ id: "echo-bytes", revision: 1, functions: [bytesFunction] }, { id: "echo", revision: 1, functions: [definitionFunction()] }], "echo_release"), echoLibraryPath),
-    );
+    const world = readingWorld();
+    const library = alive(world.host.loadLibrary(bothKinds, echoLibraryPath));
     const { context, events } = holder(world, "agenda", ["echo", "echo-bytes"]);
     const bytes = context.services.get(context.service<Record<string, (input: Uint8Array) => Uint8Array>>("echo-bytes"))!;
-    const unloads = countUnloads(context.services.get(context.service<LibraryDefinition>("echo"))!);
+    const unloads = countUnloads(context.services.get(context.service<BoundDefinition>("echo"))!);
 
     library.unload();
 
@@ -118,12 +114,10 @@ describe("a definition service", () => {
   });
 
   it("closes the binary at the last definition release though a bytes answer is still held, since it was copied and released before its call answered", () => {
-    const world = createHostWorld();
-    const library = alive(
-      world.host.loadLibrary(declaration([{ id: "echo-bytes", revision: 1, functions: [bytesFunction] }, { id: "echo", revision: 1, functions: [definitionFunction()] }], "echo_release"), echoLibraryPath),
-    );
+    const world = readingWorld();
+    const library = alive(world.host.loadLibrary(bothKinds, echoLibraryPath));
     const { context, events } = holder(world, "agenda", ["echo", "echo-bytes"]);
-    const unloads = countUnloads(context.services.get(context.service<LibraryDefinition>("echo"))!);
+    const unloads = countUnloads(context.services.get(context.service<BoundDefinition>("echo"))!);
     const kept = context.services.get(context.service<Record<string, (input: Uint8Array) => Uint8Array>>("echo-bytes"))!.echo!(new Uint8Array([4, 2]));
 
     library.unload();
@@ -135,12 +129,12 @@ describe("a definition service", () => {
 
   it("counts a holding a watch made, kept until the watcher releases it, a second release asking the core nothing", () => {
     const sunk: unknown[] = [];
-    const world = createHostWorld({}, { onListenerError: (error) => void sunk.push(error) });
+    const world = readingWorld({ onListenerError: (error) => void sunk.push(error) });
     const { context, events } = holder(world, "agenda", ["echo"]);
     const heard: unknown[] = [];
-    context.services.watch(context.service<LibraryDefinition>("echo"), (definition) => void heard.push(definition));
+    context.services.watch(context.service<BoundDefinition>("echo"), (definition) => void heard.push(definition));
     const library = alive(world.host.loadLibrary(definitionOnly, echoLibraryPath));
-    const unloads = countUnloads(heard[0] as LibraryDefinition);
+    const unloads = countUnloads(heard[0]);
 
     library.unload();
     expect(unloads()).toBe(0);
@@ -152,10 +146,10 @@ describe("a definition service", () => {
   });
 
   it("closes the binary when the host is destroyed, though a holder never released its holding", async () => {
-    const world = createHostWorld();
+    const world = readingWorld();
     const library = alive(world.host.loadLibrary(definitionOnly, echoLibraryPath));
     const { context } = holder(world, "agenda", ["echo"]);
-    const unloads = countUnloads(context.services.get(context.service<LibraryDefinition>("echo"))!);
+    const unloads = countUnloads(context.services.get(context.service<BoundDefinition>("echo"))!);
 
     library.unload();
     expect(unloads()).toBe(0);
@@ -164,14 +158,14 @@ describe("a definition service", () => {
     expect(unloads()).toBe(1);
   });
 
-  it("is undone as a load that fails partway when the core refuses its registration, closing the binary", () => {
-    const sunk: unknown[] = [];
-    const world = createHostWorld({}, { onListenerError: (error) => void sunk.push(error) });
-    const first = alive(world.host.loadLibrary(declaration([{ id: "echo-first", revision: 1, functions: [definitionFunction()] }]), echoLibraryPath));
-    const unloads = countUnloads(first.definitions.get("echo-first")!);
+  it("is undone as a load that fails partway when one of its ids is taken, closing the binary", () => {
+    const world = readingWorld();
+    const first = alive(world.host.loadLibrary(definitionOnly, echoLibraryPath));
+    const unloads = countUnloads(first.described.get("echo")!);
+    const second = declaration([{ id: "echo-other", revision: 1, functions: [] }, echoDefinitionService], null, "echo_both_contracts");
 
-    expect(() => world.host.loadLibrary(declaration([{ id: "echo-second", revision: 1, functions: [definitionFunction()] }, { id: "", revision: 1, functions: [definitionFunction("echo_other_service_definition")] }]), echoLibraryPath)).toThrow();
-    expect(hostReaches(world, "echo-second")).toBe(false);
+    expect(() => world.host.loadLibrary(second, echoLibraryPath)).toThrow(/echo is already registered/);
+    expect(hostReaches(world, "echo-other")).toBe(false);
     first.unload();
 
     expect(unloads()).toBe(1);

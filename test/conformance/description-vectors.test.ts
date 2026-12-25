@@ -15,32 +15,20 @@ async function witnessed(id: string): Promise<void> {
 }
 
 describe("description/a-checked-description-registers-the-providers-own-pointer", () => {
-  it("loads both checked descriptions and serves each bound object at the address its definition symbol answered", async () => {
+  it("loads both described definitions and serves each bound object at the address its function answered", async () => {
     await witnessed("description/a-checked-description-registers-the-providers-own-pointer");
   });
 });
 
 describe("description/a-broken-count-description-fails-the-load", () => {
-  it("refuses the load as the caller's mistake once the standard's check refuses the walker, registering neither service", async () => {
+  it("refuses the load as the caller's mistake once the standard refuses the walker, registering neither service", async () => {
     await witnessed("description/a-broken-count-description-fails-the-load");
-  });
-});
-
-describe("description/a-definition-declared-without-its-description-loads-as-before", () => {
-  it("serves a definition declared without a description as the provider's own pointer", async () => {
-    await witnessed("description/a-definition-declared-without-its-description-loads-as-before");
   });
 });
 
 describe("description/a-library-publishing-only-contracts-loads-and-registers-nothing", () => {
   it("loads and unloads a library that declares no service and publishes a checked contract, reporting nothing", async () => {
     await witnessed("description/a-library-publishing-only-contracts-loads-and-registers-nothing");
-  });
-});
-
-describe("description/a-description-answering-another-definition-fails-the-load", () => {
-  it("refuses the load as the caller's mistake when a description answers another definition of the same layout, registering neither service", async () => {
-    await witnessed("description/a-description-answering-another-definition-fails-the-load");
   });
 });
 
@@ -53,12 +41,6 @@ describe("description/a-description-of-another-revision-fails-the-load", () => {
 describe("description/a-contracts-description-of-another-revision-fails-the-load", () => {
   it("refuses the load as the caller's mistake when a contract is declared at another revision than its description says", async () => {
     await witnessed("description/a-contracts-description-of-another-revision-fails-the-load");
-  });
-});
-
-describe("description/binding/a-broken-offset-description-fails-the-load", () => {
-  it("refuses the load as the caller's mistake when an offset disagrees with koffi's layout, though the check passes it", async () => {
-    await witnessed("description/binding/a-broken-offset-description-fails-the-load");
   });
 });
 
@@ -183,7 +165,7 @@ describe("description/binding/an-operation-its-provider-does-not-offer-is-the-ca
 });
 
 describe("description/a-definition-described-without-its-nested-description-fails-the-load", () => {
-  it("refuses the load as the caller's mistake once the standard's check refuses a definition the walker does not describe", async () => {
+  it("refuses the load as the caller's mistake once the standard refuses a definition the walker does not describe", async () => {
     await witnessed("description/a-definition-described-without-its-nested-description-fails-the-load");
   });
 });
@@ -203,5 +185,83 @@ describe("description/binding/an-answer-carrying-a-definition-is-callable-until-
 describe("description/binding/a-nested-definitions-answers-are-released-exactly-once", () => {
   it("frees the counter's refusal through its own release, once, and nothing more at the unload", async () => {
     await witnessed("description/binding/a-nested-definitions-answers-are-released-exactly-once");
+  });
+});
+
+describe("description/a-contract-in-another-list-fails-the-load", () => {
+  it("refuses a contract the text says plugins provide and the declaration lists as made at run time", async () => {
+    await witnessed("description/a-contract-in-another-list-fails-the-load");
+  });
+});
+
+describe("description/a-contract-the-declaration-lacks-fails-the-load", () => {
+  it("refuses a declaration that leaves out a contract of the text", async () => {
+    await witnessed("description/a-contract-the-declaration-lacks-fails-the-load");
+  });
+});
+
+describe("description/a-contract-the-text-lacks-fails-the-load", () => {
+  it("refuses a declaration that lists a contract the text does not hold", async () => {
+    await witnessed("description/a-contract-the-text-lacks-fails-the-load");
+  });
+});
+
+describe("description/a-table-of-another-size-fails-the-load", () => {
+  it("refuses tables answered in each other's place, at the first service", async () => {
+    await witnessed("description/a-table-of-another-size-fails-the-load");
+  });
+});
+
+describe("description/a-table-without-a-text-fails-the-load", () => {
+  it("refuses a definition of a declaration that names no text", async () => {
+    await witnessed("description/a-table-without-a-text-fails-the-load");
+  });
+});
+
+describe("description/a-text-cut-off-fails-the-load", () => {
+  it("refuses a text without its last line", async () => {
+    await witnessed("description/a-text-cut-off-fails-the-load");
+  });
+});
+
+describe("description/a-text-of-a-newer-form-fails-the-load", () => {
+  it("refuses a text of a form the reader does not know", async () => {
+    await witnessed("description/a-text-of-a-newer-form-fails-the-load");
+  });
+});
+
+describe("description/a-text-the-library-does-not-export-fails-the-load", () => {
+  it("refuses a declaration naming a text the library does not export", async () => {
+    await witnessed("description/a-text-the-library-does-not-export-fails-the-load");
+  });
+});
+
+describe("description/two-contracts-answered-by-one-table-fail-the-load", () => {
+  it("refuses two services whose functions answer one table", async () => {
+    await witnessed("description/two-contracts-answered-by-one-table-fail-the-load");
+  });
+});
+
+describe("description/a-table-function-the-library-does-not-export-fails-the-load", () => {
+  it("refuses a text naming a function the library does not export", async () => {
+    await witnessed("description/a-table-function-the-library-does-not-export-fails-the-load");
+  });
+});
+
+describe("description/a-declaration-of-two-faults-is-refused-at-the-first", () => {
+  it("tells the service before the contract when both state another revision", async () => {
+    await witnessed("description/a-declaration-of-two-faults-is-refused-at-the-first");
+  });
+});
+
+describe("description/a-declaration-is-compared-before-its-tables", () => {
+  it("tells the declaration's fault before that of the tables", async () => {
+    await witnessed("description/a-declaration-is-compared-before-its-tables");
+  });
+});
+
+describe("description/a-text-is-read-before-the-release-is-looked-up", () => {
+  it("tells the text's fault before the release the library does not export", async () => {
+    await witnessed("description/a-text-is-read-before-the-release-is-looked-up");
   });
 });

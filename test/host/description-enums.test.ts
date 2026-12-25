@@ -31,7 +31,7 @@ interface Loaded {
 
 function loaded(): Loaded {
   const standard = realStandard();
-  const world = createHostWorld({}, { descriptionCheck: (description, definition) => standard.checkDescription(description, definition) });
+  const world = createHostWorld({}, { contractsReader: standard });
   const library = alive(world.host.loadLibrary(declaration(), describedLibraryPath));
   const holder = plugin({ importName: "holder", services: { consumes: [mirrorId, walkerId] }, capabilities: { consumes: [mirroring] } });
   const handles = registerDirectory(world, pluginDirectory([holder]));

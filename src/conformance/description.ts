@@ -5,25 +5,11 @@ import { EmbeddedNulError } from "../core/text.js";
 import { blockingOperationsOf, boundDefinitionOf, DescribedCallError, none, OperationNotOfferedError, OutOfMemoryError, type DescribedHandle, type LoadedLibrary } from "../host/index.js";
 import { DescribedKind, DescribedRole } from "../host/description/layout.js";
 import { readDescription, type Description, type DescribedType } from "../host/description/reader.js";
-import type { LibraryContract, LibraryDeclaration } from "../standard/answers.js";
-import { FunctionKind } from "../standard/constants.js";
+import type { LibraryDeclaration } from "../standard/index.js";
 import { refuseUnknownKeys, type Observer } from "./expectations.js";
+import { declarationOf, readAnsweredContracts, refusedAt, type GivenDeclaration } from "./given-library.js";
 import type { LayerVector } from "./vectors.js";
 import { alive, inertEntry, type BuiltPlugin, type DriverWorld } from "./world.js";
-
-interface GivenService {
-  readonly id: string;
-  readonly description?: string;
-  readonly revision: number;
-  readonly functions: readonly { readonly name: string; readonly symbol: string; readonly kind: string }[];
-}
-
-interface GivenDeclaration {
-  readonly importName: string;
-  readonly version: string;
-  readonly services?: readonly GivenService[];
-  readonly contracts?: readonly LibraryContract[];
-}
 
 type Step =
   | { readonly load: true }
@@ -73,26 +59,6 @@ function checkGiven(vector: LayerVector): DescriptionGiven {
     refuseUnknownKeys(where, step, stepFields[named[0]!]!);
   });
   return given;
-}
-
-function declarationOf(given: GivenDeclaration): LibraryDeclaration {
-  return {
-    importName: given.importName,
-    version: given.version,
-    release: null,
-    services: (given.services ?? []).map((service) => ({
-      id: service.id,
-      revision: service.revision,
-      functions: service.functions.map((declared) => {
-        if (declared.kind !== "definition") {
-          throw new Error(`The declaration names the kind ${declared.kind}, and a description vector declares definitions alone.`);
-        }
-        return { name: declared.name, symbol: declared.symbol, kind: FunctionKind.Definition, context: 0 };
-      }),
-      ...(service.description === undefined ? {} : { description: service.description }),
-    })),
-    ...(given.contracts === undefined ? {} : { contracts: given.contracts }),
-  };
 }
 
 /** The described struct `name` of `description`. */
@@ -243,6 +209,7 @@ class DescriptionRun {
   readonly blocking: string[][] = [];
   loaded = false;
   callersMistake = false;
+  refusedAt = "";
   readonly #declaration: LibraryDeclaration;
   readonly #contexts = new Map<string, PluginContext>();
   readonly #resolved = new Map<string, unknown>();
@@ -309,29 +276,19 @@ class DescriptionRun {
       this.#library = alive(this.world.host.loadLibrary(this.#declaration, this.describedLibraryPath));
       this.loaded = true;
     } catch (error) {
+      this.refusedAt = refusedAt(error);
       this.callersMistake = !(error instanceof RefusalError || error instanceof OutOfMemoryError);
       return;
     }
     this.#readBinary();
   }
 
-  /**
-   * Reads each definition's address and each description by calling their symbols on a handle of the suite's own,
-   * opened while the layer holds the binary and closed again before the next step; a description is copied whole.
-   */
+  /** Reads each definition's address and its description, copied whole. */
   #readBinary(): void {
-    const binary = koffi.load(this.describedLibraryPath);
-    try {
-      for (const service of this.#declaration.services) {
-        const answered = (binary.func(service.functions[0]!.symbol, "void *", []) as () => object | null)();
-        this.#addresses.set(service.id, answered === null ? 0n : koffi.address(answered));
-        if (service.description !== undefined) {
-          this.#descriptions.set(service.id, readDescription((binary.func(service.description, "void *", []) as () => object)()));
-        }
-      }
-    } finally {
-      binary.unload();
-    }
+    readAnsweredContracts(this.describedLibraryPath, this.#declaration, this.world.standard, (id, { address, description }) => {
+      this.#addresses.set(id, address);
+      this.#descriptions.set(id, readDescription(description));
+    });
   }
 
   #get(holder: string, id: string): void {
@@ -448,6 +405,7 @@ class DescriptionRun {
     return {
       loaded: () => this.loaded,
       callersMistake: () => this.callersMistake,
+      refusedAt: () => this.refusedAt,
       got: () => [...this.got],
       sameObject: () => this.#served.length > 0 && this.#served.every(([id, object]) => this.#addressOf(object) === this.#addresses.get(id)),
       calls: () => [...this.calls],

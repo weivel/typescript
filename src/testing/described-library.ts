@@ -30,8 +30,8 @@ function declarationIn(directory: string, standardLibraryPath: string | undefine
 }
 
 /**
- * Loads the C library in `directory`, its one binary beside its `library.json`, on a host of its own given the
- * standard's description check, so a test calls any described library's operations with no binding written by hand.
+ * Loads the library in `directory`, its one binary beside its `library.json`, on a host of its own given the
+ * standard's reader, so a test calls any described library's operations with no binding written by hand.
  *
  * @throws Error when the declaration cannot be read or is refused, and for every reason `Host.loadLibrary` throws, the
  * host destroyed again.
@@ -41,7 +41,7 @@ export function describedLibrary(directory: string, options: DescribedLibraryOpt
   const host = Host.create({
     edgeSource: EdgeSource.Capabilities,
     coreLibraryPath: options.coreLibraryPath,
-    descriptionCheck: (description, definition) => standard.checkDescription(description, definition),
+    contractsReader: standard,
   });
   try {
     const loaded = host.loadLibrary(declaration, join(directory, libraryBinaryName(directory)));

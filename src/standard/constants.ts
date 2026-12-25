@@ -25,12 +25,11 @@ export const IdentityKind = {
 } as const;
 export type IdentityKind = ValueOf<typeof IdentityKind> | number;
 
-/** The value 1 is retired and never reused. */
+/** The values 1 and 3 are retired and never reused. */
 export const FunctionKind = {
   Bytes: 2,
-  Definition: 3,
 } as const;
-export type FunctionKind = ValueOf<typeof FunctionKind> | number;
+export type FunctionKind = ValueOf<typeof FunctionKind>;
 
 export const ContextFact = {
   Environment: 1,
