@@ -48,13 +48,16 @@ bound object, and the operation's promise resolves with its answer, or `none`, o
   [descriptions.md](descriptions.md) says a bound definition's are answered, and undefined for a capability no loaded
   library publishes a contract for. A provide owes the
   operations of the contract's first shape alone, since a later revision added the rest.
-- A holder lets go of a revoked definition by calling the `release()` of the `revoked` event it was handed, once it
-  has released everything the definition gave it; for any other revocation `release()` does nothing. A holding a
-  watch made counts the same. The event object grants the release: whoever the plugin hands it to can end the
-  plugin's holding. A call through the definition after the release is the holder's defect and undefined, as any use
-  of memory after its free is. The binary is closed once every definition service of the library has had every
-  holding released since the unload, a holder the host released, quarantined or forgot counting as released, or
-  once the host's destroy has destroyed the core, after which every address a definition answered is invalid. A bytes answer is copied and released before its call answers, so no held bytes keep
-  the binary open.
+- A contract's description lives as long as the library's binary is open. Its `pointer` throws a `LibraryUnloadedError`
+  once the binary is closed, but a pointer read before that is a bare address nothing can guard, so read `pointer`
+  again wherever it is needed and never keep what it answered.
+- A holder lets go of a revoked definition by calling the `release()` of the `revoked` event it was handed, once it has
+  released everything the definition gave it; for any other revocation `release()` does nothing. A holding a watch made
+  counts the same. The event object grants the release: whoever the plugin hands it to can end the plugin's holding. A
+  call through the definition after the release is the holder's defect and undefined, as any use of memory after its
+  free is. The binary is closed once every definition service of the library has had every holding released since the
+  unload, a holder the host released, quarantined or forgot counting as released, or once the host's destroy has
+  destroyed the core, after which every address a definition answered is invalid. A bytes answer is copied and released
+  before its call answers, so no held bytes keep the binary open.
 - A library function that answers a status other than 0 throws a `LibraryCallError` carrying the status and the body
   as bytes, and the body's `text` only where it is UTF-8.
