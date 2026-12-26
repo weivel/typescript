@@ -1,5 +1,5 @@
 export { runHost, startHost } from "./run.js";
-export { main, terminateSignals } from "./main.js";
+export { endWithinMilliseconds, main, terminateSignals } from "./main.js";
 export { declarationFileName } from "./libraries.js";
 export {
   failedRunExit,

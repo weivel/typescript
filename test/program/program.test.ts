@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { HostProgramRun } from "../../src/conformance/index.ts";
 import { failedRunExit, main, runHost, terminateSignals } from "../../src/program/index.ts";
 import { recordingLogger } from "../context/world.ts";
@@ -117,7 +117,7 @@ describe("the host program's command line", () => {
       const log = recordingLogger();
       const seen = await witness(serveWithNoPlugin({ exit: 3 }, "tick 1 first"), (programArguments, stopRequest) => {
         stopRequest.addEventListener("abort", () => process.emit(signal as "SIGINT"));
-        return main([stubHostLibraryPath, ...programArguments], { coreLibraryPath, standardLibraryPath, log: log.logger });
+        return main(["--end-within", "600000", stubHostLibraryPath, ...programArguments], { coreLibraryPath, standardLibraryPath, log: log.logger });
       });
 
       expect(seen.record).toEqual(["start", "started 0", "tick 1 first", "stop"]);
@@ -129,6 +129,16 @@ describe("the host program's command line", () => {
 
   it("exits non-zero, running nothing, when no host library is named", async () => {
     expect(await main([])).toBe(failedRunExit);
+  });
+
+  it.each(["", "0", "-1", "+5", "1.5", "1e3", "10s", "2147483648"])("exits non-zero, running nothing, for the bound %j", async (bound) => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await main(["--end-within", bound, stubHostLibraryPath])).toBe(failedRunExit);
+      expect(said).toHaveBeenCalledWith(expect.stringContaining("--end-within takes a whole number of milliseconds"));
+    } finally {
+      said.mockRestore();
+    }
   });
 });
 

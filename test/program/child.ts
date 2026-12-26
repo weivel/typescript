@@ -35,7 +35,10 @@ export function killEveryChild(): void {
   runningChildren.clear();
 }
 
-interface ChildProgram {
+/** Where a child's standard output goes. */
+type Output = "ignore" | "pipe";
+
+export interface ChildProgram {
   readonly child: ChildProcess;
   /** Sends the program its stop request through its platform's terminate signals. */
   readonly requestStop: () => void;
@@ -46,8 +49,8 @@ function isRunning(child: ChildProcess): boolean {
 }
 
 /** On POSIX the program is the child, and SIGTERM is its stop request. */
-function spawnPosix(programArguments: readonly string[]): ChildProgram {
-  const child = spawn(process.execPath, programArguments, { stdio: ["ignore", "ignore", "pipe"] });
+function spawnPosix(programArguments: readonly string[], output: Output): ChildProgram {
+  const child = spawn(process.execPath, programArguments, { stdio: ["ignore", output, "pipe"] });
   return { child, requestStop: () => child.kill("SIGTERM") };
 }
 
@@ -57,8 +60,8 @@ function spawnPosix(programArguments: readonly string[]): ChildProgram {
  * @implNote A relay that has already exited closes its stdin, and a write to it fails with EPIPE, so the write is
  * skipped once it exited and a late failure is swallowed.
  */
-function spawnWindows(programArguments: readonly string[]): ChildProgram {
-  const child = spawn(process.execPath, [consoleRelayPath, process.execPath, ...programArguments], { stdio: ["pipe", "ignore", "pipe"], windowsHide: true });
+function spawnWindows(programArguments: readonly string[], output: Output): ChildProgram {
+  const child = spawn(process.execPath, [consoleRelayPath, process.execPath, ...programArguments], { stdio: ["pipe", output, "pipe"], windowsHide: true });
   child.stdin?.on("error", () => {});
   const requestStop = (): void => {
     if (isRunning(child)) {
@@ -66,6 +69,14 @@ function spawnWindows(programArguments: readonly string[]): ChildProgram {
     }
   };
   return { child, requestStop };
+}
+
+/** Starts `node <commandLine...>`, one `killEveryChild` ends while it runs. */
+export function startChildProgram(commandLine: readonly string[], output: Output = "ignore"): ChildProgram {
+  const started = process.platform === "win32" ? spawnWindows(commandLine, output) : spawnPosix(commandLine, output);
+  runningChildren.add(started.child);
+  started.child.on("exit", () => runningChildren.delete(started.child));
+  return started;
 }
 
 /** Replaces every plugin entry `stub-host.json` in `directory` names with its bundle. */
@@ -125,10 +136,9 @@ export function childProgramRun(bundledProgram: string): HostProgramRun {
   return async (programArguments, signal) => {
     await bundleEveryEntry(programArguments[0]!);
     const commandLine = [bundledProgram, stubHostLibraryPath, ...programArguments];
-    const { child, requestStop } = process.platform === "win32" ? spawnWindows(commandLine) : spawnPosix(commandLine);
+    const { child, requestStop } = startChildProgram(commandLine);
     let standardError = "";
     child.stderr?.on("data", (chunk: Buffer) => (standardError += chunk.toString()));
-    runningChildren.add(child);
     signal.addEventListener("abort", requestStop, { once: true });
     if (signal.aborted) {
       requestStop();
@@ -141,7 +151,6 @@ export function childProgramRun(bundledProgram: string): HostProgramRun {
         );
       });
     } finally {
-      runningChildren.delete(child);
       signal.removeEventListener("abort", requestStop);
     }
   };

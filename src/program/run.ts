@@ -7,6 +7,7 @@ import { letTheLoopTurn, RunEvents } from "./events.js";
 import { loadDeclaredLibrary, loadHostLibrary } from "./libraries.js";
 import { failedRunExit, isSet, type ActionEnding, type HostOutcome, type HostPlan, type RunHostOptions, type RunningHost } from "./model.js";
 import { Crossing } from "./crossing.js";
+import type { RunProgress } from "./ending.js";
 import { standardBlockingCalls, type PooledCalls } from "./wire/blocking.js";
 import { PluginRun } from "./plugins.js";
 import { HostProvider } from "./provider.js";
@@ -48,12 +49,13 @@ class Run {
   readonly #libraries: LoadedLibrary[];
   readonly #starting: Starting;
   readonly #wireAddonPath: string | undefined;
+  readonly #progress: RunProgress;
   /** The run's one event bus, made once the libraries are loaded, until every plugin's events are forgotten. */
   #events: RunEvents | undefined;
   /** The run's calls between programs, when its plan exports or imports, from the libraries' load to its end. */
   #crossing: Crossing | undefined;
 
-  constructor(host: Host, standard: Standard, hostLibrary: LoadedLibrary, provider: HostProvider, plan: HostPlan, stop: StopRequest, options: RunHostOptions, starting: Starting) {
+  constructor(host: Host, standard: Standard, hostLibrary: LoadedLibrary, provider: HostProvider, plan: HostPlan, stop: StopRequest, options: RunHostOptions, starting: Starting, progress: RunProgress) {
     this.#host = host;
     this.#standard = standard;
     this.#provider = provider;
@@ -64,6 +66,7 @@ class Run {
     this.#libraries = [hostLibrary];
     this.#starting = starting;
     this.#wireAddonPath = options.wireAddonPath;
+    this.#progress = progress;
   }
 
   /** The object the plugin `importName` itself registered under `id` and still has registered, or undefined. */
@@ -78,9 +81,10 @@ class Run {
     } catch (error) {
       logEnding(this.#log, "carrying out the plan", error);
     }
+    this.#progress.leaves();
     await this.#endExports();
     try {
-      await this.#plugins.releaseEvery();
+      await this.#plugins.releaseEvery((manifest) => this.#progress.releases(manifest));
     } catch (error) {
       this.#log.error(`Releasing the plugins failed: ${messageOf(error)}`, error);
     }
@@ -233,7 +237,7 @@ class Starting {
 }
 
 /** One run of the program to its end, answering the code it exits with; it never rejects. */
-async function runToTheEnd(options: RunHostOptions, stopSignal: AbortSignal, starting: Starting): Promise<number> {
+async function runToTheEnd(options: RunHostOptions, stopSignal: AbortSignal, starting: Starting, progress: RunProgress): Promise<number> {
   const log = options.log ?? consoleLogger;
   const stop = new StopRequest(stopSignal);
   let host: Host | undefined;
@@ -257,11 +261,14 @@ async function runToTheEnd(options: RunHostOptions, stopSignal: AbortSignal, sta
       logEnding(log, "start", error);
       return failedRunExit;
     }
-    return await new Run(host, standard, hostLibrary, provider, plan, stop, options, starting).carryOut();
+    const exit = await new Run(host, standard, hostLibrary, provider, plan, stop, options, starting, progress).carryOut();
+    progress.stopped(exit);
+    return exit;
   } catch (error) {
     log.error(`The host program could not run: ${messageOf(error)}`, error);
     return failedRunExit;
   } finally {
+    progress.leaves();
     stop.dispose();
     await destroyQuietly(host, log);
     blockingCalls?.close();
@@ -277,7 +284,13 @@ async function runToTheEnd(options: RunHostOptions, stopSignal: AbortSignal, sta
  *
  * The libraries are unloaded, and the core destroyed, once the run has ended.
  */
-export async function startHost(options: RunHostOptions): Promise<RunningHost> {
+export function startHost(options: RunHostOptions): Promise<RunningHost> {
+  return startWatchedHost(options, nobodyWatches);
+}
+
+const nobodyWatches: RunProgress = { leaves: () => {}, releases: () => {}, stopped: () => {} };
+
+async function startWatchedHost(options: RunHostOptions, progress: RunProgress): Promise<RunningHost> {
   const stopRequest = new AbortController();
   const requestStop = (): void => stopRequest.abort();
   const signal = options.signal;
@@ -286,7 +299,7 @@ export async function startHost(options: RunHostOptions): Promise<RunningHost> {
     requestStop();
   }
   const starting = new Starting();
-  const ended = runToTheEnd(options, stopRequest.signal, starting).finally(() => signal?.removeEventListener("abort", requestStop));
+  const ended = runToTheEnd(options, stopRequest.signal, starting, progress).finally(() => signal?.removeEventListener("abort", requestStop));
   await Promise.race([starting.reached, ended]);
   return {
     ended,
@@ -303,5 +316,10 @@ export async function startHost(options: RunHostOptions): Promise<RunningHost> {
  * `failedRunExit` when `start` did not answer OK, in which case nothing else is called.
  */
 export async function runHost(options: RunHostOptions): Promise<number> {
-  return (await startHost(options)).ended;
+  return runWatchedHost(options, nobodyWatches);
+}
+
+/** `runHost`, telling `progress` how far the run is. */
+export async function runWatchedHost(options: RunHostOptions, progress: RunProgress): Promise<number> {
+  return (await startWatchedHost(options, progress)).ended;
 }

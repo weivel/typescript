@@ -4,8 +4,9 @@ How this package reads the core's `docs/contract/program.md`, and how to run the
 [src/program/](../source/src/program/README.md).
 
 `program` runs any library serving the standard's `weivel.host` (`weivel/host.h`): `runHost(options)` answers a
-promise of the exit code, and `node dist/program/bin.js <host library> <arguments...>` (the package's `weivel-host`)
-is the same run from a command line, SIGINT and SIGTERM, or SIGINT and SIGBREAK on Windows, its stop request.
+promise of the exit code, and `node dist/program/bin.js [--end-within <milliseconds>] <host library> <arguments...>`
+(the package's `weivel-host`) is the same run from a command line, SIGINT and SIGTERM, or SIGINT and SIGBREAK on
+Windows, its stop request, and its process ended within a bound (below).
 `startHost(options)` is the same run hosted by a process that goes on doing its own work: it answers a `RunningHost`
 once `started` has been told, or once the run ended before that, whose `service(plugin, id)` answers the object the
 plugin of that `importName` itself registered under `id` and still has registered, whose `stop()` requests the stop
@@ -73,6 +74,38 @@ before `start` answered, takes effect once `started` was told every plugin's out
 with no tick and no action; one during a later call takes effect once that call returns. The `default` export is this
 language's convention for an entry, not the standard's. The core plans each activation over capabilities, under which
 a consumed one is always optional, so the plan's order is the library's alone.
+
+## The end is bounded
+
+Node keeps a process for as long as a timer or a socket is open, and a plugin's `deactivate` may never settle, so either
+would keep a program that was asked to end. So the command line's process ends within `--end-within` milliseconds, a
+whole number from 1 to 2147483647, 15000 (`endWithinMilliseconds`) unless a program's caller says otherwise, the same
+option and the same default in every language's host program (`src/program/ending.ts`).
+
+- The time counts once from the stop request, whatever the run was doing then, or, when none came, from the moment the
+  run left its plan: a tick refused, an action finished, a failure. It goes on past `stop` until the process is gone. No
+  change of the system's time moves it, and while the machine sleeps it stands still.
+- A run that ends in time is not touched: Node ends the process as soon as nothing is open any more, everything written
+  and every file operation under way finished.
+- When the time is over, the program says on standard error what has not ended, the plugin being released by its
+  manifest where there is one, and the kinds of what is still open (`Timeout`, `TCPServerWrap`). It then waits until
+  what was written to `process.stdout` and `process.stderr` has gone into the pipe, and calls `process.exit` with the
+  code `stop` answered, or with 1 when `stop` had not answered. So nothing written to the two is lost as long as somebody
+  reads them. A pipe nobody reads is given a second, and then the process is killed with what it still held.
+- A plugin that holds the program's own thread, as a loop without an end does, is ended by a worker, which nothing on
+  that thread holds up: it says the same on standard error and kills the process a second after the bound. The exit code
+  is then 1 on Windows and SIGKILL elsewhere, and what was still to be written on that thread is lost.
+- Whoever writes a plugin has that long from the stop request, together with every other plugin of the run, to leave.
+  What must not be lost is saved in `deactivate` first, before anything that can wait, and awaited there: a file or a
+  request still under way at the bound is cut off. Close every timer, socket and watcher in `deactivate`: one left open
+  costs the program its whole bound, though it no longer holds it for ever.
+- A host library that ends its plugins itself, with a shorter time of its own, comes first and can still log and clean
+  up. Whatever it leaves for `stop` to remove stays when the program's time is over before.
+- Only the command line does this, since the process is its own. A program that hosts a run with `startHost` keeps its
+  process: it calls `stop()`, waits as long as it likes, and ends its process itself.
+- Node hears a signal on the program's own thread alone, so one sent while a plugin already holds that thread is not
+  heard, and the time does not begin. Where Node may start no worker (its permission model), the program says so, and
+  only its own thread bounds the end.
 
 ## Calls between programs
 

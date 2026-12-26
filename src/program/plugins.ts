@@ -297,8 +297,9 @@ export class PluginRun {
    * Releases every plugin registered, the last first, then its scope, and then forgets its events, each whatever
    * became of the one before.
    */
-  async releaseEvery(): Promise<void> {
+  async releaseEvery(releases: (manifest: string | undefined) => void): Promise<void> {
     for (const plugin of [...this.#registered].reverse()) {
+      releases(plugin.planned.manifest);
       await this.#host.release(plugin.handle).catch((error: unknown) => this.#log.error(`${plugin.planned.manifest} could not be released.`, error));
       this.#releaseScope(plugin);
       try {
@@ -307,5 +308,6 @@ export class PluginRun {
         this.#log.error(`The events of ${plugin.planned.manifest} could not be forgotten.`, error);
       }
     }
+    releases(undefined);
   }
 }
