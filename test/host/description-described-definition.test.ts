@@ -2,6 +2,7 @@ import koffi from "koffi";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindDescribed, LibraryCalls } from "../../src/host/description/definition.ts";
 import { HandleHoldings } from "../../src/host/description/handles.ts";
+import { Status } from "../../src/core/index.ts";
 import { DescribedKind, DescribedReturn, DescribedRole, descriptionStructs } from "../../src/host/description/layout.ts";
 import type { DescribedParameter, Description } from "../../src/host/description/reader.ts";
 import type { BlockingCalls, BoundDefinition, DescriptionCheck } from "../../src/host/index.ts";
@@ -206,7 +207,9 @@ describe("a definition described by the description beside it", () => {
     const { lender, events } = lenderOf({ description: "malformed" });
     const loan = (await lender.lend!()) as Loan;
 
-    expect(() => loan.walker).toThrow(/refused by the check/);
+    expect(() => loan.walker).toThrow(
+      expect.objectContaining({ operation: "lend", status: Status.OutcomeUnknown, detail: expect.stringMatching(/refused by the check/) }),
+    );
     loan.release();
     expect(events).toEqual(["lent", "loan released"]);
   });

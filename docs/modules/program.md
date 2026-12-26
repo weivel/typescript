@@ -86,15 +86,16 @@ was read whole and every mirror it named settled, the import ended, or a stop wa
 
 Each provider another program lists is stood as one mirror plugin of its import name and identity, providing each
 capability the list names for it: an object holding one method per status operation of the contract, each a call that
-crosses at once and resolves as a bound definition's method does (an answer, several answers keyed by name, `none`, or
-a `DescribedCallError` carrying the provider's refusal). What NULL answers as is one function for both, so an answer
-read through a mirror is an input of a bound definition as it is, and the other way round. Like a bound definition it
-offers no release operation: a handle it answers frees itself with `release()`, once, however often that is called.
-Once the plan's plugins are activated, each activated plugin's implementation of a capability an export names is
-served from the engine's SERVE records on the event loop: the method of the operation's name is called with the inputs
-read by the contract, its answer or its throw crossing back as a provider's answer or refusal, an answer that cannot cross as
-an unknown outcome and a line in the log, since the method ran, a thrown `DescribedCallError` with the status it
-carries, and a handle it answers is lent across until the other side releases it, when the release of that operation's name is called with it.
+crosses at once and resolves as a bound definition's method does (an answer, several answers keyed by name, `none`, or a
+`DescribedCallError` carrying the provider's refusal). What NULL answers as is one function for both, so an answer read
+through a mirror is an input of a bound definition as it is, and the other way round. Like a bound definition it offers
+no release operation: a handle it answers frees itself with `release()`, once, however often that is called. Once the
+plan's plugins are activated, each activated plugin's implementation of a capability an export names is served from the
+engine's SERVE records on the event loop: the method of the operation's name is called with the inputs read by the
+contract, its answer crossing back as the provider's, a thrown `DescribedCallError` with the status it carries, and any
+other error as a refusal, so a method throws one only when nothing was done. An answer that cannot cross is told as an
+unknown outcome, with a line in the log, since the method ran. A handle it answers is lent across until the other side
+releases it, when the release of that operation's name is called with it.
 
 The event loop is the engine's one drain thread and is marked as its event loop; every connection is read and written
 by the standard's pump on threads of its own, and every call the engine runs in C (a C provider's operation, a

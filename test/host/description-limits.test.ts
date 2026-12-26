@@ -124,7 +124,7 @@ describe("structs nested in a provider's answer", () => {
     const type = laidOut(linkType);
     const read = (count: number) => {
       const first = nativeChain(count);
-      return writer(type).readStruct(first, viewOf(first, type.described.size), 0, type, new Carried());
+      return writer(type).readStruct(first, viewOf(first, type.described.size), 0, type, new Carried("read"));
     };
 
     expect(depthOf(read(1001))).toBe(1000);
@@ -136,7 +136,7 @@ describe("structs nested in a provider's answer", () => {
     const type = laidOut(linkType);
     const first = nativeChain(1001);
 
-    expect(depthOf(withLittleStackLeft(400, () => writer(type).readStruct(first, viewOf(first, type.described.size), 0, type, new Carried())))).toBe(1000);
+    expect(depthOf(withLittleStackLeft(400, () => writer(type).readStruct(first, viewOf(first, type.described.size), 0, type, new Carried("read"))))).toBe(1000);
   });
 });
 

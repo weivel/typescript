@@ -5,7 +5,7 @@ import { CallArena } from "./arena.js";
 import { DescribedKind, DescribedRole } from "./layout.js";
 import type { HandedInDefinition, HandedInShape } from "./handed-in.js";
 import type { DescribedLayouts, LaidOutType, ReachPlan } from "./layouts.js";
-import { none, DescribedCallError, OperationNotOfferedError } from "./outcome.js";
+import { none, DescribedCallError, OperationNotOfferedError, unreadableAnswer } from "./outcome.js";
 import type { DescribedOperation, DescribedParameter } from "./reader.js";
 import { isScalarKind, scalarForC, scalarTypes } from "./scalars.js";
 import { Carried, littleEndian, refuseUnknownNames, scalarAt, StructWriter, type StructContext } from "./structs.js";
@@ -303,7 +303,7 @@ export class OperationCall {
    * runs on koffi's worker thread and answers a promise; every other one runs to its end before this returns.
    *
    * @returns the answer on OK, `none` on NONE.
-   * @throws DescribedCallError for any other status; TypeError for an input its parameter does not hold, a name it
+   * @throws DescribedCallError for any other status, and of OUTCOME_UNKNOWN for an answer that cannot be read; TypeError for an input its parameter does not hold, a name it
    * does not take or structs nested deeper than the standard's limit, and OperationNotOfferedError for an operation
    * the provider does not offer, each the caller's mistake, refused before anything is called.
    */
@@ -506,11 +506,11 @@ export class OperationCall {
    */
   #outcome(writer: StructWriter, status: number, blocks: CallBlocks, target: OperationTarget, releasedAtOnce: boolean, handedIn: readonly HandedInDefinition[]): unknown {
     const keptIn = this.#borrows ? [] : handedIn;
-    const carried = new Carried(keptIn);
+    const carried = new Carried(this.name, keptIn);
     let kept = false;
     try {
       if (status === Status.Ok) {
-        const answer = resolvedAnswer(this.#answers.map((slot, index) => ({ name: slot.parameter.name, kind: slot.parameter.kind, value: this.#readAnswer(writer, slot, blocks.answers[index]!, carried) })));
+        const answer = this.#readAnswers(writer, blocks, carried);
         if (carried.handles.length === 0) {
           keptIn.forEach((definition) => target.structs.holdings.keep(definition.hold()));
         }
@@ -579,6 +579,15 @@ export class OperationCall {
     if (blocks.ownedByCall) {
       blocks.answers.forEach((block) => block.free());
       blocks.refusal?.free();
+    }
+  }
+
+  /** @throws DescribedCallError of OUTCOME_UNKNOWN for an answer that cannot be read, since its provider ran. */
+  #readAnswers(writer: StructWriter, blocks: CallBlocks, carried: Carried): unknown {
+    try {
+      return resolvedAnswer(this.#answers.map((slot, index) => ({ name: slot.parameter.name, kind: slot.parameter.kind, value: this.#readAnswer(writer, slot, blocks.answers[index]!, carried) })));
+    } catch (error) {
+      throw unreadableAnswer(this.name, error);
     }
   }
 

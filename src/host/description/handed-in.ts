@@ -158,7 +158,7 @@ export class HandedInShape {
    * provider would never learn it failed. A caller wanting the error reported catches it in its own function.
    */
   #call(operation: HandedInOperation, offeredFunction: (input: Readonly<Record<string, unknown>>) => unknown, parameters: readonly unknown[], where: string): number {
-    const carried = new Carried();
+    const carried = new Carried(operation.name);
     try {
       return statusOf(offeredFunction(this.#inputOf(operation, parameters, carried)), where);
     } catch {

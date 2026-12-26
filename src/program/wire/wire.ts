@@ -3,7 +3,7 @@ import { Status } from "../../core/constants.js";
 import { resolvedAnswer } from "../../host/description/absent.js";
 import { DescribedKind, DescribedReturn } from "../../host/description/layout.js";
 import { bracketSynchronousCalls } from "../../host/description/operations.js";
-import { DescribedCallError, none, OperationNotOfferedError } from "../../host/description/outcome.js";
+import { DescribedCallError, none, OperationNotOfferedError, unreadableAnswer } from "../../host/description/outcome.js";
 import type { Description } from "../../host/description/reader.js";
 import type { Standard } from "../../standard/index.js";
 import type { WireAddon, WireAddonModule } from "./addon.js";
@@ -535,7 +535,7 @@ export class Wire {
         pending.reject(new DescribedCallError(name, status, null, null));
       }
     } catch (error) {
-      pending.reject(status === Status.Ok ? new DescribedCallError(name, Status.OutcomeUnknown, `the answer could not be read: ${(error as Error).message}`, null) : error);
+      pending.reject(status === Status.Ok ? unreadableAnswer(name, error) : error);
     }
   }
 

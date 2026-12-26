@@ -14,6 +14,7 @@ import { DescribedRole } from "../../src/host/description/layout.ts";
 import { readDescription } from "../../src/host/description/reader.ts";
 import { defaultWireAddonPath, loadWireAddon, type WireAddonModule } from "../../src/program/wire/addon.ts";
 import { Wire, type WireListener, type WireMirror } from "../../src/program/wire/wire.ts";
+import { countedKinds, freeListers, listerAnsweringNullBeside } from "../host/listers.ts";
 import { describedDescription } from "../host/world.ts";
 import { realStandard, standardLibraryPath } from "../real-standard.ts";
 
@@ -31,6 +32,7 @@ const directories: string[] = [];
 afterEach(() => {
   opened.splice(0).forEach((wire) => wire.close());
   directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true, force: true }));
+  freeListers();
   vi.restoreAllMocks();
 });
 
@@ -71,8 +73,23 @@ function addonTellingEndsLate(): { addon: WireAddonModule; tells: () => void } {
   return { addon: Object.create(real, { open: { value: open } }) as WireAddonModule, tells: () => untold.splice(0).forEach((tell) => tell()) };
 }
 
+/** The addon handing over the text `answered` with a length past the end of its record. */
+function addonMisreading(answered: string): WireAddonModule {
+  const real = loadWireAddon(defaultWireAddonPath());
+  const open: WireAddonModule["open"] = (engine, pump, pool, refusalRelease, staging, records, onRecords, ...rest) =>
+    real.open(engine, pump, pool, refusalRelease, staging, records, (length) => {
+      const drained = Buffer.from(records, 0, length);
+      const at = drained.indexOf(answered);
+      if (at >= 0) {
+        drained.writeUInt32LE(0x7fffffff, at - 4);
+      }
+      onRecords(length);
+    }, ...rest);
+  return Object.create(real, { open: { value: open } }) as WireAddonModule;
+}
+
 /** An exporting wire serving `provider` and an importing wire connected to it, resolving the importer's mirror. */
-function pair(provider: object, importerListener: WireListener = {}, contract: Contract = probeContract, exporterListener: WireListener = {}) {
+function pair(provider: object, importerListener: WireListener = {}, contract: Contract = probeContract, exporterListener: WireListener = {}, importerAddon?: WireAddonModule) {
   const exporter = wire(exporterListener, contract);
   const at = endpoint();
   const secret = randomBytes(32);
@@ -88,7 +105,7 @@ function pair(provider: object, importerListener: WireListener = {}, contract: C
       mirrored(offered);
       importerListener.mirror?.(offered);
     },
-  }, contract);
+  }, contract, undefined, importerAddon);
   importer.connect(at, secret);
   return { exporter, importer, exportId, providerId, probe: mirror.then((offered) => offered.capabilities[0]!.implementation as Record<string, (inputs: object) => Promise<unknown>>) };
 }
@@ -128,6 +145,27 @@ describe("the wire between two JavaScript programs", () => {
   ])("hands on %s as an unknown outcome", async (_what, status) => {
     const { probe: mirror } = pair({ scalars: () => Promise.reject(new DescribedCallError("inner", status, null, null)) });
     await expect((await mirror).scalars!({ flags: 1 })).rejects.toMatchObject({ status: Status.OutcomeUnknown });
+  });
+
+  it("hands on as an unknown outcome what a method was told by a library whose answer it could not read", async () => {
+    const { lister } = listerAnsweringNullBeside(2, countedKinds.texts!);
+    const { probe: mirror } = pair({ scalars, find: () => lister.list!() });
+    await expect((await mirror).find!({ key: "k", keys: [], bytes: new Uint8Array() })).rejects.toMatchObject({ operation: "find", status: Status.OutcomeUnknown });
+  });
+
+  it("hands on as an unknown outcome a status no core publishes that a method was told", async () => {
+    const { lister } = listerAnsweringNullBeside(0, countedKinds.texts!, 77);
+    const { probe: mirror } = pair({ scalars, find: () => lister.list!() });
+    await expect((await mirror).find!({ key: "k", keys: [], bytes: new Uint8Array() })).rejects.toMatchObject({ operation: "find", status: Status.OutcomeUnknown });
+  });
+
+  it("tells an answer it cannot read of another program as an unknown outcome", async () => {
+    const { probe: mirror } = pair({ scalars, find: () => "misread" }, {}, probeContract, {}, addonMisreading("misread"));
+    await expect((await mirror).find!({ key: "k", keys: [], bytes: new Uint8Array() })).rejects.toMatchObject({
+      operation: "find",
+      status: Status.OutcomeUnknown,
+      detail: expect.stringMatching(/could not be read/),
+    });
   });
 
   it("tells every call still waiting when it closes as an unknown outcome", async () => {
