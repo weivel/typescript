@@ -6,6 +6,7 @@ export const Status = {
   Malformed: 2,
   Refused: 3,
   OutOfMemory: 4,
+  OutcomeUnknown: 5,
 } as const;
 export type Status = ValueOf<typeof Status>;
 

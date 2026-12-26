@@ -92,8 +92,9 @@ read through a mirror is an input of a bound definition as it is, and the other 
 offers no release operation: a handle it answers frees itself with `release()`, once, however often that is called.
 Once the plan's plugins are activated, each activated plugin's implementation of a capability an export names is
 served from the engine's SERVE records on the event loop: the method of the operation's name is called with the inputs
-read by the contract, its answer or its throw crossing back as a provider's answer or refusal, and a handle it answers
-is lent across until the other side releases it, when the release of that operation's name is called with it.
+read by the contract, its answer or its throw crossing back as a provider's answer or refusal, an answer that cannot cross as
+an unknown outcome and a line in the log, since the method ran, a thrown `DescribedCallError` with the status it
+carries, and a handle it answers is lent across until the other side releases it, when the release of that operation's name is called with it.
 
 The event loop is the engine's one drain thread and is marked as its event loop; every connection is read and written
 by the standard's pump on threads of its own, and every call the engine runs in C (a C provider's operation, a

@@ -7,11 +7,14 @@ const statusNames: Readonly<Record<number, string>> = {
   [Status.Malformed]: "malformed",
   [Status.Refused]: "refused",
   [Status.OutOfMemory]: "out of memory",
+  [Status.OutcomeUnknown]: "that its outcome is unknown",
 };
 
 /**
  * A described operation that answered a status other than OK or NONE: `status` is the weivel_status it returned, and
- * `detail` and `fix` the refusal's texts, which only a REFUSED status carries.
+ * `detail` and `fix` the refusal's texts, which only a REFUSED status carries. A refused call did nothing and may be
+ * made again. One whose status is OUTCOME_UNKNOWN may have been carried out: it left for another program and no usable
+ * answer came back, so a caller asks before it does the work again; its `detail` is this side's own, when it has one.
  */
 export class DescribedCallError extends Error {
   readonly operation: string;

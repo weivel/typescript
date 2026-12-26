@@ -17,6 +17,7 @@ const statusEnum: DescribedEnum = {
     { name: "WEIVEL_STATUS_MALFORMED", number: Status.Malformed },
     { name: "WEIVEL_STATUS_REFUSED", number: Status.Refused },
     { name: "WEIVEL_STATUS_OUT_OF_MEMORY", number: Status.OutOfMemory },
+    { name: "WEIVEL_STATUS_OUTCOME_UNKNOWN", number: Status.OutcomeUnknown },
   ],
 };
 

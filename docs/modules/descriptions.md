@@ -56,7 +56,9 @@ not offer. The code is in [src/host/description/](../source/src/host/description
   bytes answers empty beside a count of 0, and beside a count above 0 is the provider's fault and rejects with an `Error`. On
   NONE it resolves with `none`, a symbol of the host module. On any other status it rejects with a
   `DescribedCallError` carrying the `operation`, the `status`, and the refusal's `detail` and `fix` for REFUSED, both
-  null otherwise. Every answer and the refusal are released in a `finally` through the release the description names
+  null otherwise. A `status` of OUTCOME_UNKNOWN (5) says the call may have been carried out by another program that gave
+  no usable answer, so its caller asks before it does the work again; its `detail` is this side's reason, when it has
+  one. Every answer and the refusal are released in a `finally` through the release the description names
   for them, a struct or a tree through the answer handed in; an answer naming no release, as a text the provider
   keeps, is released by no one. An answer nesting structs deeper than 1000 levels, or a value tree holding a key twice
   in one record, is the provider's fault and rejects with an `Error`, its answer released all the same.

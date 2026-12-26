@@ -301,7 +301,7 @@ export class Wire {
     const pending = [...this.#pending.values()];
     this.#pending.clear();
     for (const call of pending) {
-      call.reject(new DescribedCallError(call.description.operations[call.operation]!.name, Status.Refused, "the wire closed before the call was answered", null));
+      call.reject(new DescribedCallError(call.description.operations[call.operation]!.name, Status.OutcomeUnknown, "the wire closed before the call was answered", null));
     }
   }
 
@@ -535,7 +535,7 @@ export class Wire {
         pending.reject(new DescribedCallError(name, status, null, null));
       }
     } catch (error) {
-      pending.reject(error);
+      pending.reject(status === Status.Ok ? new DescribedCallError(name, Status.OutcomeUnknown, `the answer could not be read: ${(error as Error).message}`, null) : error);
     }
   }
 
@@ -590,17 +590,24 @@ export class Wire {
     try {
       staged = this.#stage(description, operation, "answers", answerValues(description, operation, answered));
     } catch (error) {
-      this.#answer(call, description, operation, Status.Refused, { detail: `the answer does not cross: ${(error as Error).message}`, fix: null });
+      this.#answerLost(call, description, operation, (error as Error).message);
       return;
     }
-    if (this.#addon.answer(call, Status.Ok, staged) !== EngineOutcome.Done) {
-      this.#answer(call, description, operation, Status.Refused, { detail: "the engine refused the answer", fix: null });
+    const outcome = this.#addon.answer(call, Status.Ok, staged);
+    if (outcome !== EngineOutcome.Done) {
+      this.#answerLost(call, description, operation, `the engine did not take it, outcome ${outcome}`);
     }
   }
 
+  /** Answers a call its provider carried out and whose answer does not cross: its caller must not take it for refused. */
+  #answerLost(call: number, description: Description, operation: number, why: string): void {
+    this.#listener.log?.("warning", `${description.operations[operation]!.name} was carried out for another program and its answer does not cross, so its outcome is unknown there: ${why}`);
+    this.#answer(call, description, operation, Status.OutcomeUnknown, undefined);
+  }
+
   /**
-   * Answers a SERVE; one the engine does not take is answered REFUSED instead, once, so its caller is never left
-   * waiting and its provider can become idle.
+   * Answers a SERVE; an answer the engine does not take is answered once more, a refusal with a text of this side's and
+   * any other as an unknown outcome, so its caller is never left waiting and its provider can become idle.
    */
   #answer(
     call: number,
@@ -620,7 +627,7 @@ export class Wire {
       }
     }
     if (this.#addon.answer(call, status, staged) !== EngineOutcome.Done && !retried) {
-      this.#answer(call, description, operation, Status.Refused, { detail: "the engine refused the answer", fix: null }, true);
+      this.#answer(call, description, operation, status === Status.Refused ? status : Status.OutcomeUnknown, status === Status.Refused ? { detail: "the engine refused the answer", fix: null } : undefined, true);
     }
   }
 
