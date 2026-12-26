@@ -9,16 +9,38 @@ permissions:
 
 jobs:
   test:
-    uses: naula/workflows/.github/workflows/test.yml@main
-    with:
-      toolchains: node cmake
-      runners: '["ubuntu-latest","windows-latest"]'
-      cmake_version: '4.4.4'
-      cmake_configure: ''
-      cmake_build: ''
-      cmake_test: ''
-      node_install: npm ci
-      node_build: npm run build
-      node_test: npm test
-    secrets:
-      envPAT: ${{ secrets.PAT }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        tree: [31368e0f783f359be07259d885a8b134b64e1397, 52da92e]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Clone the tree and the siblings it pins
+        run: |
+          set -eu
+          git clone -q "https://github.com/$GITHUB_REPOSITORY" tree
+          git -C tree checkout -q ${{ matrix.tree }}
+          cd tree
+          node -e 'for (const d of JSON.parse(require("node:fs").readFileSync("repo.json", "utf8")).dependencies) console.log(d.path, d.commit)' | tr -d '\r' > ../pins.txt
+          while read -r path commit; do
+            name=${path#siblings/}
+            owner=weivel
+            [ "$name" = libffi ] && owner=libffi
+            git clone -q "https://github.com/$owner/$name" "$path"
+            git -C "$path" checkout -q "$commit"
+            echo "$path $commit"
+          done < ../pins.txt
+      - name: Install and build
+        working-directory: tree
+        run: npm ci && npm run build
+      - name: Test
+        working-directory: tree
+        run: npm test
