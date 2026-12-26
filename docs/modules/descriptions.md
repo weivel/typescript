@@ -85,7 +85,8 @@ not offer. The code is in [src/host/description/](../source/src/host/description
   before the call. The struct lives in the call's own memory, as `description.h` lends it for the call alone, and each
   function is a koffi registered callback, which the provider may call later: it takes one object of its inputs by
   parameter name, read through the nested description as an answer is, and answers the status it returns, OK when it
-  returns nothing, and REFUSED when it throws, which it is left to catch itself to report. The callbacks are let go
+  returns nothing, the one a `DescribedCallError` it throws carries, and REFUSED for any other error, which it is left
+  to catch itself to report. The callbacks are let go
   when the standard ends the definition's life ("How long a definition handed in lives" in its
   `docs/descriptions.md`): at the answer when the call refused or the description's `borrowing` names the operation,
   else once every handle it answered is released, a release from inside one of the callbacks taking effect when that
