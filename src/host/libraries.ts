@@ -430,8 +430,11 @@ class BinaryClosing {
   unload(): void {
     this.state.openToCalls = false;
     this.#unloaded = true;
-    this.holdings.releaseAll();
-    this.#closeIfFree();
+    try {
+      this.holdings.releaseAll();
+    } finally {
+      this.#closeIfFree();
+    }
   }
 
   close(): void {

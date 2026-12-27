@@ -80,7 +80,8 @@ not offer. The code is in [src/host/description/](../source/src/host/description
   releases every handle of the library still held, while the binary is still open. Whoever releases it, a handle is
   freed only once every call that was handed it, in a struct too, has returned, and an answer it was got through only
   after it. A blocking call that still waits for a worker counts as well: nothing can take it back from koffi's queue,
-  so it runs, on a handle and a library that are still there, however long after the unload. One that never returns
+  so it runs, on a handle and a library that are still there, however long after the unload. koffi queues 256 calls at
+  once unless configured otherwise and throws at the next, which then rejects and gives back all it held. One that never returns
   keeps its handle and the library to the end of the process, which [program.md](program.md) bounds.
 - A definition handed in as an input (a DEFINITION parameter of the INPUT role, its `type` naming one of the
   description's `definitions`) is written from a plain object holding one function per operation of that nested

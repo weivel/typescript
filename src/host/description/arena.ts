@@ -1,4 +1,5 @@
 import koffi from "koffi";
+import { runEach } from "../../core/each.js";
 import { EmbeddedNulError } from "../../core/text.js";
 
 const encoder = new TextEncoder();
@@ -46,11 +47,15 @@ export class CallArena {
     this.#lettingGo.push(letGo);
   }
 
-  /** Frees every block, then lets go of what the call was handed. */
+  /**
+   * Frees every block, then lets go of all the call was handed.
+   *
+   * @throws what letting go of any of it threw, once all of it is let go.
+   */
   free(): void {
     for (const block of this.#blocks.splice(0)) {
       koffi.free(block);
     }
-    this.#lettingGo.splice(0).forEach((letGo) => letGo());
+    runEach(this.#lettingGo.splice(0), "What the call was handed could not be let go fully.");
   }
 }

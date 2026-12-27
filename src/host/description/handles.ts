@@ -1,3 +1,4 @@
+import { runEach } from "../../core/each.js";
 import type { CallArena } from "./arena.js";
 
 /**
@@ -104,13 +105,13 @@ export class HandleHoldings {
   /**
    * Releases every handle still held, in the order they were answered, and calls `then` once all of them are freed: at
    * once, unless a call that was handed one has not returned.
+   *
+   * @throws what the release of any handle threw, once all of them were released.
    */
   releaseAll(then: () => void = () => {}): void {
     this.#whenAllFreed = then;
-    for (const state of [...this.#unfreed]) {
-      this.#release(state);
-    }
-    this.#sayWhenAllFreed();
+    const releases = [...this.#unfreed].map((state) => () => this.#release(state));
+    runEach([...releases, () => this.#sayWhenAllFreed()], "The handles could not be released fully.");
   }
 
   #release(state: HandleState): void {
