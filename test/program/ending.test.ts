@@ -237,7 +237,19 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
   it("comes with stop's code for a run that stops while the last words are said, and says them once", async () => {
     const run = new Leaving(`
       import { Worker } from "node:worker_threads";
-      const fillsStandardError = 'require("node:fs").writeSync(2, "x".repeat(${longText}))';
+      const fillsStandardError = \`
+        const { writeSync } = require("node:fs");
+        const text = Buffer.alloc(${longText}, "x");
+        const never = new Int32Array(new SharedArrayBuffer(4));
+        for (let from = 0; from < text.length; ) {
+          try {
+            from += writeSync(2, text, from);
+          } catch (error) {
+            if (error.code !== "EAGAIN") throw error;
+            Atomics.wait(never, 0, 0, 1);
+          }
+        }
+      \`;
       export default {
         activate() { setInterval(() => {}, 1000); },
         deactivate() {

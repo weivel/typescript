@@ -65,6 +65,7 @@ static void end_where_it_stands(int32_t code) {
 }
 #else
 #include <errno.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
@@ -133,17 +134,24 @@ static int hooks_the_signals(void) {
     return hooks(SIGTERM, &before_terminate) && hears_interrupt;
 }
 
+/** @implNote Node has its pipes answer at once (O_NONBLOCK), which holds for whoever else writes to them. */
+static int can_write_again(void) {
+    struct pollfd standard_error = {STDERR_FILENO, POLLOUT, 0};
+    if (errno == EAGAIN) {
+        return poll(&standard_error, 1, -1) > 0 || errno == EINTR;
+    }
+    return errno == EINTR;
+}
+
 static void write_to_standard_error(const char *text, size_t length) {
     while (length > 0) {
         ssize_t written = write(STDERR_FILENO, text, length);
-        if (written < 0 && errno == EINTR) {
-            continue;
-        }
-        if (written <= 0) {
+        if (written > 0) {
+            text += written;
+            length -= (size_t)written;
+        } else if (written == 0 || !can_write_again()) {
             return;
         }
-        text += written;
-        length -= (size_t)written;
     }
 }
 
