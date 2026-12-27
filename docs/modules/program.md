@@ -82,7 +82,10 @@ standard's wire engine (`weivel/wire_engine.h`), which this package drives throu
 never loads the addon. Once the plan's libraries are loaded the program opens one wire: it hands the engine each
 contract a loaded library publishes, registers and listens at each export, and connects each import, logging an export,
 an import or a contract the engine refuses and going on. It activates the plan's plugins only once each import's list
-was read whole and every mirror it named settled, the import ended, or a stop was requested.
+was read whole and every mirror it named settled, the import ended, or a stop was requested. An import that ended, also
+by the five seconds of its handshake on a loaded computer, is not connected again in that run: what it provided stays
+missing until the importing program is started again. The log names a deadline that passed, and says nothing when the
+other program closed the connection or died.
 
 Each provider another program lists is stood as one mirror plugin of its import name and identity, providing each
 capability the list names for it: an object holding one method per status operation of the contract, each a call that
