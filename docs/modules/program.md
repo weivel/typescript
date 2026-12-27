@@ -96,12 +96,13 @@ option and the same default in every language's host program (`src/program/endin
 - When the time is over, that thread says on standard error what has not ended: the plugin being activated or released
   by its manifest, the action by its name, the imports that have not been connected or have not settled, the calls
   other programs made into this one, or the closing of the calls between programs. Where the program's own thread is
-  free it adds the kinds of what is still open (`Timeout`, `TCPServerWrap`). The process then ends where it stands,
-  with the code `stop` answered, or with 1 when `stop` had not answered: no exit handler runs and no library is
-  unloaded, since either may hang.
+  free it adds the kinds of what is still open (`Timeout`, `TCPServerWrap`), which Node tells and Bun does not. The
+  process then ends where it stands, with the code `stop` answered, or with 1 when `stop` had not answered: no exit
+  handler runs and no library is unloaded, since either may hang.
 - What was written to `process.stdout` and `process.stderr` goes out first as long as somebody reads it, for at most a
   second. A pipe nobody reads keeps the rest, and so does a program whose own thread is held. The line itself is lost
-  only where nobody reads or where the machine gives no thread of the process a turn in that second.
+  only where nobody reads or where the machine gives no thread of the process a turn in that second. In Bun the two
+  streams take nothing more from then on, so what is written in that second is lost.
 - A terminate signal that arrives once the run ended, while something a plugin or a library left still holds the
   process, ends it at once in the same way. A further one that arrives before the run ended changes nothing. From the
   run's end on the signals reach the addon alone, so one that comes while Node itself is ending cannot end the process
@@ -118,6 +119,15 @@ option and the same default in every language's host program (`src/program/endin
   that its end is not bounded for a plugin that holds the program's thread: that thread then counts the time itself,
   gives what was written a second to go out and calls `process.exit`, which a library whose unloading hangs holds up.
   On Windows Node waits in the write itself for a pipe that is full, so there a pipe nobody reads holds that thread too.
+- An addon that is there but does not load, damaged or built for another platform, is no missing one: the program says
+  so in one line that names the file and exits with 1 before it runs anything, since calls between programs and blocking
+  calls would fail with it too. Replace the file, or remove it to run without.
+- A process ends once, so the addon bounds one end for each: `main` called again in the same process says so and answers
+  1. A program that hosts several runs uses `startHost`.
+- On Windows two hangs of a library are out of reach. When Node leaves by itself, with nothing open any more, the system
+  ends every other thread, the clock's too, before it tells the libraries still loaded, so one that hangs there keeps
+  the process. And one that hangs as it is loaded or unloaded holds the loader's lock, which the thread that would hear a
+  terminate signal waits for: the signal goes unheard, though a clock that counts already still ends the process.
 
 ## Calls between programs
 

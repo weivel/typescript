@@ -17,8 +17,7 @@
 
 /** All of it under the lock of the end. */
 static struct {
-    /** Counts the runs bounded so far, so a clock that counts for one that is over stops. */
-    uint32_t run;
+    int is_bounded;
     uint32_t bound;
     int32_t failed_exit;
     int has_begun;
@@ -33,7 +32,6 @@ static struct {
     /** What the speaker is to say, once. */
     char *words;
     int is_said;
-    int is_running;
     napi_threadsafe_function on_due;
 } end;
 
@@ -60,14 +58,13 @@ static void keep_hearing(void) {
     }
 }
 
-/** Under the lock: waits until the time is over, or a signal came once the run had ended; 0 when another run began. */
-static int await_the_bound(uint32_t run) {
+/** Under the lock: waits until the time is over, or a signal came once the run had ended. */
+static void await_the_bound(void) {
     int64_t since = awake_milliseconds();
-    while (end.run == run && !is_asked_after_the_run() && awake_milliseconds() - since < (int64_t)end.bound) {
+    while (!is_asked_after_the_run() && awake_milliseconds() - since < (int64_t)end.bound) {
         await_the_end(POLL_MILLISECONDS);
         keep_hearing();
     }
-    return end.run == run;
 }
 
 /** Under the lock: waits until `is_done` holds, at most until `until`. */
@@ -128,14 +125,9 @@ static void end_the_process(void) {
 static void count_the_time(void *context) {
     (void)context;
     lock_the_end();
-    for (;;) {
-        uint32_t run;
-        await_the_end_of_the_plan();
-        run = end.run;
-        if (await_the_bound(run)) {
-            end_the_process();
-        }
-    }
+    await_the_end_of_the_plan();
+    await_the_bound();
+    end_the_process();
 }
 
 /** Is told nothing in a process that ends in time, whose end takes this thread with it. */
@@ -160,22 +152,18 @@ static void keeps(char **kept, char *text) {
     *kept = text;
 }
 
-/** Under the lock. */
-static void begins_a_run(uint32_t bound, int32_t failed_exit) {
-    end.run++;
-    end.bound = bound;
-    end.failed_exit = failed_exit;
-    end.has_begun = 0;
-    end.has_stopped = 0;
-    end.signals_before = heard_terminate_signals();
-    keeps(&end.holding, NULL);
-    pass_terminate_signals_on();
-}
-
-/** Under the lock. */
-static int runs_the_threads(void) {
-    end.is_running = end.is_running || (runs_detached(say_once_told, NULL) && runs_detached(count_the_time, NULL));
-    return end.is_running;
+/** Claims the process's one end; 0 when it is bounded already. */
+static int claims_the_end(uint32_t bound, int32_t failed_exit) {
+    int is_claimed;
+    lock_the_end();
+    is_claimed = !end.is_bounded;
+    if (is_claimed) {
+        end.is_bounded = 1;
+        end.bound = bound;
+        end.failed_exit = failed_exit;
+    }
+    unlock_the_end();
+    return is_claimed;
 }
 
 static napi_value boolean_of(napi_env env, int value) {
@@ -232,27 +220,26 @@ static napi_threadsafe_function callable_by_the_clock(napi_env env, napi_value o
 napi_value bound_the_end(napi_env env, napi_callback_info info) {
     napi_value arguments[3] = {NULL, NULL, NULL};
     napi_threadsafe_function on_due;
+    napi_valuetype given = napi_undefined;
     uint32_t bound = 0;
     int32_t failed_exit = 0;
-    int is_bounded;
     arguments_of(env, info, 3, arguments);
     if (napi_get_value_uint32(env, arguments[0], &bound) != napi_ok ||
-        napi_get_value_int32(env, arguments[1], &failed_exit) != napi_ok) {
-        napi_throw_type_error(env, NULL, "boundTheEnd takes milliseconds and an exit code");
+        napi_get_value_int32(env, arguments[1], &failed_exit) != napi_ok ||
+        napi_typeof(env, arguments[2], &given) != napi_ok || given != napi_function) {
+        napi_throw_type_error(env, NULL, "boundTheEnd takes milliseconds, an exit code and a function");
+        return NULL;
+    }
+    if (!claims_the_end(bound, failed_exit)) {
+        napi_throw_error(env, NULL, "the end of this process is bounded already");
         return NULL;
     }
     on_due = callable_by_the_clock(env, arguments[2]);
-    if (on_due == NULL) {
-        napi_throw_type_error(env, NULL, "boundTheEnd takes a function to call once the time is over");
-        return NULL;
-    }
     pins_the_addon();
     lock_the_end();
-    begins_a_run(bound, failed_exit);
     end.on_due = on_due;
-    is_bounded = runs_the_threads();
     unlock_the_end();
-    return boolean_of(env, is_bounded);
+    return boolean_of(env, runs_detached(say_once_told, NULL) && runs_detached(count_the_time, NULL));
 }
 
 napi_value hear_terminate_signals(napi_env env, napi_callback_info info) {

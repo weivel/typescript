@@ -10,9 +10,9 @@
  */
 
 /**
- * boundTheEnd(milliseconds, failedExit, onDue): starts the two threads, or has those there begin anew for another run;
- * false when they could not be started. `onDue` is called on this thread, when it is free, once the time is over, and
- * is waited for shortly: it answers with sayStillOpen and then writtenOut.
+ * boundTheEnd(milliseconds, failedExit, onDue): starts the two threads; false when they could not be started. It throws
+ * for whoever asks again, as a process ends once. `onDue` is called on this thread, when it is free, once the time is
+ * over, and is waited for shortly: it answers with sayStillOpen and then writtenOut.
  *
  * @implNote Started long before they are needed: a new thread waits for the loader's lock, which a library that hangs
  * may hold, and under load for its first turn as well.

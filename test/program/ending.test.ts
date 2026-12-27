@@ -1,8 +1,10 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { failedRunExit } from "../../src/program/index.ts";
+import { defaultWireAddonPath } from "../../src/program/wire/addon.ts";
 import { bundleRelocatedProgram, killEveryChild, startChildProgram, type ChildProgram, type RelocatedProgram } from "./child.ts";
 import { stubHostLibraryPath, temporaryDirectory } from "./world.ts";
 
@@ -134,6 +136,15 @@ class Leaving {
 }
 
 const opening = `weivel-host: the run did not end within ${bound} milliseconds, so its process is ended: `;
+const leftOpen = "the run ended, but something a plugin or a library left holds the process";
+/** What is said once a run ended that left `kinds` open, which Node names and Bun does not. */
+function expectLeftOpen(said: string, ...kinds: string[]): void {
+  const named = "Bun" in globalThis ? [] : ["(open: ", ...kinds];
+  for (const words of [`${opening}${leftOpen}`, ...named]) {
+    expect(said).toContain(words);
+  }
+}
+
 /** An entry's `says`, which writes `says("what")` as a line into the file `said.txt` beside its plugin's directory. */
 const says = `
   import { appendFileSync } from "node:fs";
@@ -142,6 +153,8 @@ const says = `
 /**
  * What an entry runs to make the program's own exit hang, as a library does whose unloading never ends: the platform
  * itself calls a function that never returns, out of what it runs as a process exits.
+ *
+ * @implNote glibc answers no lookup by the name `atexit`, only by the one that stands behind it.
  */
 const hangsAtExit = `
   import koffi from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "..", "node_modules", "koffi", "index.js")).href)};
@@ -151,7 +164,7 @@ const hangsAtExit = `
     kernel.func("int FlsSetValue(uint32_t slot, uintptr_t value)")(slot, 0xffffffff);
   } else {
     const runtime = koffi.load(null);
-    runtime.func("int atexit(void* handler)")(runtime.symbol("pause", "void"));
+    runtime.func("int __cxa_atexit(void* handler, void* given, void* library)")(runtime.symbol("pause", "void"), null, null);
   }
 `;
 const neverSettles = "export default { activate() {}, deactivate: () => new Promise(() => {}) };";
@@ -315,9 +328,7 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
     expect(run.record).toContain("stop");
     expect(code, said).toBe(runExit);
     expect(after).toBeGreaterThanOrEqual(bound);
-    expect(said).toContain(`${opening}the run ended, but something a plugin or a library left holds the process (open: `);
-    expect(said).toMatch(/Timeout/);
-    expect(said).toMatch(/TCP/);
+    expectLeftOpen(said, "Timeout", "TCP");
   });
 
   it("comes at the bound for a run that never started, in the words of one that ended", async () => {
@@ -327,7 +338,7 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
     const { code, said } = await run.end();
 
     expect(code, said).toBe(failedRunExit);
-    expect(said).toContain(`${opening}the run ended, but something a plugin or a library left holds the process`);
+    expect(said).toContain(`${opening}${leftOpen}`);
   });
 
   it("changes nothing for a second request while the plugins leave", async () => {
@@ -368,14 +379,14 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
     expect(codes).toEqual(codes.map(() => runExit));
   });
 
-  it("comes at the bound with stop's code for a library whose unloading never ends", async () => {
+  it("comes at the bound with stop's code for a timer left open, without running what a library would hang in as the process exits", async () => {
     const run = await new Leaving(`${hangsAtExit} export default { activate() { setInterval(() => {}, 1000); } };`).ask();
 
     const { code, after, said } = await run.end();
 
     expect(code, said).toBe(runExit);
     expect(after).toBeGreaterThanOrEqual(bound);
-    expect(said).toContain(`${opening}the run ended, but something a plugin or a library left holds the process`);
+    expect(said).toContain(`${opening}${leftOpen}`);
   });
 
   it("comes at once for a second request while a library's unloading never ends", async () => {
@@ -390,14 +401,27 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
     expect(after).toBeLessThan(longerBound);
   });
 
+  it("is counted once for a process, and refused to whoever asks again", () => {
+    const asks = `
+      const addon = require(${JSON.stringify(defaultWireAddonPath())});
+      console.log(addon.boundTheEnd(60000, 1, () => {}));
+      addon.boundTheEnd(60000, 1, () => {});
+    `;
+
+    const asked = spawnSync(process.execPath, ["-e", asks], { encoding: "utf8" });
+
+    expect(asked.stdout.trim()).toBe("true");
+    expect(asked.stderr).toContain("the end of this process is bounded already");
+  });
+
   const writesMuch = `export default { activate() { setInterval(() => {}, 1000); }, deactivate() { process.stdout.write("x".repeat(${longText})); } };`;
 
   it("loses nothing of what a plugin wrote to a pipe that is read only once the bound came", async () => {
     const run = await new Leaving(writesMuch, { output: "pipe" }).ask();
+    const closed = new Promise((resolve) => run.child.on("close", resolve));
     await pause(bound + 200);
     let read = 0;
     run.child.stdout?.on("data", (chunk: Buffer) => (read += chunk.length));
-    const closed = new Promise((resolve) => run.child.on("close", resolve));
 
     const { code, said } = await run.end();
     await closed;
@@ -435,7 +459,7 @@ describe("the end of the command line's process without the addon", { timeout: l
     expect(code, said).toBe(runExit);
     expect(after).toBeGreaterThanOrEqual(bound);
     expect(said.split("the end is not bounded for a plugin that holds the program's thread").length, said).toBe(2);
-    expect(said).toContain(`${opening}the run ended, but something a plugin or a library left holds the process (open: `);
+    expectLeftOpen(said, "Timeout");
   });
 
   it.skipIf(process.platform === "win32")("comes a second after the bound when nobody reads what a plugin wrote", async () => {
@@ -459,4 +483,25 @@ describe("the end of the command line's process without the addon", { timeout: l
     expect(code, said).toBe(runExit);
     expect(after).toBeLessThan(longerBound);
   });
+});
+
+describe("a program whose addon does not load", () => {
+  it("runs nothing and says so in one line that names the file", async () => {
+    const broken = await bundleRelocatedProgram();
+    const directory = temporaryDirectory();
+    const addon = join(broken.directory, "weivel_addon.node");
+    try {
+      writeFileSync(addon, "no library of any platform");
+      writeFileSync(join(directory, "stub-host.json"), JSON.stringify({ mode: "serve", plugins: [], refuse: { tick: 1 } }));
+
+      const ran = spawnSync(process.execPath, [broken.program, stubHostLibraryPath, directory], { encoding: "utf8" });
+
+      expect(ran.status).toBe(failedRunExit);
+      expect(ran.stderr.trim().split("\n"), ran.stderr).toHaveLength(1);
+      expect(ran.stderr).toContain(`weivel-host: ${addon} is there but does not load, so nothing is run: `);
+      expect(existsSync(join(directory, "record.txt"))).toBe(false);
+    } finally {
+      broken.remove();
+    }
+  }, bundlingTimeout);
 });

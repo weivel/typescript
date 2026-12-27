@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { setTimeout as pause } from "node:timers/promises";
+import { messageOf } from "../host/activation-failure.js";
 import { failedRunExit } from "./model.js";
 import { defaultWireAddonPath, loadWireAddon, type WireAddonModule } from "./wire/addon.js";
 
@@ -36,14 +37,25 @@ interface EndClock {
 /** What this thread may take to write out what it still holds before the process ends without. */
 const lastWordsMilliseconds = 1000;
 
-/** Settles once everything written to `stream` was handed over, or it can take no more. */
+const runsInBun = "bun" in process.versions;
+
+/**
+ * Settles once everything written to `stream` was handed over, or it can take no more.
+ *
+ * @implNote Bun 1.4.4 answers an empty write while what was written before still waits for its reader, so there the
+ * stream is ended, which leaves its descriptor open for the addon's last words. In Node that would shut the pipe.
+ */
 function writtenOut(stream: NodeJS.WriteStream): Promise<void> {
-  if (stream.destroyed || stream.writableEnded) {
+  if (stream.destroyed || stream.writableFinished) {
     return Promise.resolve();
   }
   return new Promise((resolve) => {
-    stream.once("error", () => resolve());
-    stream.write("", () => resolve());
+    stream.on("error", () => resolve());
+    if (runsInBun || stream.writableEnded) {
+      stream.end(() => resolve());
+    } else {
+      stream.write("", () => resolve());
+    }
   });
 }
 
@@ -125,9 +137,22 @@ class OwnThreadClock implements EndClock {
   }
 }
 
+/** The addon at `path`, or undefined where there is none; one that is there but does not load throws with why. */
+function addonAt(path: string): WireAddonModule | undefined {
+  if (!existsSync(path)) {
+    return undefined;
+  }
+  try {
+    return loadWireAddon(path);
+  } catch (error) {
+    const [why] = messageOf(error).split(/\r?\n/);
+    throw new Error(`${path} is there but does not load, so nothing is run: ${why}`, { cause: error });
+  }
+}
+
 /** The addon's clock, or this thread's own, said once, where the addon is not there or does not run it. */
-function startClock(milliseconds: number, addonPath: string): EndClock {
-  const clock = existsSync(addonPath) ? addonClock(loadWireAddon(addonPath), milliseconds) : undefined;
+function startClock(milliseconds: number, addon: WireAddonModule | undefined, addonPath: string): EndClock {
+  const clock = addon === undefined ? undefined : addonClock(addon, milliseconds);
   if (clock === undefined) {
     console.error(`weivel-host: the end is not bounded for a plugin that holds the program's thread, as no clock runs in ${addonPath}`);
   }
@@ -150,6 +175,8 @@ export class BoundedEnd implements RunProgress {
   /**
    * Listens for `signals`, each telling `onAsked`, and starts the clock before a plugin can hold this thread.
    *
+   * It throws, hearing nothing any more, where the addon does not load or the end of this process is bounded already.
+   *
    * @implNote Node listens first, since on POSIX whoever hooks a signal later takes it.
    */
   constructor(milliseconds: number, signals: readonly NodeJS.Signals[], onAsked: () => void, addonPath: string = defaultWireAddonPath()) {
@@ -158,8 +185,14 @@ export class BoundedEnd implements RunProgress {
       this.#clock.asked();
       onAsked();
     };
+    const addon = addonAt(addonPath);
     signals.forEach((signal) => process.on(signal, this.#onSignal));
-    this.#clock = startClock(milliseconds, addonPath);
+    try {
+      this.#clock = startClock(milliseconds, addon, addonPath);
+    } catch (error) {
+      this.#hearNoMore();
+      throw error;
+    }
     this.#clock.hold(this.#stage);
   }
 
@@ -177,8 +210,12 @@ export class BoundedEnd implements RunProgress {
     this.#clock.begin();
     this.#clock.hold("the run ended, but something a plugin or a library left holds the process");
     if (this.#clock.takesSignals) {
-      this.#signals.forEach((signal) => process.off(signal, this.#onSignal));
+      this.#hearNoMore();
     }
     this.#clock.stopped(exit);
+  }
+
+  #hearNoMore(): void {
+    this.#signals.forEach((signal) => process.off(signal, this.#onSignal));
   }
 }

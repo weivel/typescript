@@ -26,8 +26,9 @@ export interface WireAddonModule {
   hearTerminateSignals(): boolean;
   /**
    * Has a thread of the addon's end the process once `milliseconds` passed since the end began, or a terminate signal
-   * came after the run, with the run's code or `failedExit` while there is none; false when no thread starts. `onDue`
-   * is called when the time is over and this thread is free, to answer with sayStillOpen and writtenOut.
+   * came after the run, with the run's code or `failedExit` while there is none; false when no thread starts. It
+   * throws for whoever asks again in this process. `onDue` is called when the time is over and this thread is free, to
+   * answer with sayStillOpen and writtenOut.
    */
   boundTheEnd(milliseconds: number, failedExit: number, onDue: () => void): boolean;
   /** The run was asked to end or left its plan, so the time counts. */

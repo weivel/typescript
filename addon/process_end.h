@@ -11,7 +11,10 @@ void lock_the_end(void);
 
 void unlock_the_end(void);
 
-/** Under the lock: waits until wake_the_end or `milliseconds` passed; it may also wake for nothing. */
+/**
+ * Under the lock: waits until wake_the_end or `milliseconds` passed, which no change of the system's time moves; it may
+ * also wake for nothing.
+ */
 void await_the_end(uint32_t milliseconds);
 
 void wake_the_end(void);
@@ -29,9 +32,6 @@ int hears_terminate_signals(void);
 
 /** Keeps each later signal from whoever heard them before, so none of them, nor the platform, ends the process by it. */
 void keep_terminate_signals(void);
-
-/** Passes signals on again, for a run that begins after another ended. */
-void pass_terminate_signals_on(void);
 
 uint32_t heard_terminate_signals(void);
 

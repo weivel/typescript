@@ -56,10 +56,6 @@ void keep_terminate_signals(void) {
     InterlockedExchange(&is_kept, 1);
 }
 
-void pass_terminate_signals_on(void) {
-    InterlockedExchange(&is_kept, 0);
-}
-
 void write_to_standard_error(const char *text, size_t length) {
     HANDLE standard_error = GetStdHandle(STD_ERROR_HANDLE);
     DWORD written = 0;
@@ -93,26 +89,44 @@ static atomic_int is_kept;
 static struct sigaction before_interrupt;
 static struct sigaction before_terminate;
 static pthread_mutex_t end_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t end_changed = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t end_changed;
+static pthread_once_t end_changed_once = PTHREAD_ONCE_INIT;
 
+#ifdef __APPLE__
+static void make_end_changed(void) {
+    pthread_cond_init(&end_changed, NULL);
+}
+
+/** @implNote A condition of macOS takes no clock of its own, but waits for a time to pass where one is given it so. */
+void await_the_end(uint32_t milliseconds) {
+    struct timespec longest = {(time_t)(milliseconds / 1000), (long)(milliseconds % 1000) * 1000000L};
+    pthread_cond_timedwait_relative_np(&end_changed, &end_lock, &longest);
+}
+#else
+/** @implNote A condition waits by the system's time unless it is given another clock as it is made. */
+static void make_end_changed(void) {
+    pthread_condattr_t attributes;
+    pthread_condattr_init(&attributes);
+    pthread_condattr_setclock(&attributes, AWAKE_CLOCK);
+    pthread_cond_init(&end_changed, &attributes);
+    pthread_condattr_destroy(&attributes);
+}
+
+void await_the_end(uint32_t milliseconds) {
+    int64_t until = awake_milliseconds() + milliseconds;
+    struct timespec deadline = {(time_t)(until / 1000), (long)(until % 1000) * 1000000L};
+    pthread_cond_timedwait(&end_changed, &end_lock, &deadline);
+}
+#endif
+
+/** @implNote Whoever waits or wakes holds the lock, so the condition is made before the first of them. */
 void lock_the_end(void) {
+    pthread_once(&end_changed_once, make_end_changed);
     pthread_mutex_lock(&end_lock);
 }
 
 void unlock_the_end(void) {
     pthread_mutex_unlock(&end_lock);
-}
-
-void await_the_end(uint32_t milliseconds) {
-    struct timespec until;
-    clock_gettime(CLOCK_REALTIME, &until);
-    until.tv_sec += (time_t)(milliseconds / 1000);
-    until.tv_nsec += (long)(milliseconds % 1000) * 1000000L;
-    if (until.tv_nsec >= 1000000000L) {
-        until.tv_sec += 1;
-        until.tv_nsec -= 1000000000L;
-    }
-    pthread_cond_timedwait(&end_changed, &end_lock, &until);
 }
 
 void wake_the_end(void) {
@@ -170,10 +184,6 @@ int hears_terminate_signals(void) {
 
 void keep_terminate_signals(void) {
     atomic_store(&is_kept, 1);
-}
-
-void pass_terminate_signals_on(void) {
-    atomic_store(&is_kept, 0);
 }
 
 /** @implNote Node has its pipes answer at once (O_NONBLOCK), which holds for whoever else writes to them. */
