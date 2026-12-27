@@ -249,6 +249,7 @@ async function runToTheEnd(options: RunHostOptions, stopSignal: AbortSignal, sta
   const stop = new StopRequest(stopSignal);
   let host: Host | undefined;
   let blockingCalls: PooledCalls | undefined;
+  let exit: number = failedRunExit;
   try {
     const standard = loadStandard(options.standardLibraryPath);
     blockingCalls = standardBlockingCalls(standard, options.wireAddonPath);
@@ -266,16 +267,15 @@ async function runToTheEnd(options: RunHostOptions, stopSignal: AbortSignal, sta
       plan = await provider.start(options.arguments ?? []);
     } catch (error) {
       logEnding(log, "start", error);
-      return failedRunExit;
+      return exit;
     }
-    const exit = await new Run(host, standard, hostLibrary, provider, plan, stop, options, starting, progress).carryOut();
-    progress.stopped(exit);
+    exit = await new Run(host, standard, hostLibrary, provider, plan, stop, options, starting, progress).carryOut();
     return exit;
   } catch (error) {
     log.error(`The host program could not run: ${messageOf(error)}`, error);
-    return failedRunExit;
+    return exit;
   } finally {
-    progress.leaves();
+    progress.stopped(exit);
     stop.dispose();
     await destroyQuietly(host, log);
     blockingCalls?.close();

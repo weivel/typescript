@@ -227,6 +227,16 @@ describe("the end of the command line's process", { timeout: hostTestTimeout }, 
     expect(said).toMatch(/TCP/);
   });
 
+  it("comes at the bound for a run that never started, in the words of one that ended", async () => {
+    const holdsNode = ["--import", "data:text/javascript,setInterval(() => {}, 1000)"];
+    const run = new Leaving(neverSettles, { stubHost: { refuse: { start: "nothing to run" } }, nodeOptions: holdsNode });
+
+    const { code, said } = await run.end();
+
+    expect(code, said).toBe(failedRunExit);
+    expect(said).toContain(`${opening}the run ended, but something a plugin or a library left holds the process`);
+  });
+
   const writesMuch = `export default { activate() { setInterval(() => {}, 1000); }, deactivate() { process.stdout.write("x".repeat(${longText})); } };`;
 
   it("loses nothing of what a plugin wrote to a pipe that is read only once the bound came", async () => {

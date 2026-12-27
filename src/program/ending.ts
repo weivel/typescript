@@ -7,7 +7,7 @@ export interface RunProgress {
   leaves(): void;
   /** What the run waits on that may never end, one line such as `<manifest> has not left`, or nothing any more. */
   waitsOn(holding: string | undefined): void;
-  /** `stop` answered, or never will, and the run ends with `exit`. */
+  /** `stop` answered, or never will, as when the run did not start, and the run ends with `exit`. */
   stopped(exit: number): void;
 }
 
@@ -125,6 +125,7 @@ export class BoundedEnd implements RunProgress {
   }
 
   stopped(exit: number): void {
+    this.begin();
     this.#exit = exit;
     this.#hold("the run ended, but something a plugin or a library left holds the process");
   }
