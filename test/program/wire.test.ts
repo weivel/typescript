@@ -500,6 +500,30 @@ describe("a wire's life", () => {
     expect(endedAt - withdrawnAt).toBeGreaterThanOrEqual(800);
   }, 30_000);
 
+  it("ends a withdrawal's wait though the timer set for it comes before the time is over", async () => {
+    let ahead = 0;
+    const addon = loadWireAddon(defaultWireAddonPath());
+    let endedAt = 0;
+    const exporter = wire({ ended: () => (endedAt = Date.now()) }, probeContract, 1_000, Object.create(addon, { now: { value: () => addon.now() + ahead } }) as WireAddonModule);
+    const at = endpoint();
+    const secret = randomBytes(32);
+    const exportId = exporter.listen(["wire.probe"], at, secret) as number;
+    const providerId = exporter.provide(exportId, "p", "p", new Map([["wire.probe", { scalars }]]))!;
+    let mirrored: () => void = () => {};
+    const mirror = new Promise<void>((resolve) => (mirrored = resolve));
+    const importer: Wire = wire({ mirror: (offered) => (importer.mirrored(offered.id, true), mirrored()), withdrawn: () => {} }, probeContract);
+    importer.connect(at, secret);
+    await mirror;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+
+    ahead = 300;
+    void exporter.withdraw(providerId);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    ahead = 0;
+
+    await vi.waitFor(() => expect(endedAt).toBeGreaterThan(0), { timeout: 10_000, interval: 50 });
+  }, 30_000);
+
   it("frees a wire left open when its worker ends, so terminated workers leave no threads behind", async () => {
     const workerBundle = join(import.meta.dirname, "..", "..", "build", "tests", "wire-worker.mjs");
     await build({ entryPoints: [join(import.meta.dirname, "wire-worker.ts")], outfile: workerBundle, bundle: true, format: "esm", platform: "node", target: "node22", external: ["koffi"], logLevel: "silent" });

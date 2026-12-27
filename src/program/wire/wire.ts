@@ -693,13 +693,21 @@ export class Wire {
     this.#listener.mirror({ id, connection, importName, identity, capabilities });
   }
 
+  /**
+   * Moves the engine's time once `at` is reached.
+   *
+   * @implNote A timer counts from when the event loop's turn began, so it can come before `at`; the engine tells a
+   * deadline once, so one that came too early is set again here.
+   */
   #arm(set: boolean, at: number): void {
     clearTimeout(this.#deadline);
     this.#deadline = undefined;
     if (set && this.#open) {
       this.#deadline = setTimeout(() => {
         this.#deadline = undefined;
-        if (this.#open) {
+        if (this.#module.now() < at) {
+          this.#arm(true, at);
+        } else if (this.#open) {
           this.#addon.advance();
         }
       }, Math.max(0, at - this.#module.now()));
