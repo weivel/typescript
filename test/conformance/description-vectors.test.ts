@@ -128,6 +128,12 @@ describe("description/binding/a-refusal-arrives-with-its-detail-and-fix", () => 
   });
 });
 
+describe("description/binding/an-unknown-outcome-is-told-apart-from-a-refusal", () => {
+  it("resolves neither, the unknown outcome's error carrying its own status", async () => {
+    await witnessed("description/binding/an-unknown-outcome-is-told-apart-from-a-refusal");
+  });
+});
+
 describe("description/binding/a-none-answer-arrives-as-none", () => {
   it("resolves NONE as none", async () => {
     await witnessed("description/binding/a-none-answer-arrives-as-none");

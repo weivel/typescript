@@ -141,6 +141,26 @@ describe("a definition handed in as an input", () => {
     expect(heard).toEqual(["throwing", "throwing", "refusing", "refusing"]);
   });
 
+  it("answers the status of a DescribedCallError it throws, and REFUSED for any other error or one that says OK", async () => {
+    const { taker, callKept } = takerOf();
+    const thrown = [
+      new DescribedCallError("work", Status.OutcomeUnknown, "the wire closed", null),
+      new DescribedCallError("work", Status.OutOfMemory, null, null),
+      new DescribedCallError("work", Status.Ok, null, null),
+      new Error("the listener gives up"),
+    ];
+
+    await taker.keep!({
+      listener: {
+        hear: ({ value }: { value: number }) => {
+          throw thrown[value]!;
+        },
+      },
+    });
+
+    expect(thrown.map((_error, index) => callKept(index))).toEqual([Status.OutcomeUnknown, Status.OutOfMemory, Status.Refused, Status.Refused]);
+  });
+
   it("is never called again once the handle its call answered is released, from inside its own call too", async () => {
     const bus = newBus();
     const events = eventsOf(bus, "alpha", { publishes: ["alpha.said"], subscribes: ["alpha.said"] });

@@ -4,6 +4,7 @@ import { CallArena } from "./arena.js";
 import { HandleHoldings } from "./handles.js";
 import { DescribedKind, DescribedReturn, DescribedRole } from "./layout.js";
 import { DescriptionLayoutError, type DescribedLayouts, type LaidOutType, type ReachPlan } from "./layouts.js";
+import { DescribedCallError } from "./outcome.js";
 import type { DescribedOperation, DescribedParameter, Description } from "./reader.js";
 import { isScalarKind, scalarFromC, scalarTypes } from "./scalars.js";
 import { Carried, refuseUnknownNames, StructWriter, type StructContext } from "./structs.js";
@@ -53,6 +54,11 @@ function statusOf(result: unknown, where: string): number {
     return result;
   }
   throw new TypeError(`${where} answers a weivel_status as a number, or nothing for OK.`);
+}
+
+/** The status a handed-in function's error is answered as: the one a DescribedCallError carries, never OK, else REFUSED. */
+function statusOfError(error: unknown): number {
+  return error instanceof DescribedCallError && error.status !== Status.Ok ? error.status : Status.Refused;
 }
 
 /**
@@ -154,15 +160,15 @@ export class HandedInShape {
   }
 
   /**
-   * @implNote A function that throws is answered as REFUSED: koffi would answer 0, which is OK, for it, and the
+   * @implNote What a function throws is answered as a status: koffi would answer 0, which is OK, for it, and the
    * provider would never learn it failed. A caller wanting the error reported catches it in its own function.
    */
   #call(operation: HandedInOperation, offeredFunction: (input: Readonly<Record<string, unknown>>) => unknown, parameters: readonly unknown[], where: string): number {
-    const carried = new Carried();
+    const carried = new Carried(operation.name);
     try {
       return statusOf(offeredFunction(this.#inputOf(operation, parameters, carried)), where);
-    } catch {
-      return Status.Refused;
+    } catch (error) {
+      return statusOfError(error);
     } finally {
       carried.releaseAll();
     }

@@ -20,6 +20,7 @@ Tests of the `host` module against the real core, the standard and their test li
 - [host.test.ts](../../../../test/host/host.test.ts) - registration, plugins the standard discovers, and activation in the core's order
 - [libraries.test.ts](../../../../test/host/libraries.test.ts) - a library loaded as host services
 - [lifecycle.test.ts](../../../../test/host/lifecycle.test.ts) - activate, deactivate, release, quarantine and destroy in order
+- [listers.ts](../../../../test/host/listers.ts) - a described service built in memory, answering its items as NULL beside a count, and what it released
 - [plugin-services.test.ts](../../../../test/host/plugin-services.test.ts) - a service the host offers one plugin
 - [records.test.ts](../../../../test/host/records.test.ts) - the host's record of a plugin, and a plugin's context
 - [surface.test.ts](../../../../test/host/surface.test.ts) - what the host hands its caller, and the core's public surface

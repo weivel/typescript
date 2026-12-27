@@ -6,7 +6,7 @@ import type { DescribedHandle, HandleHoldings } from "./handles.js";
 import type { HandedInDefinition } from "./handed-in.js";
 import { DescribedKind } from "./layout.js";
 import type { DescribedLayouts, LaidOutType, MemberPlan, ReachPlan } from "./layouts.js";
-import { none } from "./outcome.js";
+import { none, unreadableAnswer } from "./outcome.js";
 import type { DescribedMember } from "./reader.js";
 import { scalarForC, scalarFromC, scalarTypes } from "./scalars.js";
 import { depthLimit, readValue, valueImage, valueKindOffset, writeValue } from "./values.js";
@@ -40,6 +40,8 @@ export type DescribedDefinitionBinder = (pointer: object, description: object | 
  * bound only when read, every definition described beside it.
  */
 export class Carried {
+  /** The operation that answered it, which a member that cannot be read later is told of. */
+  readonly operation: string;
   readonly handles: DescribedHandle[] = [];
   /** The definitions the caller handed the call, which every handle it answered keeps callable until its release. */
   readonly handedIn: readonly HandedInDefinition[];
@@ -49,7 +51,8 @@ export class Carried {
   /** Set once the answer is released, after which no definition described in it is bound. */
   released = false;
 
-  constructor(handedIn: readonly HandedInDefinition[] = []) {
+  constructor(operation: string, handedIn: readonly HandedInDefinition[] = []) {
+    this.operation = operation;
     this.handedIn = handedIn;
   }
 
@@ -487,13 +490,22 @@ export class StructWriter {
           if (carried.released) {
             throw new TypeError(`${name} was carried by an answer that has been released, and is bound only while that answer lives.`);
           }
-          const definition = this.context.bindDescribedCarried(pointer, description);
+          const definition = this.#bindDescribed(pointer, description, carried);
           carried.definitions.push(definition);
           bound = Object.freeze(definition.bound);
         }
         return bound;
       },
     });
+  }
+
+  /** @throws DescribedCallError of OUTCOME_UNKNOWN for one that cannot be bound, since the call that answered it ran. */
+  #bindDescribed(pointer: object, description: object | null, carried: Carried): CarriedDefinition {
+    try {
+      return this.context.bindDescribedCarried(pointer, description);
+    } catch (error) {
+      throw unreadableAnswer(carried.operation, error);
+    }
   }
 
   #readMember(read: StructRead, plan: MemberPlan): unknown {

@@ -55,7 +55,6 @@ const stepKinds = [
   "greet",
   "count",
   "wait",
-  "waitForTheEnd",
   "waitAndCancel",
   "awaitWithdrawn",
 ] as const;
@@ -108,7 +107,7 @@ function isStepOfItsKind(step: Readonly<Record<string, unknown>>): boolean {
   if (kind === "greet") {
     return typeof step.greet === "string";
   }
-  if (kind === "wait" || kind === "waitForTheEnd" || kind === "waitAndCancel") {
+  if (kind === "wait" || kind === "waitAndCancel") {
     return Number.isInteger(step[kind]) && (step[kind] as number) >= 0;
   }
   if (kind === "awaitWithdrawn") {
@@ -164,6 +163,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 const infoLevel = 3;
+const outcomeUnknown = 5;
 const pollMillis = 5;
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 const subscriptions = [];
@@ -407,14 +407,14 @@ async function count(context, relay, { from, to, read }) {
   }
 }
 
-async function wait(context, relay, ticket, noDetailWords) {
+async function wait(context, relay, ticket) {
   try {
     await relay.wait({ ticket });
     await info(context, "waited " + ticket + " ok");
   } catch (error) {
     const detail = detailOf(error);
-    if (noDetailWords) {
-      await info(context, "waited " + ticket + " refused " + (detail === null || detail === "" ? "no-detail" : "detail"));
+    if (error?.status === outcomeUnknown) {
+      await info(context, "waited " + ticket + " outcome-unknown");
     } else {
       await info(context, "waited " + ticket + (detail === null || detail === "" ? " refused" : " refused: " + detail));
     }
@@ -422,7 +422,7 @@ async function wait(context, relay, ticket, noDetailWords) {
 }
 
 async function waitAndCancel(context, relay, ticket) {
-  const waiting = wait(context, relay, ticket, false);
+  const waiting = wait(context, relay, ticket);
   const startedAt = Date.now();
   let reached = false;
   while (!reached && Date.now() - startedAt < 10_000) {
@@ -460,10 +460,7 @@ async function runRelayStep(context, step) {
     return count(context, relay, step.count);
   }
   if ("wait" in step) {
-    return wait(context, relay, step.wait, false);
-  }
-  if ("waitForTheEnd" in step) {
-    return wait(context, relay, step.waitForTheEnd, true);
+    return wait(context, relay, step.wait);
   }
   return waitAndCancel(context, relay, step.waitAndCancel);
 }
@@ -514,7 +511,7 @@ function runStep(context, step, inListener) {
   if ("release" in step) {
     return release(context, step.release);
   }
-  if (["greet", "count", "wait", "waitForTheEnd", "waitAndCancel", "awaitWithdrawn"].some((kind) => kind in step)) {
+  if (["greet", "count", "wait", "waitAndCancel", "awaitWithdrawn"].some((kind) => kind in step)) {
     return runRelayStep(context, step);
   }
   throw new Error(step.throw);

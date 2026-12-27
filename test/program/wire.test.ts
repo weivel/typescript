@@ -14,6 +14,7 @@ import { DescribedRole } from "../../src/host/description/layout.ts";
 import { readDescription } from "../../src/host/description/reader.ts";
 import { defaultWireAddonPath, loadWireAddon, type WireAddonModule } from "../../src/program/wire/addon.ts";
 import { Wire, type WireListener, type WireMirror } from "../../src/program/wire/wire.ts";
+import { countedKinds, freeListers, listerAnsweringNullBeside } from "../host/listers.ts";
 import { describedDescription } from "../host/world.ts";
 import { realStandard, standardLibraryPath } from "../real-standard.ts";
 
@@ -31,6 +32,7 @@ const directories: string[] = [];
 afterEach(() => {
   opened.splice(0).forEach((wire) => wire.close());
   directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true, force: true }));
+  freeListers();
   vi.restoreAllMocks();
 });
 
@@ -71,9 +73,24 @@ function addonTellingEndsLate(): { addon: WireAddonModule; tells: () => void } {
   return { addon: Object.create(real, { open: { value: open } }) as WireAddonModule, tells: () => untold.splice(0).forEach((tell) => tell()) };
 }
 
+/** The addon handing over the text `answered` with a length past the end of its record. */
+function addonMisreading(answered: string): WireAddonModule {
+  const real = loadWireAddon(defaultWireAddonPath());
+  const open: WireAddonModule["open"] = (engine, pump, pool, refusalRelease, staging, records, onRecords, ...rest) =>
+    real.open(engine, pump, pool, refusalRelease, staging, records, (length) => {
+      const drained = Buffer.from(records, 0, length);
+      const at = drained.indexOf(answered);
+      if (at >= 0) {
+        drained.writeUInt32LE(0x7fffffff, at - 4);
+      }
+      onRecords(length);
+    }, ...rest);
+  return Object.create(real, { open: { value: open } }) as WireAddonModule;
+}
+
 /** An exporting wire serving `provider` and an importing wire connected to it, resolving the importer's mirror. */
-function pair(provider: object, importerListener: WireListener = {}, contract: Contract = probeContract) {
-  const exporter = wire({}, contract);
+function pair(provider: object, importerListener: WireListener = {}, contract: Contract = probeContract, exporterListener: WireListener = {}, importerAddon?: WireAddonModule) {
+  const exporter = wire(exporterListener, contract);
   const at = endpoint();
   const secret = randomBytes(32);
   const exportId = exporter.listen([contract.capability], at, secret) as number;
@@ -88,9 +105,9 @@ function pair(provider: object, importerListener: WireListener = {}, contract: C
       mirrored(offered);
       importerListener.mirror?.(offered);
     },
-  }, contract);
+  }, contract, undefined, importerAddon);
   importer.connect(at, secret);
-  return { exporter, importer, providerId, probe: mirror.then((offered) => offered.capabilities[0]!.implementation as Record<string, (inputs: object) => Promise<unknown>>) };
+  return { exporter, importer, exportId, providerId, probe: mirror.then((offered) => offered.capabilities[0]!.implementation as Record<string, (inputs: object) => Promise<unknown>>) };
 }
 
 const scalars = () => ({ inverted: 0, doubled: 0, negated: 0, half: 0, grown: 0 });
@@ -102,17 +119,60 @@ describe("the wire between two JavaScript programs", () => {
     expect(await (await mirror).count_releases!({})).toMatchObject(counts);
   });
 
-  it("refuses an answer that does not stage, so the caller hears it and the provider still becomes idle", async () => {
-    const { exporter, providerId, probe: mirror } = pair({ scalars, find: () => "has\u0000nul" });
-    await expect((await mirror).find!({ key: "k", keys: [], bytes: new Uint8Array() })).rejects.toThrow(/NUL/);
+  it("tells an answer that does not stage as an unknown outcome, since its provider ran, and logs why", async () => {
+    const logged: string[] = [];
+    const { exporter, providerId, probe: mirror } = pair({ scalars, find: () => "has\u0000nul" }, {}, probeContract, { log: (_level, text) => logged.push(text) });
+    await expect((await mirror).find!({ key: "k", keys: [], bytes: new Uint8Array() })).rejects.toMatchObject({ operation: "find", status: Status.OutcomeUnknown });
+    expect(logged.filter((text) => text.includes("NUL"))).toHaveLength(1);
     await exporter.withdraw(providerId);
   });
 
-  it("rejects every call still waiting when it closes", async () => {
+  it("tells a call its connection broke under as an unknown outcome, and one made after that as refused", async () => {
+    let reached: () => void = () => {};
+    const serving = new Promise<void>((resolve) => (reached = resolve));
+    const { exporter, exportId, probe: mirror } = pair({ scalars: () => new Promise(() => reached()) });
+    const called = await mirror;
+    const waiting = called.scalars!({ flags: 1 }).catch((error: unknown) => error);
+    await serving;
+    exporter.accepted(exportId).forEach((connection) => exporter.end(connection));
+    expect(await waiting).toMatchObject({ name: "DescribedCallError", operation: "scalars", status: Status.OutcomeUnknown });
+    await expect(called.scalars!({ flags: 1 })).rejects.toMatchObject({ status: Status.Refused });
+  });
+
+  it.each([
+    ["the outcome a call of its own left unknown", Status.OutcomeUnknown],
+    ["a status no core publishes", 99],
+  ])("hands on %s as an unknown outcome", async (_what, status) => {
+    const { probe: mirror } = pair({ scalars: () => Promise.reject(new DescribedCallError("inner", status, null, null)) });
+    await expect((await mirror).scalars!({ flags: 1 })).rejects.toMatchObject({ status: Status.OutcomeUnknown });
+  });
+
+  it("hands on as an unknown outcome what a method was told by a library whose answer it could not read", async () => {
+    const { lister } = listerAnsweringNullBeside(2, countedKinds.texts!);
+    const { probe: mirror } = pair({ scalars, find: () => lister.list!() });
+    await expect((await mirror).find!({ key: "k", keys: [], bytes: new Uint8Array() })).rejects.toMatchObject({ operation: "find", status: Status.OutcomeUnknown });
+  });
+
+  it("hands on as an unknown outcome a status no core publishes that a method was told", async () => {
+    const { lister } = listerAnsweringNullBeside(0, countedKinds.texts!, 77);
+    const { probe: mirror } = pair({ scalars, find: () => lister.list!() });
+    await expect((await mirror).find!({ key: "k", keys: [], bytes: new Uint8Array() })).rejects.toMatchObject({ operation: "find", status: Status.OutcomeUnknown });
+  });
+
+  it("tells an answer it cannot read of another program as an unknown outcome", async () => {
+    const { probe: mirror } = pair({ scalars, find: () => "misread" }, {}, probeContract, {}, addonMisreading("misread"));
+    await expect((await mirror).find!({ key: "k", keys: [], bytes: new Uint8Array() })).rejects.toMatchObject({
+      operation: "find",
+      status: Status.OutcomeUnknown,
+      detail: expect.stringMatching(/could not be read/),
+    });
+  });
+
+  it("tells every call still waiting when it closes as an unknown outcome", async () => {
     const { importer, probe: mirror } = pair({ scalars: () => new Promise(() => {}) });
     const waiting = (await mirror).scalars!({ flags: 1 });
     importer.close();
-    await expect(waiting).rejects.toThrow(/closed/);
+    await expect(waiting).rejects.toMatchObject({ status: Status.OutcomeUnknown });
   });
 
   it("refuses a u32 out of range or not whole before anything crosses", async () => {
@@ -364,7 +424,8 @@ describe("a JavaScript consumer of a C provider in another program", () => {
     peer.kill();
     await exited;
     const ended = "the connection to the program providing it ended";
-    await expect(probe.find!({ key: "b", keys: ["b"], bytes: new Uint8Array() })).rejects.toThrow(ended);
+    const first = await probe.find!({ key: "b", keys: ["b"], bytes: new Uint8Array() }).then(() => undefined, (error: unknown) => error);
+    expect([Status.Refused, Status.OutcomeUnknown]).toContain((first as DescribedCallError).status);
     await vi.waitFor(() => expect(withdrawn).toEqual([id]), { timeout: 10_000 });
     await expect(probe.find!({ key: "b", keys: ["b"], bytes: new Uint8Array() })).rejects.toThrow(ended);
   }, 30_000);

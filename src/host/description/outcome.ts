@@ -7,11 +7,15 @@ const statusNames: Readonly<Record<number, string>> = {
   [Status.Malformed]: "malformed",
   [Status.Refused]: "refused",
   [Status.OutOfMemory]: "out of memory",
+  [Status.OutcomeUnknown]: "that its outcome is unknown",
 };
 
 /**
  * A described operation that answered a status other than OK or NONE: `status` is the weivel_status it returned, and
- * `detail` and `fix` the refusal's texts, which only a REFUSED status carries.
+ * `detail` and `fix` the refusal's texts, which only a REFUSED status carries. A refused call did nothing and may be
+ * made again. One whose status is OUTCOME_UNKNOWN may have been carried out and nobody can say: it left for another
+ * program and no usable answer came back, or a library answered what this binding cannot read. A caller asks before it
+ * does the work again; its `detail` is this side's own, when it has one.
  */
 export class DescribedCallError extends Error {
   readonly operation: string;
@@ -28,6 +32,12 @@ export class DescribedCallError extends Error {
     this.detail = detail;
     this.fix = fix;
   }
+}
+
+/** What a call failed with whose provider ran and answered what cannot be read, `error` saying why. */
+export function unreadableAnswer(operation: string, error: unknown): DescribedCallError {
+  const why = error instanceof Error ? error.message : String(error);
+  return new DescribedCallError(operation, Status.OutcomeUnknown, `the answer could not be read: ${why}`, null);
 }
 
 /**

@@ -14,7 +14,7 @@ const mirrorId = "described-mirror";
 const walkerId = "described-walker";
 const mirroring = "described.mirroring";
 
-const status = { WEIVEL_STATUS_OK: 0, WEIVEL_STATUS_NONE: 1, WEIVEL_STATUS_MALFORMED: 2, WEIVEL_STATUS_REFUSED: 3, WEIVEL_STATUS_OUT_OF_MEMORY: 4 };
+const status = { WEIVEL_STATUS_OK: 0, WEIVEL_STATUS_NONE: 1, WEIVEL_STATUS_MALFORMED: 2, WEIVEL_STATUS_REFUSED: 3, WEIVEL_STATUS_OUT_OF_MEMORY: 4, WEIVEL_STATUS_OUTCOME_UNKNOWN: 5 };
 
 function declaration(): LibraryDeclaration {
   const read = realStandard().readLibrary(readFileSync(join(fixtureDirectory, "library.json"), "utf8"));
