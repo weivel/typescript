@@ -11,16 +11,15 @@ the suite in [test/](source/test/README.md), and the child run's helpers in
 `siblings/`. CI checks them out there; locally, link or clone each checkout into `siblings/`. `scripts/native.ts` builds
 the core and the standard as shared libraries with CMake and copies them into `native/`, which git
 ignores, and the tests' fixtures into `native/test/`: the standard's `weivel_standard_echo`,
-which the library vectors load, its `weivel_standard_described`, which the description vectors bind, the standard's `layouts` program, which the
+which the library vectors load, its `weivel_standard_described`, which the description vectors bind, its `weivel_standard_reels`,
+whose blocking operations wait at a gate with a handle in their hands, the standard's `layouts` program, which the
 hand layouts are checked against, the standard's `weivel_standard_wire_probe`, whose contracts the staged vectors and
 the engine row read, the kit's `stub-host` into `native/test/stub-host/` beside its declarations,
 which the host vectors run, and the kit's `weivel-benchmark-cross-process`, the C to C reading the engine
-row is held against and, as `serve-probe`, the C exporter of the whole probe the wire's tests call from JavaScript.
-Out of this repository it builds `weivel_test_reels` from [test/library/](source/test/library/README.md), whose blocking operations wait at a gate with
-a handle in their hands, and the wire's Node-API addon from `addon/` into `native/weivel_addon.node`, against the
+row is held against and, as `serve-probe`, the C exporter of the whole probe the wire's tests call from JavaScript. It builds the wire's Node-API addon from `addon/` into `native/weivel_addon.node`, against the
 `node-api-headers` the lockfile pins, so nothing is fetched while it builds. `npm run build` and `npm test` both run it first, so CMake and a C compiler are needed.
-It builds each project in Release under `build/<name>` (`core`, `standard`, `reels` and, kept short since MSBuild's paths
-below it are long, `sh` for the stub host) and takes each binary from `bin/Release` under it, where a multi-configuration
+It builds each project in Release under `build/<name>` (`core`, `standard` and, kept short since MSBuild's paths below
+it are long, `sh` for the stub host) and takes each binary from `bin/Release` under it, where a multi-configuration
 generator such as MSVC puts it, or else from `bin`. `test/native.test.ts` checks that what was built loads.
 
 ## Runtimes

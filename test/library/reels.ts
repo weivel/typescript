@@ -4,7 +4,7 @@ import koffi from "koffi";
 import { sharedLibraryFileName } from "../../src/core/library-file.ts";
 import type { DescribedHandle } from "../../src/host/index.ts";
 
-export const reelsLibraryPath = join(import.meta.dirname, "..", "..", "native", "test", sharedLibraryFileName("weivel_test_reels"));
+export const reelsLibraryPath = join(import.meta.dirname, "..", "..", "native", "test", sharedLibraryFileName("weivel_standard_reels"));
 
 export const playerId = "reel-player";
 
@@ -23,7 +23,7 @@ export interface Player {
   lend(): Promise<{ readonly booth: Pick<Player, "load">; release(): void }>;
 }
 
-/** What the library saw, as `reel_counts` in `reels.h` says. */
+/** What the library saw, as `reel_counts` in the standard's `test/reels/reels.h` says. */
 export interface ReelCounts {
   readonly entered: number;
   readonly released: number;
