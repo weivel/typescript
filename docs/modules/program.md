@@ -94,10 +94,11 @@ option and the same default in every language's host program (`src/program/endin
   the program's own thread, a loop without an end included, holds it up. It counts from a terminate signal sent while
   that thread is held too, which Node would not hear, as the addon hears the signals beside Node.
 - When the time is over, that thread says on standard error what has not ended: the plugin being activated or released
-  by its manifest, the action by its name, the imports that have not settled, the calls other programs made into this
-  one, or the closing of the calls between programs. Where the program's own thread is free it adds the kinds of what is
-  still open (`Timeout`, `TCPServerWrap`). The process then ends where it stands, with the code `stop` answered, or with
-  1 when `stop` had not answered: no exit handler runs and no library is unloaded, since either may hang.
+  by its manifest, the action by its name, the imports that have not been connected or have not settled, the calls
+  other programs made into this one, or the closing of the calls between programs. Where the program's own thread is
+  free it adds the kinds of what is still open (`Timeout`, `TCPServerWrap`). The process then ends where it stands,
+  with the code `stop` answered, or with 1 when `stop` had not answered: no exit handler runs and no library is
+  unloaded, since either may hang.
 - What was written to `process.stdout` and `process.stderr` goes out first as long as somebody reads it, for at most a
   second. A pipe nobody reads keeps the rest, and so does a program whose own thread is held. The line itself is lost
   only where nobody reads or where the machine gives no thread of the process a turn in that second.

@@ -76,7 +76,7 @@ export class Crossing {
     });
   }
 
-  /** The run's crossing when its plan exports or imports, its contracts handed in and its endpoints opened. */
+  /** The run's crossing when its plan exports or imports, its contracts handed in and its exports listened at. */
   static open(host: Host, standard: Standard, plan: HostPlan, libraries: readonly LoadedLibrary[], log: Logger, addonPath?: string): Crossing | undefined {
     if (!crosses(plan)) {
       return undefined;
@@ -84,7 +84,6 @@ export class Crossing {
     const crossing = new Crossing(host, standard, plan, log, addonPath);
     crossing.#handInContracts(libraries);
     crossing.#openExports();
-    crossing.#openImports();
     return crossing;
   }
 
@@ -125,7 +124,8 @@ export class Crossing {
     return listened;
   }
 
-  #openImports(): void {
+  /** Connects to each import of the plan, once and before the plan's plugins are activated. What fails is logged and left out. */
+  connectImports(): void {
     for (const planned of this.#plan.imports ?? []) {
       const connected = planned.endpoint === null || planned.endpoint === undefined ? "no endpoint was given" : this.#wire.connect(planned.endpoint, planned.secret);
       if (typeof connected === "string") {

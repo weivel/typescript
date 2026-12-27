@@ -1,12 +1,13 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { HostProgramRun } from "../../src/conformance/index.ts";
 import { failedRunExit, startHost, type RunningHost } from "../../src/program/index.ts";
+import { runWatchedHost } from "../../src/program/run.ts";
 import { recordingLogger } from "../context/world.ts";
 import { coreLibraryPath } from "../real-core.ts";
 import { standardLibraryPath } from "../real-standard.ts";
-import { hostTestTimeout, hostVector, stubHostLibraryPath, witness } from "./world.ts";
+import { hostTestTimeout, hostVector, stubHostLibraryPath, temporaryDirectory, witness } from "./world.ts";
 
 interface Greeter {
   greet(given: unknown): Promise<unknown>;
@@ -95,4 +96,24 @@ describe("startHost", () => {
     expect(witnessed.exit).toBe(failedRunExit);
     expect(answered.service).toBeUndefined();
   });
+});
+
+describe("a watched run", () => {
+  it(
+    "names the connecting of its imports before it waits for what they list",
+    async () => {
+      const directory = temporaryDirectory();
+      const imports = [{ endpoint: "nowhere/at/all", secret: "a-secret-of-at-least-thirty-two-bytes" }];
+      writeFileSync(join(directory, "stub-host.json"), JSON.stringify({ mode: "serve", plugins: [], refuse: { tick: 1 }, imports }));
+      let waitsOn: string | undefined;
+      const seen: (string | undefined)[] = [];
+      const log = { ...recordingLogger().logger, error: (message: string) => void (message.includes("could not connect") && seen.push(waitsOn)) };
+      const progress = { leaves: () => {}, stopped: () => {}, waitsOn: (holding: string | undefined) => void (waitsOn = holding) };
+
+      await runWatchedHost({ hostLibraryPath: stubHostLibraryPath, arguments: [directory], coreLibraryPath, standardLibraryPath, log }, progress);
+
+      expect(seen).toEqual(["the imports from other programs have not been connected"]);
+    },
+    hostTestTimeout,
+  );
 });

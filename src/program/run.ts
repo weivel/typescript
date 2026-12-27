@@ -117,6 +117,7 @@ class Run {
     }
     this.#loadEveryLibrary();
     this.#crossing = Crossing.open(this.#host, this.#standard, this.#plan, this.#libraries, this.#log, this.#wireAddonPath);
+    await this.#whileWaitingOn("the imports from other programs have not been connected", async () => this.#crossing?.connectImports());
     await this.#whileWaitingOn("the imports from other programs have not settled", () => this.#crossing?.awaitImports(() => this.#stop.requested));
     const events = new RunEvents(this.#standard, this.#host, this.#plan.event_queue_capacity ?? 0, this.#log);
     this.#events = events;
