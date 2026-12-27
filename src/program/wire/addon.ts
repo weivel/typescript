@@ -24,16 +24,22 @@ export interface WireAddonModule {
   blockingPool(pool: bigint, callsInvoke: bigint): BlockingPool;
   /** Counts the process's terminate signals from now on, beside Node, which has to listen for them before; false when it cannot. */
   hearTerminateSignals(): boolean;
-  /** How many the process heard, whichever thread's instance of the addon began to count. */
-  terminateSignals(): number;
-  /** Starts the thread that says the process's last words, which nobody waits for; false when it cannot. */
-  getReadyToSay(): boolean;
-  /** Has that thread write `text` to standard error, once for a process; false when it is not there. */
-  say(text: string): boolean;
-  /** Whether it is written. */
-  hasSaid(): boolean;
-  /** Ends the process where it stands, without an exit handler. */
-  endProcess(code: number): void;
+  /**
+   * Has a thread of the addon's end the process once `milliseconds` passed since the end began, or a terminate signal
+   * came after the run, with the run's code or `failedExit` while there is none; false when no thread starts. `onDue`
+   * is called when the time is over and this thread is free, to answer with sayStillOpen and writtenOut.
+   */
+  boundTheEnd(milliseconds: number, failedExit: number, onDue: () => void): boolean;
+  /** The run was asked to end or left its plan, so the time counts. */
+  beginTheEnd(): void;
+  /** What the process is said to be held by from now on. */
+  holdTheEnd(held: string): void;
+  /** The run ended with `exit`: from now on a terminate signal reaches the addon alone, and ends the process. */
+  stopTheRun(exit: number): void;
+  /** What still keeps the event loop going, empty for nothing. */
+  sayStillOpen(open: string): void;
+  /** All this thread wrote has left the process. */
+  writtenOut(): void;
 }
 
 export interface BlockingPool {

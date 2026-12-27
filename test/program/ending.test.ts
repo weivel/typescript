@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { failedRunExit } from "../../src/program/index.ts";
 import { bundleRelocatedProgram, killEveryChild, startChildProgram, type ChildProgram, type RelocatedProgram } from "./child.ts";
@@ -10,6 +11,8 @@ const bound = 1500;
 const longerBound = 30_000;
 /** What a machine under load may add to a run's start or end. */
 const allowance = 45_000;
+/** What bundling the program and copying its libraries may take on a machine under load. */
+const bundlingTimeout = 180_000;
 const runExit = 7;
 /** Far more than any platform's pipe holds. */
 const longText = 1 << 20;
@@ -27,7 +30,7 @@ let relocated: RelocatedProgram;
 
 beforeAll(async () => {
   relocated = await bundleRelocatedProgram();
-});
+}, bundlingTimeout);
 
 afterEach(killEveryChild);
 afterAll(() => relocated.remove());
@@ -35,6 +38,8 @@ afterAll(() => relocated.remove());
 const pause = (milliseconds: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 interface RunOptions {
+  /** The bundled program, the one with its addon unless another is named. */
+  readonly program?: string;
   /** What the plan holds beside its one plugin, and instead of what a serving one does. */
   readonly stubHost?: Record<string, unknown>;
   readonly output?: "ignore" | "pipe";
@@ -59,7 +64,7 @@ class Leaving {
     writeFileSync(join(this.#directory, "alpha", "entry.mjs"), entry);
     const plugins = [{ name: "alpha", directory: "alpha", manifest: "alpha/manifest.json", entry: "alpha/entry.mjs" }];
     writeFileSync(join(this.#directory, "stub-host.json"), JSON.stringify({ mode: "serve", exit: runExit, plugins, ...options.stubHost }));
-    const commandLine = [...(options.nodeOptions ?? []), relocated.program, "--end-within", String(this.#bound), stubHostLibraryPath, this.#directory];
+    const commandLine = [...(options.nodeOptions ?? []), options.program ?? relocated.program, "--end-within", String(this.#bound), stubHostLibraryPath, this.#directory];
     this.#program = startChildProgram(commandLine, options.output);
     this.child.stderr?.on("data", (chunk: Buffer) => (this.#said += chunk.toString()));
     const allSaid = new Promise((resolve) => this.child.stderr?.on("end", resolve));
@@ -133,6 +138,21 @@ const opening = `weivel-host: the run did not end within ${bound} milliseconds, 
 const says = `
   import { appendFileSync } from "node:fs";
   const says = (what) => appendFileSync(new URL("../said.txt", import.meta.url), what + "\\n");
+`;
+/**
+ * What an entry runs to make the program's own exit hang, as a library does whose unloading never ends: the platform
+ * itself calls a function that never returns, out of what it runs as a process exits.
+ */
+const hangsAtExit = `
+  import koffi from ${JSON.stringify(pathToFileURL(join(import.meta.dirname, "..", "..", "node_modules", "koffi", "index.js")).href)};
+  if (process.platform === "win32") {
+    const kernel = koffi.load("kernel32.dll");
+    const slot = kernel.func("uint32_t FlsAlloc(void* callback)")(kernel.symbol("Sleep", "void"));
+    kernel.func("int FlsSetValue(uint32_t slot, uintptr_t value)")(slot, 0xffffffff);
+  } else {
+    const runtime = koffi.load(null);
+    runtime.func("int atexit(void* handler)")(runtime.symbol("pause", "void"));
+  }
 `;
 const neverSettles = "export default { activate() {}, deactivate: () => new Promise(() => {}) };";
 
@@ -335,6 +355,41 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
     expect(said).toContain("weivel-host: asked to end after its run, so its process is ended: the run ended, but something");
   });
 
+  it("comes with stop's code however soon a second request follows the first", { timeout: 10 * allowance }, async () => {
+    const codes: (number | null | string)[] = [];
+    for (let gap = 0; gap <= 90; gap += 3) {
+      const run = await new Leaving("export default { activate() {} };", { bound: longerBound }).ask();
+      await pause(gap);
+      run.askAgain();
+      const { code, signal } = await run.end();
+      codes.push(code ?? signal);
+    }
+
+    expect(codes).toEqual(codes.map(() => runExit));
+  });
+
+  it("comes at the bound with stop's code for a library whose unloading never ends", async () => {
+    const run = await new Leaving(`${hangsAtExit} export default { activate() { setInterval(() => {}, 1000); } };`).ask();
+
+    const { code, after, said } = await run.end();
+
+    expect(code, said).toBe(runExit);
+    expect(after).toBeGreaterThanOrEqual(bound);
+    expect(said).toContain(`${opening}the run ended, but something a plugin or a library left holds the process`);
+  });
+
+  it("comes at once for a second request while a library's unloading never ends", async () => {
+    const run = await new Leaving(`${hangsAtExit} export default { activate() { setInterval(() => {}, 1000); } };`, { bound: longerBound }).ask();
+    await run.written("record.txt", "stop");
+    await pause(500);
+    run.askAgain();
+
+    const { code, after, said } = await run.end();
+
+    expect(code, said).toBe(runExit);
+    expect(after).toBeLessThan(longerBound);
+  });
+
   const writesMuch = `export default { activate() { setInterval(() => {}, 1000); }, deactivate() { process.stdout.write("x".repeat(${longText})); } };`;
 
   it("loses nothing of what a plugin wrote to a pipe that is read only once the bound came", async () => {
@@ -358,5 +413,50 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
 
     expect(ended.after).toBeGreaterThanOrEqual(bound);
     expect(ended.said).toContain(opening);
+  });
+});
+
+describe("the end of the command line's process without the addon", { timeout: longerBound + 2 * allowance }, () => {
+  let bare: RelocatedProgram;
+
+  beforeAll(async () => {
+    bare = await bundleRelocatedProgram();
+    rmSync(join(bare.directory, "weivel_addon.node"));
+  }, bundlingTimeout);
+  afterAll(() => bare.remove());
+
+  const holdsATimer = "setInterval(() => {}, 1000);";
+
+  it("says once that a plugin holding the program's thread is not ended, and comes at the bound for what is left open", async () => {
+    const run = await new Leaving(`export default { activate() { ${holdsATimer} } };`, { program: bare.program }).ask();
+
+    const { code, after, said } = await run.end();
+
+    expect(code, said).toBe(runExit);
+    expect(after).toBeGreaterThanOrEqual(bound);
+    expect(said.split("the end is not bounded for a plugin that holds the program's thread").length, said).toBe(2);
+    expect(said).toContain(`${opening}the run ended, but something a plugin or a library left holds the process (open: `);
+  });
+
+  it.skipIf(process.platform === "win32")("comes a second after the bound when nobody reads what a plugin wrote", async () => {
+    const entry = `export default { activate() { ${holdsATimer} }, deactivate() { process.stdout.write("x".repeat(${longText})); } };`;
+    const run = await new Leaving(entry, { program: bare.program, output: "pipe" }).ask();
+
+    const { code, after, said } = await run.end();
+
+    expect(code, said).toBe(runExit);
+    expect(after).toBeGreaterThanOrEqual(bound);
+  });
+
+  it("comes at once with stop's code for a second request once the run ended", async () => {
+    const run = await new Leaving(`export default { activate() { ${holdsATimer} } };`, { program: bare.program, bound: longerBound }).ask();
+    await run.written("record.txt", "stop");
+    await pause(500);
+    run.askAgain();
+
+    const { code, after, said } = await run.end();
+
+    expect(code, said).toBe(runExit);
+    expect(after).toBeLessThan(longerBound);
   });
 });

@@ -42,7 +42,10 @@ function readCommandLine(words: readonly string[]): CommandLine | string {
     next += 2;
   }
   const [hostLibraryPath, ...programArguments] = words.slice(next);
-  return hostLibraryPath === undefined ? usage : { endWithin, hostLibraryPath, programArguments };
+  if (hostLibraryPath?.startsWith("--end-within=")) {
+    return "weivel-host: --end-within takes its milliseconds as an argument of its own";
+  }
+  return hostLibraryPath === undefined || hostLibraryPath.startsWith("--") ? usage : { endWithin, hostLibraryPath, programArguments };
 }
 
 /**
@@ -65,13 +68,7 @@ export async function main(commandLine: readonly string[] = process.argv.slice(2
   }
   const { hostLibraryPath, programArguments } = read;
   const stopRequest = new AbortController();
-  const requestStop = (): void => {
-    end.request();
-    stopRequest.abort();
-  };
-  const signals = terminateSignals();
-  signals.forEach((signal) => process.on(signal, requestStop));
-  const end = new BoundedEnd(read.endWithin, options.wireAddonPath);
+  const end = new BoundedEnd(read.endWithin, terminateSignals(), () => stopRequest.abort(), options.wireAddonPath);
   const keepAlive = setInterval(() => {}, longestPeriod);
   try {
     return await runWatchedHost({ ...options, hostLibraryPath, arguments: programArguments, signal: stopRequest.signal }, end);

@@ -1,43 +1,44 @@
 #ifndef WEIVEL_ADDON_PROCESS_END_H
 #define WEIVEL_ADDON_PROCESS_END_H
 
-#include <node_api.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/** @file What each platform does to end the process: its terminate signals, a clock, one lock, and its last write. */
+
+/** Takes the one lock of the process's end, which guards all that bounded_end.c shares between threads. */
+void lock_the_end(void);
+
+void unlock_the_end(void);
+
+/** Under the lock: waits until wake_the_end or `milliseconds` passed; it may also wake for nothing. */
+void await_the_end(uint32_t milliseconds);
+
+void wake_the_end(void);
+
+/** Milliseconds on a clock no change of the system's time moves, and that stands still while the machine sleeps. */
+int64_t awake_milliseconds(void);
 
 /**
- * @file
- * What a worker needs to end the process while a plugin holds the program's own thread, where Node hears no signal and
- * writes nothing. The signals are counted for the process, so a worker's own instance of the addon reads what the
- * program's thread hooked.
- */
-
-/**
- * hearTerminateSignals(): counts the platform's terminate signals from now on, beside whoever hears them; false when it
- * could not. Called once Node listens for them, since on POSIX whoever hooks one later takes it.
- */
-napi_value hear_terminate_signals(napi_env env, napi_callback_info info);
-
-/** terminateSignals(): how many were heard. */
-napi_value terminate_signals(napi_env env, napi_callback_info info);
-
-/**
- * getReadyToSay(): starts the thread that says the process's last words, which nobody waits for, since nobody may read
- * them; false when none started.
+ * Counts the platform's terminate signals from now on, passing each to whoever heard them before; 0 when it could not.
+ * Called again it hooks what another took since.
  *
- * @implNote Started long before it is needed: a new thread waits for the loader's lock, which a library that hangs may
- * hold, and under load for its first turn as well.
+ * @implNote On POSIX whoever hooks a signal later takes it, so Node has to listen before.
  */
-napi_value get_ready_to_say(napi_env env, napi_callback_info info);
+int hears_terminate_signals(void);
 
-/**
- * say(text): has that thread write text to standard error, then write out every stream of the C library; false when it
- * is not there or has words already.
- */
-napi_value say(napi_env env, napi_callback_info info);
+/** Keeps each later signal from whoever heard them before, so none of them, nor the platform, ends the process by it. */
+void keep_terminate_signals(void);
 
-/** hasSaid(): whether that is done. */
-napi_value has_said(napi_env env, napi_callback_info info);
+/** Passes signals on again, for a run that begins after another ended. */
+void pass_terminate_signals_on(void);
 
-/** endProcess(code): ends the process where it stands: an exit handler or a library that is unloaded may hang. */
-napi_value end_process(napi_env env, napi_callback_info info);
+uint32_t heard_terminate_signals(void);
+
+/** Writes to standard error past every stream and its lock; waits for as long as a full pipe is not read. */
+void write_to_standard_error(const char *text, size_t length);
+
+/** Ends the process where it stands: an exit handler or a library that is unloaded may hang. */
+void end_where_it_stands(int32_t code);
 
 #endif

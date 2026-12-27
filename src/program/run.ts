@@ -33,6 +33,9 @@ function namedAction({ action_service: service, action_method: method, action_na
   return isSet(service) && isSet(method) ? `${service}.${method}` : `${name}`;
 }
 
+/** What a run waits on while it closes its calls between programs. */
+const callsClose = "the calls between programs have not been closed";
+
 /** Destroys the run's host, logging what goes wrong, so the run still answers its exit code. */
 async function destroyQuietly(host: Host | undefined, log: Logger): Promise<void> {
   try {
@@ -87,7 +90,7 @@ class Run {
       logEnding(this.#log, "carrying out the plan", error);
     }
     this.#progress.leaves();
-    await this.#endExports();
+    await this.#whileWaitingOn(callsClose, () => this.#endExports());
     try {
       await this.#plugins.releaseEvery();
     } catch (error) {
@@ -96,6 +99,7 @@ class Run {
     await this.#closeCrossing();
     this.#events?.destroy();
     this.#events = undefined;
+    this.#progress.waitsOn("its plugins left, but the run did not end");
     return this.#stopTheRun();
   }
 
@@ -113,7 +117,7 @@ class Run {
     }
     this.#loadEveryLibrary();
     this.#crossing = Crossing.open(this.#host, this.#standard, this.#plan, this.#libraries, this.#log, this.#wireAddonPath);
-    await this.#crossing?.awaitImports(() => this.#stop.requested);
+    await this.#whileWaitingOn("the imports from other programs have not settled", () => this.#crossing?.awaitImports(() => this.#stop.requested));
     const events = new RunEvents(this.#standard, this.#host, this.#plan.event_queue_capacity ?? 0, this.#log);
     this.#events = events;
     this.#plugins.askScopesOf(this.#libraries);
@@ -131,6 +135,16 @@ class Run {
     }
   }
 
+  /** Names what the run waits on until `wait` settled. */
+  async #whileWaitingOn(holding: string, wait: () => Promise<void> | undefined): Promise<void> {
+    this.#progress.waitsOn(holding);
+    try {
+      await wait();
+    } finally {
+      this.#progress.waitsOn(undefined);
+    }
+  }
+
   async #endExports(): Promise<void> {
     try {
       await this.#crossing?.endExports();
@@ -141,8 +155,8 @@ class Run {
 
   async #closeCrossing(): Promise<void> {
     try {
-      await this.#crossing?.awaitIdle();
-      await this.#crossing?.close();
+      await this.#whileWaitingOn("the calls other programs made into this one have not ended", () => this.#crossing?.awaitIdle());
+      await this.#whileWaitingOn(callsClose, () => this.#crossing?.close());
     } catch (error) {
       this.#log.error(`Closing the calls between programs failed: ${messageOf(error)}`, error);
     }

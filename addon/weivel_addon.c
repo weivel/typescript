@@ -4,7 +4,7 @@
  * (records spec 2026-12-10, section 10.6). It holds no wire code and links nothing but Node-API: the engine, the pump
  * and the pool arrive as the function tables the program's koffi call of the standard answered, so one standard
  * serves the process. Each export is one engine call. The event loop is marked and is the one drain thread, woken by
- * an unreferenced thread-safe function that at most one wake waits on. How the process ends is process_end.h's.
+ * an unreferenced thread-safe function that at most one wake waits on. How the process ends is bounded_end.h's.
  */
 
 #if !defined(_WIN32) && !defined(_GNU_SOURCE)
@@ -16,8 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bounded_end.h"
 #include "detached.h"
-#include "process_end.h"
 #include "weivel/wire_engine.h"
 #include "weivel/wire_pool.h"
 #include "weivel/calls.h"
@@ -1246,11 +1246,12 @@ static napi_value init(napi_env env, napi_value exports) {
         EXPORTED("nothing", nothing),
         EXPORTED("blockingPool", blocking_pool_of),
         EXPORTED("hearTerminateSignals", hear_terminate_signals),
-        EXPORTED("terminateSignals", terminate_signals),
-        EXPORTED("getReadyToSay", get_ready_to_say),
-        EXPORTED("say", say),
-        EXPORTED("hasSaid", has_said),
-        EXPORTED("endProcess", end_process),
+        EXPORTED("boundTheEnd", bound_the_end),
+        EXPORTED("beginTheEnd", begin_the_end),
+        EXPORTED("holdTheEnd", hold_the_end),
+        EXPORTED("stopTheRun", stop_the_run),
+        EXPORTED("sayStillOpen", say_still_open),
+        EXPORTED("writtenOut", written_out),
     };
     napi_define_properties(env, exports, sizeof properties / sizeof properties[0], properties);
     napi_create_uint32(env, WEIVEL_STANDARD_WIRE_ENGINE_VERSION, &version);

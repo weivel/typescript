@@ -95,7 +95,7 @@ describe("bundleProgram", () => {
       const ran = runWithoutArguments(relocated.program);
 
       expect(ran.exit).toBe(failedRunExit);
-      expect(ran.standardError).toContain("usage: weivel-host <host library>");
+      expect(ran.standardError).toContain("usage: weivel-host [--end-within <milliseconds>] <host library>");
     } finally {
       relocated.remove();
     }
