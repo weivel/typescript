@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -498,7 +498,7 @@ describe("a program whose addon does not load", () => {
 
       expect(ran.status).toBe(failedRunExit);
       expect(ran.stderr.trim().split("\n"), ran.stderr).toHaveLength(1);
-      expect(ran.stderr).toContain(`weivel-host: ${addon} is there but does not load, so nothing is run: `);
+      expect(ran.stderr).toContain(`weivel-host: ${realpathSync(addon)} is there but does not load, so nothing is run: `);
       expect(existsSync(join(directory, "record.txt"))).toBe(false);
     } finally {
       broken.remove();
