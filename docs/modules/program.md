@@ -94,10 +94,14 @@ option and the same default in every language's host program (`src/program/endin
   its manifest or the action by its name where there is one, and the kinds of what is still open (`Timeout`,
   `TCPServerWrap`). It then waits until what was written to `process.stdout` and `process.stderr` has gone into the pipe, and calls `process.exit` with the
   code `stop` answered, or with 1 when `stop` had not answered. So nothing written to the two is lost as long as somebody
-  reads them. A pipe nobody reads is given a second, and then the process is killed with what it still held.
+  reads them. A pipe nobody reads is given a second, and then the process ends with what it still held.
 - A plugin that holds the program's own thread, as a loop without an end does, is ended by a worker, which nothing on
-  that thread holds up: it says the same on standard error and kills the process a second after the bound. The exit code
-  is then 1 on Windows and SIGKILL elsewhere, and what was still to be written on that thread is lost.
+  that thread holds up: it says the same on standard error, without what is still open, and ends the process, with the
+  same code, as soon as that is written and a second after the bound at the latest. What was still to be written on that
+  thread is lost, and so is the line itself where the machine gives no thread of the process a turn in that second, or
+  where nobody reads: a process that ends at its bound with a failing code and without a line was ended all the same.
+  The worker also counts from a terminate signal sent while the thread is held already, which Node would not hear: the
+  addon hooks the signals beside Node (`addon/process_end.h`).
 - Whoever writes a plugin has that long from the stop request, together with every other plugin of the run, to leave.
   What must not be lost is saved in `deactivate` first, before anything that can wait, and awaited there: a file or a
   request still under way at the bound is cut off. Close every timer, socket and watcher in `deactivate`: one left open
@@ -106,16 +110,16 @@ option and the same default in every language's host program (`src/program/endin
   up. Whatever it leaves for `stop` to remove stays when the program's time is over before.
 - Only the command line does this, since the process is its own. A program that hosts a run with `startHost` keeps its
   process: it calls `stop()`, waits as long as it likes, and ends its process itself.
-- Node hears a signal on the program's own thread alone, so one sent while a plugin already holds that thread is not
-  heard, and the time does not begin. Where Node may start no worker (its permission model), the program says so, and
-  only its own thread bounds the end.
+- The worker needs `weivel_addon.node`, as a call between programs does, and Node to start it. In a bundle without the
+  addon, or where Node's permission model starts no worker, only the program's own thread bounds the end: a plugin that
+  holds it goes on for ever, and a signal sent meanwhile is not heard. The second case is said on standard error.
 
 ## Calls between programs
 
 A plan that exports or imports (`weivel/host.h`'s `exports` and `imports`) carries calls between host programs over the
 standard's wire engine (`weivel/wire_engine.h`), which this package drives through its Node-API addon,
 `weivel_addon.node` beside the core and the standard, and never through a codec of its own; a plan that does neither
-never loads the addon. Once the plan's libraries are loaded the program opens one wire: it hands the engine each
+opens no wire. Once the plan's libraries are loaded the program opens one wire: it hands the engine each
 contract a loaded library publishes, registers and listens at each export, and connects each import, logging an export,
 an import or a contract the engine refuses and going on. It activates the plan's plugins only once each import's list
 was read whole and every mirror it named settled, the import ended, or a stop was requested. An import that ended, also

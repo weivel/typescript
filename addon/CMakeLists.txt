@@ -10,7 +10,7 @@ foreach(required NODE_API_HEADERS_DIR WEIVEL_STANDARD_SOURCE_DIR WEIVEL_CORE_SOU
     endif()
 endforeach()
 
-add_library(weivel_addon MODULE weivel_addon.c)
+add_library(weivel_addon MODULE detached.c process_end.c weivel_addon.c)
 set_target_properties(weivel_addon PROPERTIES PREFIX "" SUFFIX ".node" C_STANDARD 11 C_VISIBILITY_PRESET hidden
     LIBRARY_OUTPUT_DIRECTORY ${PROJECT_BINARY_DIR}/bin LIBRARY_OUTPUT_DIRECTORY_RELEASE ${PROJECT_BINARY_DIR}/bin/Release)
 target_include_directories(weivel_addon PRIVATE ${NODE_API_HEADERS_DIR}/include ${WEIVEL_STANDARD_SOURCE_DIR}/include

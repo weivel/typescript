@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
-/** The Node-API addon (`addon/weivel_addon.c`): the engine version it was built against, and wires it opens. */
+/** The Node-API addon (`addon/weivel_addon.c`): the engine version it was built against, the wires it opens, and what ends the process. */
 export interface WireAddonModule {
   readonly engineVersion: number;
   /** A wire over the standard's tables, this thread its event loop; `onRecords` hears each drained batch's length. */
@@ -22,6 +22,18 @@ export interface WireAddonModule {
   nothing(): void;
   /** The pool for `@blocking` C operations, one per call of this, made from the standard's pool table. */
   blockingPool(pool: bigint, callsInvoke: bigint): BlockingPool;
+  /** Counts the process's terminate signals from now on, beside Node, which has to listen for them before; false when it cannot. */
+  hearTerminateSignals(): boolean;
+  /** How many the process heard, whichever thread's instance of the addon began to count. */
+  terminateSignals(): number;
+  /** Starts the thread that says the process's last words, which nobody waits for; false when it cannot. */
+  getReadyToSay(): boolean;
+  /** Has that thread write `text` to standard error, once for a process; false when it is not there. */
+  say(text: string): boolean;
+  /** Whether it is written. */
+  hasSaid(): boolean;
+  /** Ends the process where it stands, without an exit handler. */
+  endProcess(code: number): void;
 }
 
 export interface BlockingPool {

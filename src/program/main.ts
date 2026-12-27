@@ -64,13 +64,13 @@ export async function main(commandLine: readonly string[] = process.argv.slice(2
   }
   const { hostLibraryPath, programArguments } = read;
   const stopRequest = new AbortController();
-  const end = new BoundedEnd(read.endWithin);
   const requestStop = (): void => {
     end.begin();
     stopRequest.abort();
   };
   const signals = terminateSignals();
   signals.forEach((signal) => process.on(signal, requestStop));
+  const end = new BoundedEnd(read.endWithin, options.wireAddonPath);
   const keepAlive = setInterval(() => {}, longestPeriod);
   try {
     return await runWatchedHost({ ...options, hostLibraryPath, arguments: programArguments, signal: stopRequest.signal }, end);

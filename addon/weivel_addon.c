@@ -4,7 +4,7 @@
  * (records spec 2026-12-10, section 10.6). It holds no wire code and links nothing but Node-API: the engine, the pump
  * and the pool arrive as the function tables the program's koffi call of the standard answered, so one standard
  * serves the process. Each export is one engine call. The event loop is marked and is the one drain thread, woken by
- * an unreferenced thread-safe function that at most one wake waits on.
+ * an unreferenced thread-safe function that at most one wake waits on. How the process ends is process_end.h's.
  */
 
 #if !defined(_WIN32) && !defined(_GNU_SOURCE)
@@ -16,6 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "detached.h"
+#include "process_end.h"
 #include "weivel/wire_engine.h"
 #include "weivel/wire_pool.h"
 #include "weivel/calls.h"
@@ -32,7 +34,6 @@ typedef SRWLOCK addon_lock;
 #define LOCK_GIVE(lock) ReleaseSRWLockExclusive(&(lock))
 #define LOCK_FREE(lock) ((void)0)
 #else
-#include <dlfcn.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <time.h>
@@ -94,84 +95,6 @@ static int64_t now_milliseconds(void) {
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (int64_t)now.tv_sec * 1000 + (int64_t)now.tv_nsec / 1000000;
 #endif
-}
-
-/**
- * Keeps the addon loaded for the rest of the process, so a detached thread finishing a teardown never runs in an
- * unloaded addon: Node unloads it when the last environment that loaded it, a worker's, ends.
- */
-static void pins_the_addon(void) {
-    static int pinned;
-    if (pinned) {
-        return;
-    }
-#ifdef _WIN32
-    {
-        HMODULE module;
-        pinned = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                                    (LPCWSTR)(void *)pins_the_addon, &module) != 0;
-    }
-#else
-    {
-        Dl_info found;
-        if (dladdr((void *)pins_the_addon, &found) != 0 && found.dli_fname != NULL) {
-            pinned = dlopen(found.dli_fname, RTLD_NOW | RTLD_NODELETE) != NULL;
-        }
-    }
-#endif
-}
-
-typedef struct detached_work {
-    void (*work)(void *);
-    void *argument;
-} detached_work;
-
-#ifdef _WIN32
-static DWORD WINAPI detached_entry(LPVOID context) {
-#else
-static void *detached_entry(void *context) {
-#endif
-    detached_work work = *(detached_work *)context;
-    free(context);
-    work.work(work.argument);
-#ifdef _WIN32
-    return 0;
-#else
-    return NULL;
-#endif
-}
-
-/** Runs `work` on a thread of its own that nothing joins, so the caller never waits for it; 0 when no thread started. */
-static int runs_detached(void (*work)(void *), void *argument) {
-    detached_work *made = malloc(sizeof *made);
-#ifdef _WIN32
-    HANDLE thread;
-#else
-    pthread_t thread;
-    pthread_attr_t attributes;
-#endif
-    if (made == NULL) {
-        return 0;
-    }
-    made->work = work;
-    made->argument = argument;
-#ifdef _WIN32
-    thread = CreateThread(NULL, 0, detached_entry, made, 0, NULL);
-    if (thread != NULL) {
-        CloseHandle(thread);
-        return 1;
-    }
-#else
-    pthread_attr_init(&attributes);
-    pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
-    if (pthread_create(&thread, &attributes, detached_entry, made) == 0) {
-        pthread_attr_destroy(&attributes);
-        return 1;
-    }
-    pthread_attr_destroy(&attributes);
-#endif
-    free(made);
-    return 0;
 }
 
 static void wake(void *context) {
@@ -1322,6 +1245,12 @@ static napi_value init(napi_env env, napi_value exports) {
         EXPORTED("now", now),
         EXPORTED("nothing", nothing),
         EXPORTED("blockingPool", blocking_pool_of),
+        EXPORTED("hearTerminateSignals", hear_terminate_signals),
+        EXPORTED("terminateSignals", terminate_signals),
+        EXPORTED("getReadyToSay", get_ready_to_say),
+        EXPORTED("say", say),
+        EXPORTED("hasSaid", has_said),
+        EXPORTED("endProcess", end_process),
     };
     napi_define_properties(env, exports, sizeof properties / sizeof properties[0], properties);
     napi_create_uint32(env, WEIVEL_STANDARD_WIRE_ENGINE_VERSION, &version);

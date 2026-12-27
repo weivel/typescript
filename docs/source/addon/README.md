@@ -3,5 +3,7 @@ The Node-API addon's C glue, which holds no wire code: it reaches the standard's
 <!-- generated: source-children -->
 - [CMakeLists.txt](../../../addon/CMakeLists.txt) - the addon's build: Node-API from the lockfile's `node-api-headers`, the standard's and the core's headers for the tables' types, and on Windows an import library from its def file
 - [delay_load_hook.c](../../../addon/delay_load_hook.c) - Windows only: resolves the addon's Node-API imports against whichever executable loaded it
+- [detached.c](../../../addon/detached.c), [detached.h](../../../addon/detached.h) - work on a thread nobody joins, and the addon kept loaded for it
+- [process_end.c](../../../addon/process_end.c), [process_end.h](../../../addon/process_end.h) - the terminate signals counted beside Node, the last words, and the process ended where it stands
 - [weivel_addon.c](../../../addon/weivel_addon.c) - the glue: a wire per `open`, each engine call one crossing, the loop woken to drain, runs and transports' ends on the standard's pool
 <!-- end generated -->

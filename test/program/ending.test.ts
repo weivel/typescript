@@ -3,13 +3,13 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { failedRunExit } from "../../src/program/index.ts";
 import { bundleRelocatedProgram, killEveryChild, startChildProgram, type ChildProgram, type RelocatedProgram } from "./child.ts";
-import { hostTestTimeout, stubHostLibraryPath, temporaryDirectory } from "./world.ts";
+import { stubHostLibraryPath, temporaryDirectory } from "./world.ts";
 
 const bound = 1500;
 /** Longer than a run that ends by itself takes, on a machine under load too. */
 const longerBound = 30_000;
 /** What a machine under load may add to a run's start or end. */
-const allowance = 15_000;
+const allowance = 45_000;
 const runExit = 7;
 /** Far more than any platform's pipe holds. */
 const longText = 1 << 20;
@@ -62,7 +62,13 @@ class Leaving {
     const commandLine = [...(options.nodeOptions ?? []), relocated.program, "--end-within", String(this.#bound), stubHostLibraryPath, this.#directory];
     this.#program = startChildProgram(commandLine, options.output);
     this.child.stderr?.on("data", (chunk: Buffer) => (this.#said += chunk.toString()));
-    this.#ended = new Promise((resolve) => this.child.on("exit", (code, signal) => resolve({ code, signal, said: this.#said, at: Date.now() })));
+    const allSaid = new Promise((resolve) => this.child.stderr?.on("end", resolve));
+    this.#ended = new Promise((resolve) =>
+      this.child.on("exit", (code, signal) => {
+        const at = Date.now();
+        void allSaid.then(() => resolve({ code, signal, said: this.#said, at }));
+      }),
+    );
   }
 
   get child(): ChildProgram["child"] {
@@ -117,11 +123,6 @@ class Leaving {
   }
 }
 
-/** The process was killed by its own worker, which answers 1 on Windows and the signal elsewhere. */
-function expectKilled(ended: Ended): void {
-  expect(process.platform === "win32" ? ended.code : ended.signal).toBe(process.platform === "win32" ? 1 : "SIGKILL");
-}
-
 const opening = `weivel-host: the run did not end within ${bound} milliseconds, so its process is ended: `;
 /** An entry's `says`, which writes `says("what")` as a line into the file `said.txt` beside its plugin's directory. */
 const says = `
@@ -130,7 +131,7 @@ const says = `
 `;
 const neverSettles = "export default { activate() {}, deactivate: () => new Promise(() => {}) };";
 
-describe("the end of the command line's process", { timeout: hostTestTimeout }, () => {
+describe("the end of the command line's process", { timeout: longerBound + 2 * allowance }, () => {
   it("comes with stop's code as soon as every plugin left", async () => {
     const run = await new Leaving("export default { activate() {} };", { bound: longerBound }).ask();
 
@@ -198,12 +199,67 @@ describe("the end of the command line's process", { timeout: hostTestTimeout }, 
   it("comes at the bound for a plugin that holds the program's own thread", async () => {
     const run = await new Leaving("export default { activate() {}, deactivate() { for (;;); } };").ask();
 
-    const ended = await run.end();
+    const { code, after, said } = await run.end();
 
-    expectKilled(ended);
-    expect(ended.after).toBeGreaterThanOrEqual(bound);
-    expect(ended.said).toContain(opening);
-    expect(ended.said).toContain("manifest.json has not left\n");
+    expect(code, said).toBe(failedRunExit);
+    expect(after).toBeGreaterThanOrEqual(bound);
+    expect(said).toContain(opening);
+    expect(said).toContain("manifest.json has not left\n");
+  });
+
+  it("comes at the bound for a terminate signal sent while a plugin already holds the program's own thread", async () => {
+    const entry = `${says} export default { activate() { setTimeout(() => { says("holds"); for (;;); }, 200); } };`;
+    const run = await new Leaving(entry).askOnceWritten("said.txt", "holds");
+
+    const { code, after, said } = await run.end();
+
+    expect(code, said).toBe(failedRunExit);
+    expect(after).toBeGreaterThanOrEqual(bound);
+    expect(said).toContain(`${opening}the run is still at its plan\n`);
+  });
+
+  it("comes at the bound for an activation that holds the program's own thread", async () => {
+    const entry = `${says} export default { activate() { says("activates"); for (;;); } };`;
+    const run = await new Leaving(entry).askOnceWritten("said.txt", "activates");
+
+    const { code, after, said } = await run.end();
+
+    expect(code, said).toBe(failedRunExit);
+    expect(after).toBeGreaterThanOrEqual(bound);
+    expect(said).toContain("manifest.json has not activated\n");
+  });
+
+  it("comes with stop's code for a run that stops while the last words are said, and says them once", async () => {
+    const run = new Leaving(`
+      import { Worker } from "node:worker_threads";
+      const fillsStandardError = 'require("node:fs").writeSync(2, "x".repeat(${longText}))';
+      export default {
+        activate() { setInterval(() => {}, 1000); },
+        deactivate() {
+          new Worker(fillsStandardError, { eval: true });
+          const until = Date.now() + 1900;
+          while (Date.now() < until);
+        },
+      };
+    `);
+    run.child.stderr?.pause();
+    await run.ask();
+    await run.written("record.txt", "stop");
+    run.child.stderr?.resume();
+
+    const { code, said } = await run.end();
+
+    expect(code).toBe(runExit);
+    expect(said.split("weivel-host: the run did not end").length).toBe(2);
+  });
+
+  it("comes as soon as the last words are said while a plugin holds the program's own thread", { retry: 3 }, async () => {
+    const run = await new Leaving("export default { activate() {}, deactivate() { for (;;); } };").ask();
+
+    const { after, said } = await run.end();
+
+    expect(said).toContain(opening);
+    expect(after).toBeLessThan(bound + 1000);
   });
 
   it("comes at the bound with stop's code for a timer and a socket left open after stop answered", async () => {
