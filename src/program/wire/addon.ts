@@ -22,8 +22,11 @@ export interface WireAddonModule {
   nothing(): void;
   /** The pool for `@blocking` C operations, one per call of this, made from the standard's pool table. */
   blockingPool(pool: bigint, callsInvoke: bigint): BlockingPool;
-  /** Counts the process's terminate signals from now on, beside Node, which has to listen for them before; false when it cannot. */
-  hearTerminateSignals(): boolean;
+  /**
+   * Counts the process's terminate signals from now on, beside Node, which has to listen for them before; false when it
+   * cannot. In a runtime that `standsOnLibuv` it also keeps libuv from ever giving them back to the platform.
+   */
+  hearTerminateSignals(standsOnLibuv: boolean): boolean;
   /**
    * Has a thread of the addon's end the process once `milliseconds` passed since the end began, or a terminate signal
    * came after the run, with the run's code or `failedExit` while there is none; false when no thread starts. It

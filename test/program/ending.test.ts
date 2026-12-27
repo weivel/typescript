@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { setImmediate as turn } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { failedRunExit } from "../../src/program/index.ts";
 import { defaultWireAddonPath } from "../../src/program/wire/addon.ts";
@@ -112,6 +113,17 @@ class Leaving {
   /** Asks once more; what came after is still counted from the first request. */
   askAgain(): void {
     this.#program.requestStop();
+  }
+
+  /** Asks again and again, as often as this process can, until the program is gone. */
+  async askUntilTheEnd(): Promise<Ended> {
+    let isGone = false;
+    const ended = this.end().finally(() => (isGone = true));
+    while (!isGone) {
+      this.askAgain();
+      await turn();
+    }
+    return ended;
   }
 
   /** Asks the run to end once it ticked. */
@@ -373,6 +385,17 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
       await pause(gap);
       run.askAgain();
       const { code, signal } = await run.end();
+      codes.push(code ?? signal);
+    }
+
+    expect(codes).toEqual(codes.map(() => runExit));
+  });
+
+  it("comes with stop's code however many requests follow until the process is gone", { timeout: 10 * allowance }, async () => {
+    const codes: (number | null | string)[] = [];
+    for (let round = 0; round < 60; round++) {
+      const run = await new Leaving("export default { activate() {} };", { bound: longerBound }).ask();
+      const { code, signal } = await run.askUntilTheEnd();
       codes.push(code ?? signal);
     }
 

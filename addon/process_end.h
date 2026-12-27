@@ -23,6 +23,15 @@ void wake_the_end(void);
 int64_t awake_milliseconds(void);
 
 /**
+ * Has libuv listen for the terminate signals for as long as the process lives, on a loop nobody runs; 0 when it could
+ * not. Only for a runtime that stands on libuv: another may answer its names with functions that end the process.
+ *
+ * @implNote On POSIX libuv gives a signal back to the platform when its last listener goes, as Node's does while it
+ * ends, and a signal that comes before it is hooked again ends the process without the run's code.
+ */
+int keeps_libuv_hearing(void);
+
+/**
  * Counts the platform's terminate signals from now on, passing each to whoever heard them before; 0 when it could not.
  * Called again it hooks what another took since.
  *

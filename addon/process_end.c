@@ -46,6 +46,10 @@ static BOOL WINAPI hear(DWORD event) {
     return InterlockedCompareExchange(&is_kept, 0, 0) != 0;
 }
 
+int keeps_libuv_hearing(void) {
+    return 1;
+}
+
 int hears_terminate_signals(void) {
     static int is_hooked;
     is_hooked = is_hooked || SetConsoleCtrlHandler(hear, TRUE);
@@ -70,10 +74,13 @@ void end_where_it_stands(int32_t code) {
     TerminateProcess(GetCurrentProcess(), (UINT)code);
 }
 #else
+#include <dlfcn.h>
 #include <errno.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdlib.h>
+#include <string.h>
 #include <stdatomic.h>
 #include <time.h>
 #include <unistd.h>
@@ -159,6 +166,55 @@ static void hear(int number, siginfo_t *information, void *context) {
     } else {
         before->sa_handler(number);
     }
+}
+
+/** What libuv's `uv_handle_type`, whose numbers its binary interface keeps, calls a signal. */
+#define LIBUV_SIGNAL 16
+
+/** The functions of the libuv in this process, each NULL where it has none. */
+typedef struct libuv {
+    size_t (*loop_size)(void);
+    int (*loop_init)(void *loop);
+    size_t (*handle_size)(int type);
+    int (*signal_init)(void *loop, void *handle);
+    int (*signal_start)(void *handle, void (*heard)(void *handle, int number), int number);
+} libuv;
+
+/** @implNote ISO C turns no pointer to data into one to a function, so its bytes are copied. */
+static int finds(const char *name, void *function) {
+    void *found = dlsym(RTLD_DEFAULT, name);
+    memcpy(function, &found, sizeof found);
+    return found != NULL;
+}
+
+static int finds_libuv(libuv *found) {
+    return finds("uv_loop_size", &found->loop_size) && finds("uv_loop_init", &found->loop_init) &&
+           finds("uv_handle_size", &found->handle_size) && finds("uv_signal_init", &found->signal_init) &&
+           finds("uv_signal_start", &found->signal_start);
+}
+
+static void hears_nothing(void *handle, int number) {
+    (void)handle;
+    (void)number;
+}
+
+static int listens_for_good(const libuv *uv, void *loop, int number) {
+    void *handle = calloc(1, uv->handle_size(LIBUV_SIGNAL));
+    return handle != NULL && uv->signal_init(loop, handle) == 0 && uv->signal_start(handle, hears_nothing, number) == 0;
+}
+
+/** @implNote What it makes is never given back: libuv is to find it for as long as the process lives. */
+int keeps_libuv_hearing(void) {
+    static int is_kept_hearing;
+    libuv uv;
+    void *loop;
+    if (is_kept_hearing || !finds_libuv(&uv)) {
+        return is_kept_hearing;
+    }
+    loop = calloc(1, uv.loop_size());
+    is_kept_hearing = loop != NULL && uv.loop_init(loop) == 0 && listens_for_good(&uv, loop, SIGINT) &&
+                      listens_for_good(&uv, loop, SIGTERM);
+    return is_kept_hearing;
 }
 
 static int hooks(int number, struct sigaction *before) {

@@ -16,15 +16,6 @@ export interface RunProgress {
 
 /** What counts the time and ends the process once it is over. */
 interface EndClock {
-  /**
-   * Whether Node's listeners come off once the run stopped, as the clock hears the signals itself.
-   *
-   * @implNote On POSIX Node gives a signal back to the platform when its last listener goes, which it does to every
-   * listener while it ends, and the platform then ends the process without the run's code: so they go first, and the
-   * clock takes the signals in the same turn. On Windows the addon keeps them from Node as they are, and libuv fails
-   * when a listener goes inside its own callback while another signal arrives.
-   */
-  readonly takesSignals: boolean;
   /** A terminate signal came: the time starts, or, once the run has ended, is over. */
   asked(): void;
   /** Starts the time, once; a later call changes nothing. */
@@ -77,11 +68,10 @@ function addonClock(addon: WireAddonModule, milliseconds: number): EndClock | un
     addon.sayStillOpen(stillOpen());
     void everythingWrittenOut().then(() => addon.writtenOut());
   };
-  if (!addon.hearTerminateSignals() || !addon.boundTheEnd(milliseconds, failedRunExit, answer)) {
+  if (!addon.hearTerminateSignals(!runsInBun) || !addon.boundTheEnd(milliseconds, failedRunExit, answer)) {
     return undefined;
   }
   return {
-    takesSignals: process.platform !== "win32",
     asked: () => addon.beginTheEnd(),
     begin: () => addon.beginTheEnd(),
     hold: (held) => addon.holdTheEnd(held),
@@ -91,7 +81,6 @@ function addonClock(addon: WireAddonModule, milliseconds: number): EndClock | un
 
 /** The clock of the program's own thread, which ends the process only when no plugin holds that thread. */
 class OwnThreadClock implements EndClock {
-  readonly takesSignals = false;
   readonly #milliseconds: number;
   #held = "";
   #exit: number | undefined;
@@ -163,10 +152,10 @@ function startClock(milliseconds: number, addon: WireAddonModule | undefined, ad
  * The bounded end of the command line's process: once its run was asked to end or left its plan, the process ends
  * within `milliseconds`, whatever a plugin holds or left open, and at once when it is asked again after its run.
  *
- * @implNote Nothing here keeps the process: Node ends it before, as soon as nothing is open.
+ * @implNote Nothing here keeps the process: Node ends it before, as soon as nothing is open. The listeners stay until
+ * then, since the last one that goes gives its signal back to the platform, which ends the process by the next.
  */
 export class BoundedEnd implements RunProgress {
-  readonly #signals: readonly NodeJS.Signals[];
   readonly #onSignal: () => void;
   readonly #clock: EndClock;
   /** What is said while the run waits on nothing it named. */
@@ -180,7 +169,6 @@ export class BoundedEnd implements RunProgress {
    * @implNote Node listens first, since on POSIX whoever hooks a signal later takes it.
    */
   constructor(milliseconds: number, signals: readonly NodeJS.Signals[], onAsked: () => void, addonPath: string = defaultWireAddonPath()) {
-    this.#signals = signals;
     this.#onSignal = () => {
       this.#clock.asked();
       onAsked();
@@ -190,7 +178,7 @@ export class BoundedEnd implements RunProgress {
     try {
       this.#clock = startClock(milliseconds, addon, addonPath);
     } catch (error) {
-      this.#hearNoMore();
+      signals.forEach((signal) => process.off(signal, this.#onSignal));
       throw error;
     }
     this.#clock.hold(this.#stage);
@@ -209,13 +197,6 @@ export class BoundedEnd implements RunProgress {
   stopped(exit: number): void {
     this.#clock.begin();
     this.#clock.hold("the run ended, but something a plugin or a library left holds the process");
-    if (this.#clock.takesSignals) {
-      this.#hearNoMore();
-    }
     this.#clock.stopped(exit);
-  }
-
-  #hearNoMore(): void {
-    this.#signals.forEach((signal) => process.off(signal, this.#onSignal));
   }
 }

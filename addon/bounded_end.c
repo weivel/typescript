@@ -51,19 +51,11 @@ static void await_the_end_of_the_plan(void) {
     }
 }
 
-/** @implNote Node gives a signal back to the platform when its last listener goes, as every one does while Node ends. */
-static void keep_hearing(void) {
-    if (end.has_stopped) {
-        hears_terminate_signals();
-    }
-}
-
 /** Under the lock: waits until the time is over, or a signal came once the run had ended. */
 static void await_the_bound(void) {
     int64_t since = awake_milliseconds();
     while (!is_asked_after_the_run() && awake_milliseconds() - since < (int64_t)end.bound) {
         await_the_end(POLL_MILLISECONDS);
-        keep_hearing();
     }
 }
 
@@ -243,9 +235,15 @@ napi_value bound_the_end(napi_env env, napi_callback_info info) {
 }
 
 napi_value hear_terminate_signals(napi_env env, napi_callback_info info) {
-    (void)info;
+    napi_value argument = NULL;
+    bool stands_on_libuv = false;
+    arguments_of(env, info, 1, &argument);
+    if (napi_get_value_bool(env, argument, &stands_on_libuv) != napi_ok) {
+        napi_throw_type_error(env, NULL, "hearTerminateSignals takes whether the runtime stands on libuv");
+        return NULL;
+    }
     pins_the_addon();
-    return boolean_of(env, hears_terminate_signals());
+    return boolean_of(env, (!stands_on_libuv || keeps_libuv_hearing()) && hears_terminate_signals());
 }
 
 napi_value begin_the_end(napi_env env, napi_callback_info info) {

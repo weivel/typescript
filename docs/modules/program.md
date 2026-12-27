@@ -118,6 +118,7 @@ option and the same default in every language's host program (`src/program/endin
 - All this needs `weivel_addon.node`, as a call between programs does. Without it the program says once, as it starts,
   that its end is not bounded for a plugin that holds the program's thread: that thread then counts the time itself,
   gives what was written a second to go out and calls `process.exit`, which a library whose unloading hangs holds up.
+  A terminate signal that comes while Node itself is ending then ends the process without the run's code.
   On Windows Node waits in the write itself for a pipe that is full, so there a pipe nobody reads holds that thread too.
 - An addon that is there but does not load, damaged or built for another platform, is no missing one: the program says
   so in one line that names the file and exits with 1 before it runs anything, since calls between programs and blocking
