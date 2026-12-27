@@ -6,6 +6,8 @@ import { bundleRelocatedProgram, killEveryChild, startChildProgram, type ChildPr
 import { hostTestTimeout, stubHostLibraryPath, temporaryDirectory } from "./world.ts";
 
 const bound = 1500;
+/** Longer than a run that ends by itself takes, on a machine under load too. */
+const longerBound = 30_000;
 /** What a machine under load may add to a run's start or end. */
 const allowance = 15_000;
 const runExit = 7;
@@ -32,21 +34,33 @@ afterAll(() => relocated.remove());
 
 const pause = (milliseconds: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
+interface RunOptions {
+  /** What the plan holds beside its one plugin, and instead of what a serving one does. */
+  readonly stubHost?: Record<string, unknown>;
+  readonly output?: "ignore" | "pipe";
+  readonly bound?: number;
+  /** What Node is told before the program it runs. */
+  readonly nodeOptions?: readonly string[];
+}
+
 /** A run of the bundled command line, whose one plugin's entry module is `entry`. */
 class Leaving {
   readonly #directory = temporaryDirectory();
   readonly #program: ChildProgram;
+  readonly #bound: number;
   readonly #ended: Promise<Omit<Ended, "after"> & { at: number }>;
   #since = Date.now();
   #said = "";
 
-  constructor(entry: string, stubHost: Record<string, unknown> = {}, output: "ignore" | "pipe" = "ignore") {
+  constructor(entry: string, options: RunOptions = {}) {
+    this.#bound = options.bound ?? bound;
     mkdirSync(join(this.#directory, "alpha"));
     writeFileSync(join(this.#directory, "alpha", "manifest.json"), JSON.stringify(manifest));
     writeFileSync(join(this.#directory, "alpha", "entry.mjs"), entry);
     const plugins = [{ name: "alpha", directory: "alpha", manifest: "alpha/manifest.json", entry: "alpha/entry.mjs" }];
-    writeFileSync(join(this.#directory, "stub-host.json"), JSON.stringify({ mode: "serve", exit: runExit, plugins, ...stubHost }));
-    this.#program = startChildProgram([relocated.program, "--end-within", String(bound), stubHostLibraryPath, this.#directory], output);
+    writeFileSync(join(this.#directory, "stub-host.json"), JSON.stringify({ mode: "serve", exit: runExit, plugins, ...options.stubHost }));
+    const commandLine = [...(options.nodeOptions ?? []), relocated.program, "--end-within", String(this.#bound), stubHostLibraryPath, this.#directory];
+    this.#program = startChildProgram(commandLine, options.output);
     this.child.stderr?.on("data", (chunk: Buffer) => (this.#said += chunk.toString()));
     this.#ended = new Promise((resolve) => this.child.on("exit", (code, signal) => resolve({ code, signal, said: this.#said, at: Date.now() })));
   }
@@ -56,26 +70,46 @@ class Leaving {
   }
 
   get record(): readonly string[] {
+    return this.#linesOf("record.txt");
+  }
+
+  #linesOf(name: string): readonly string[] {
     try {
-      return readFileSync(join(this.#directory, "record.txt"), "utf8").split(/\r?\n/);
+      return readFileSync(join(this.#directory, name), "utf8").split(/\r?\n/);
     } catch {
       return [];
     }
   }
 
-  /** Asks the run to end once it ticked. */
-  async ask(): Promise<this> {
-    while (!this.record.includes("tick 1 first")) {
-      expect(Date.now() - this.#since, `the run never ticked: ${this.#said}`).toBeLessThan(allowance);
+  /** Waits until the run wrote `line` into its file `name`. */
+  async written(name: string, line: string): Promise<this> {
+    const since = Date.now();
+    while (!this.#linesOf(name).includes(line)) {
+      expect(Date.now() - since, `the run never wrote ${line}: ${this.#said}`).toBeLessThan(allowance);
       await pause(5);
     }
+    return this;
+  }
+
+  requestStop(): void {
     this.#since = Date.now();
     this.#program.requestStop();
+  }
+
+  /** Asks the run to end once it ticked. */
+  async ask(): Promise<this> {
+    return this.askOnceWritten("record.txt", "tick 1 first");
+  }
+
+  /** Asks the run to end once it wrote `line` into its file `name`. */
+  async askOnceWritten(name: string, line: string): Promise<this> {
+    await this.written(name, line);
+    this.requestStop();
     return this;
   }
 
   async end(): Promise<Ended> {
-    const ended = await Promise.race([this.#ended, pause(bound + allowance)]);
+    const ended = await Promise.race([this.#ended, pause(this.#bound + allowance)]);
     if (ended === undefined) {
       throw new Error(`the process went on past its bound: ${this.#said}`);
     }
@@ -89,16 +123,57 @@ function expectKilled(ended: Ended): void {
 }
 
 const opening = `weivel-host: the run did not end within ${bound} milliseconds, so its process is ended: `;
+/** An entry's `says`, which writes `says("what")` as a line into the file `said.txt` beside its plugin's directory. */
+const says = `
+  import { appendFileSync } from "node:fs";
+  const says = (what) => appendFileSync(new URL("../said.txt", import.meta.url), what + "\\n");
+`;
 const neverSettles = "export default { activate() {}, deactivate: () => new Promise(() => {}) };";
 
 describe("the end of the command line's process", { timeout: hostTestTimeout }, () => {
   it("comes with stop's code as soon as every plugin left", async () => {
-    const run = await new Leaving("export default { activate() {} };").ask();
+    const run = await new Leaving("export default { activate() {} };", { bound: longerBound }).ask();
 
     const { code, said } = await run.end();
 
     expect(code).toBe(runExit);
     expect(said).not.toContain("did not end within");
+  });
+
+  it("comes with stop's code for a plugin that needs longer, within a longer bound", async () => {
+    const slowly = "export default { activate() {}, deactivate: () => new Promise((resolve) => setTimeout(resolve, 2000)) };";
+    const run = await new Leaving(slowly, { bound: longerBound }).ask();
+
+    const { code, said } = await run.end();
+
+    expect(code, said).toBe(runExit);
+    expect(run.record).toContain("stop");
+  });
+
+  it("comes at the bound for an activation that never ends, and names its plugin", async () => {
+    const entry = `${says} export default { activate: () => { says("activates"); return new Promise(() => {}); } };`;
+    const run = await new Leaving(entry).askOnceWritten("said.txt", "activates");
+
+    const { code, after, said } = await run.end();
+
+    expect(code, said).toBe(failedRunExit);
+    expect(after).toBeGreaterThanOrEqual(bound);
+    expect(said).toContain(opening);
+    expect(said).toContain("manifest.json has not activated");
+    expect(run.record).not.toContain("stop");
+  });
+
+  it("comes at the bound for an action that never ends, and names it", async () => {
+    const entry = `${says} export default { activate() {}, actions: { wave: () => { says("waves"); return new Promise(() => {}); } } };`;
+    const stubHost = { mode: "action", action: { plugin: "alpha", name: "wave", arguments: null } };
+    const run = await new Leaving(entry, { stubHost }).askOnceWritten("said.txt", "waves");
+
+    const { code, after, said } = await run.end();
+
+    expect(code, said).toBe(failedRunExit);
+    expect(after).toBeGreaterThanOrEqual(bound);
+    expect(said).toMatch(/the action wave of .*manifest\.json has not ended/);
+    expect(run.record).not.toContain("stop");
   });
 
   it("comes at the bound for a plugin that never leaves after a terminate signal", async () => {
@@ -114,7 +189,7 @@ describe("the end of the command line's process", { timeout: hostTestTimeout }, 
   });
 
   it("comes at the bound for a plugin that never leaves a run its host library ended", async () => {
-    const { code, said } = await new Leaving(neverSettles, { refuse: { tick: 1 } }).end();
+    const { code, said } = await new Leaving(neverSettles, { stubHost: { refuse: { tick: 1 } } }).end();
 
     expect(code, said).toBe(failedRunExit);
     expect(said).toContain("manifest.json has not left");
@@ -155,7 +230,7 @@ describe("the end of the command line's process", { timeout: hostTestTimeout }, 
   const writesMuch = `export default { activate() { setInterval(() => {}, 1000); }, deactivate() { process.stdout.write("x".repeat(${longText})); } };`;
 
   it("loses nothing of what a plugin wrote to a pipe that is read only once the bound came", async () => {
-    const run = await new Leaving(writesMuch, {}, "pipe").ask();
+    const run = await new Leaving(writesMuch, { output: "pipe" }).ask();
     await pause(bound + 200);
     let read = 0;
     run.child.stdout?.on("data", (chunk: Buffer) => (read += chunk.length));
@@ -169,7 +244,7 @@ describe("the end of the command line's process", { timeout: hostTestTimeout }, 
   });
 
   it("comes all the same when nobody reads what a plugin wrote", async () => {
-    const run = await new Leaving(writesMuch, {}, "pipe").ask();
+    const run = await new Leaving(writesMuch, { output: "pipe" }).ask();
 
     const ended = await run.end();
 

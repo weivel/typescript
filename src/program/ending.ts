@@ -5,8 +5,8 @@ import { failedRunExit } from "./model.js";
 export interface RunProgress {
   /** The run left its plan and ends, by a stop request or by itself. */
   leaves(): void;
-  /** The run releases the plugin of `manifest`, or none any more. */
-  releases(manifest: string | undefined): void;
+  /** What the run waits on that may never end, one line such as `<manifest> has not left`, or nothing any more. */
+  waitsOn(holding: string | undefined): void;
   /** `stop` answered, or never will, and the run ends with `exit`. */
   stopped(exit: number): void;
 }
@@ -87,7 +87,9 @@ export class BoundedEnd implements RunProgress {
   readonly #milliseconds: number;
   readonly #holds = new MessageChannel();
   readonly #isTold = new Int32Array(new SharedArrayBuffer(4));
-  #held = "the run is still at its plan";
+  /** What is said while the run waits on nothing it named. */
+  #stage = "the run is still at its plan";
+  #held = this.#stage;
   #exit: number | undefined;
   #hasBegun = false;
 
@@ -113,12 +115,13 @@ export class BoundedEnd implements RunProgress {
   leaves(): void {
     this.begin();
     if (this.#exit === undefined) {
-      this.#hold("its plugins left, but the run did not end");
+      this.#stage = "its plugins left, but the run did not end";
+      this.#hold(this.#stage);
     }
   }
 
-  releases(manifest: string | undefined): void {
-    this.#hold(manifest === undefined ? "its plugins left, but the run did not end" : `${manifest} has not left`);
+  waitsOn(holding: string | undefined): void {
+    this.#hold(holding ?? this.#stage);
   }
 
   stopped(exit: number): void {

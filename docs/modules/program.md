@@ -85,11 +85,14 @@ option and the same default in every language's host program (`src/program/endin
 - The time counts once from the stop request, whatever the run was doing then, or, when none came, from the moment the
   run left its plan: a tick refused, an action finished, a failure. It goes on past `stop` until the process is gone. No
   change of the system's time moves it, and while the machine sleeps it stands still.
+- A request counts during an activation and during an action too, since one that hangs has to end as well. Whichever
+  outlasts the bound is cut off, and `started`, `finished` and `stop` are then never called. A program whose actions or
+  activations take long after a request passes a longer bound.
 - A run that ends in time is not touched: Node ends the process as soon as nothing is open any more, everything written
   and every file operation under way finished.
-- When the time is over, the program says on standard error what has not ended, the plugin being released by its
-  manifest where there is one, and the kinds of what is still open (`Timeout`, `TCPServerWrap`). It then waits until
-  what was written to `process.stdout` and `process.stderr` has gone into the pipe, and calls `process.exit` with the
+- When the time is over, the program says on standard error what has not ended, the plugin being activated or released by
+  its manifest or the action by its name where there is one, and the kinds of what is still open (`Timeout`,
+  `TCPServerWrap`). It then waits until what was written to `process.stdout` and `process.stderr` has gone into the pipe, and calls `process.exit` with the
   code `stop` answered, or with 1 when `stop` had not answered. So nothing written to the two is lost as long as somebody
   reads them. A pipe nobody reads is given a second, and then the process is killed with what it still held.
 - A plugin that holds the program's own thread, as a loop without an end does, is ended by a worker, which nothing on

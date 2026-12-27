@@ -28,6 +28,11 @@ function namesItsMethodMalformedly(plan: HostPlan): boolean {
   return service === "" || method === "" || isSet(service) !== isSet(method);
 }
 
+/** The plan's action as a line about it names it: the method of a service, or the entry's action. */
+function namedAction({ action_service: service, action_method: method, action_name: name }: HostPlan): string {
+  return isSet(service) && isSet(method) ? `${service}.${method}` : `${name}`;
+}
+
 /** Destroys the run's host, logging what goes wrong, so the run still answers its exit code. */
 async function destroyQuietly(host: Host | undefined, log: Logger): Promise<void> {
   try {
@@ -62,7 +67,7 @@ class Run {
     this.#plan = plan;
     this.#stop = stop;
     this.#log = options.log ?? consoleLogger;
-    this.#plugins = new PluginRun(host, standard, options.entryExport ?? "default", this.#log);
+    this.#plugins = new PluginRun(host, standard, options.entryExport ?? "default", this.#log, progress);
     this.#libraries = [hostLibrary];
     this.#starting = starting;
     this.#wireAddonPath = options.wireAddonPath;
@@ -84,7 +89,7 @@ class Run {
     this.#progress.leaves();
     await this.#endExports();
     try {
-      await this.#plugins.releaseEvery((manifest) => this.#progress.releases(manifest));
+      await this.#plugins.releaseEvery();
     } catch (error) {
       this.#log.error(`Releasing the plugins failed: ${messageOf(error)}`, error);
     }
@@ -199,11 +204,13 @@ class Run {
     if (typeof action === "string") {
       return { failure: action };
     }
+    this.#progress.waitsOn(`the action ${namedAction(this.#plan)} of ${plugin} has not ended`);
     try {
       return { result: await action(this.#plan.action_arguments) };
     } catch (error) {
       return { failure: messageOf(error) };
     } finally {
+      this.#progress.waitsOn(undefined);
       events.deliver();
     }
   }
@@ -288,7 +295,7 @@ export function startHost(options: RunHostOptions): Promise<RunningHost> {
   return startWatchedHost(options, nobodyWatches);
 }
 
-const nobodyWatches: RunProgress = { leaves: () => {}, releases: () => {}, stopped: () => {} };
+const nobodyWatches: RunProgress = { leaves: () => {}, waitsOn: () => {}, stopped: () => {} };
 
 async function startWatchedHost(options: RunHostOptions, progress: RunProgress): Promise<RunningHost> {
   const stopRequest = new AbortController();

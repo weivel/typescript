@@ -7,6 +7,7 @@ import type { ActivationOutcome, Host, LoadedLibrary, Plugin, PluginAction } fro
 import { entryOnDisk, HostPluginState, type Standard } from "../standard/index.js";
 import { alive } from "./alive.js";
 import { offersOf, refusedForItsContracts } from "./compatibility.js";
+import type { RunProgress } from "./ending.js";
 import type { PluginEvents, RunEvents } from "./events.js";
 import { isSet, type HostOutcome, type PlannedPlugin } from "./model.js";
 import { textForC } from "./provider.js";
@@ -54,16 +55,18 @@ export class PluginRun {
   readonly #standard: Standard;
   readonly #entryExport: string;
   readonly #log: Logger;
+  readonly #progress: RunProgress;
   readonly #scopes: PluginScopes;
   readonly #registered: RunPlugin[] = [];
   /** What every plugin is offered: the language's own contract, the events' and each loaded library's services. */
   #offered: readonly Contract[] = [];
 
-  constructor(host: Host, standard: Standard, entryExport: string, log: Logger) {
+  constructor(host: Host, standard: Standard, entryExport: string, log: Logger, progress: RunProgress) {
     this.#host = host;
     this.#standard = standard;
     this.#entryExport = entryExport;
     this.#log = log;
+    this.#progress = progress;
     this.#scopes = new PluginScopes(host, standard.serviceIds, log);
   }
 
@@ -90,9 +93,19 @@ export class PluginRun {
     for (const [place, planned] of plan.entries()) {
       const others = read.flatMap(({ manifest }, other) => (other === place || manifest === undefined ? [] : [manifest]));
       const providedElsewhere = new Set(others.flatMap(({ services }) => services?.provides?.map(({ id }) => id) ?? []));
-      admitted.push(await this.#admit(planned, read[place]!, providedElsewhere));
+      admitted.push(await this.#whileActivating(planned, () => this.#admit(planned, read[place]!, providedElsewhere)));
     }
     return admitted;
+  }
+
+  /** Runs `step` of the plugin's activation, told as what the run waits on. */
+  async #whileActivating<Answer>({ manifest }: PlannedPlugin, step: () => Promise<Answer>): Promise<Answer> {
+    this.#progress.waitsOn(`${manifest} has not activated`);
+    try {
+      return await step();
+    } finally {
+      this.#progress.waitsOn(undefined);
+    }
   }
 
   async #admit(planned: PlannedPlugin, read: ReadManifest, providedElsewhere: ReadonlySet<string>): Promise<RunPlugin | HostOutcome> {
@@ -110,7 +123,11 @@ export class PluginRun {
   }
 
   /** Activates one admitted plugin, offering it its events from `events`, and answers what became of it. */
-  async activate(plugin: RunPlugin, events: RunEvents): Promise<HostOutcome> {
+  activate(plugin: RunPlugin, events: RunEvents): Promise<HostOutcome> {
+    return this.#whileActivating(plugin.planned, () => this.#activateAdmitted(plugin, events));
+  }
+
+  async #activateAdmitted(plugin: RunPlugin, events: RunEvents): Promise<HostOutcome> {
     const refused = this.#refusedContracts(plugin) ?? this.#openEvents(plugin, events);
     if (refused !== undefined) {
       this.#releaseScope(plugin);
@@ -297,9 +314,9 @@ export class PluginRun {
    * Releases every plugin registered, the last first, then its scope, and then forgets its events, each whatever
    * became of the one before.
    */
-  async releaseEvery(releases: (manifest: string | undefined) => void): Promise<void> {
+  async releaseEvery(): Promise<void> {
     for (const plugin of [...this.#registered].reverse()) {
-      releases(plugin.planned.manifest);
+      this.#progress.waitsOn(`${plugin.planned.manifest} has not left`);
       await this.#host.release(plugin.handle).catch((error: unknown) => this.#log.error(`${plugin.planned.manifest} could not be released.`, error));
       this.#releaseScope(plugin);
       try {
@@ -308,6 +325,6 @@ export class PluginRun {
         this.#log.error(`The events of ${plugin.planned.manifest} could not be forgotten.`, error);
       }
     }
-    releases(undefined);
+    this.#progress.waitsOn(undefined);
   }
 }
