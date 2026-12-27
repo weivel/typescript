@@ -102,6 +102,11 @@ class Leaving {
     this.#program.requestStop();
   }
 
+  /** Asks once more; what came after is still counted from the first request. */
+  askAgain(): void {
+    this.#program.requestStop();
+  }
+
   /** Asks the run to end once it ticked. */
   async ask(): Promise<this> {
     return this.askOnceWritten("record.txt", "tick 1 first");
@@ -291,6 +296,31 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
 
     expect(code, said).toBe(failedRunExit);
     expect(said).toContain(`${opening}the run ended, but something a plugin or a library left holds the process`);
+  });
+
+  it("changes nothing for a second request while the plugins leave", async () => {
+    const run = await new Leaving(neverSettles).ask();
+    await pause(300);
+    run.askAgain();
+
+    const { code, after, said } = await run.end();
+
+    expect(code, said).toBe(failedRunExit);
+    expect(after).toBeGreaterThanOrEqual(bound);
+    expect(said).toContain("manifest.json has not left");
+  });
+
+  it("comes at once with stop's code for a second request once the run ended", async () => {
+    const run = await new Leaving("export default { activate() { setInterval(() => {}, 1000); } };", { bound: longerBound }).ask();
+    await run.written("record.txt", "stop");
+    await pause(500);
+    run.askAgain();
+
+    const { code, after, said } = await run.end();
+
+    expect(code, said).toBe(runExit);
+    expect(after).toBeLessThan(longerBound);
+    expect(said).toContain("weivel-host: asked to end after its run, so its process is ended: the run ended, but something");
   });
 
   const writesMuch = `export default { activate() { setInterval(() => {}, 1000); }, deactivate() { process.stdout.write("x".repeat(${longText})); } };`;

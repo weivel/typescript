@@ -25,8 +25,11 @@ const pollMilliseconds = 20;
 /** The most the time between two looks counts, so that a sleep of the machine counts as no more. */
 const longestStepMilliseconds = 1000;
 
+/** Why the process is ended: its time is over, or a terminate signal came once its run had ended. */
+type Cause = "bound" | "asked";
+
 /** What the program's thread and the worker share, each a 32-bit integer of one shared memory. */
-const shared = { hasBegun: 0, hasStopped: 1, exit: 2, isTold: 3 } as const;
+const shared = { hasBegun: 0, hasStopped: 1, exit: 2, isTold: 3, signalsUntilStopped: 4 } as const;
 const sharedCount = Object.keys(shared).length;
 
 interface EndingWorkerData {
@@ -35,7 +38,7 @@ interface EndingWorkerData {
   readonly shared: typeof shared;
   /** Where the program's thread puts what holds the process, the last text the one that holds it now. */
   readonly holds: MessagePort;
-  readonly opening: string;
+  readonly openings: Record<Cause, string>;
   readonly bound: number;
   readonly failedRunExit: number;
   readonly lastWordsMilliseconds: number;
@@ -45,8 +48,8 @@ interface EndingWorkerData {
 }
 
 /**
- * Counts the bound from the first terminate signal or the run's own leaving, tells the program's thread that it is over,
- * and ends the process when that thread did not.
+ * Counts the bound from the first terminate signal or the run's own leaving, cut short by a signal that comes once the
+ * run has ended, tells the program's thread that it is over, and ends the process when that thread did not.
  *
  * @implNote A worker is held by nothing the program's thread does, and reads the signals the addon counts, since Node
  * hears them on that thread alone. It ends the process through the addon: `process.exit` of a worker ends the worker.
@@ -54,10 +57,12 @@ interface EndingWorkerData {
  */
 const endingWorkerSource = `
   const { parentPort, receiveMessageOnPort, workerData } = require("node:worker_threads");
-  const { addonPath, memory, shared, holds, opening, bound, failedRunExit, lastWordsMilliseconds, ownWordsMilliseconds, pollMilliseconds, longestStepMilliseconds } = workerData;
+  const { addonPath, memory, shared, holds, openings, bound, failedRunExit, lastWordsMilliseconds, ownWordsMilliseconds, pollMilliseconds, longestStepMilliseconds } = workerData;
   const addon = require(addonPath);
   const never = new Int32Array(new SharedArrayBuffer(4));
   const pause = (milliseconds) => Atomics.wait(never, 0, 0, milliseconds);
+  const isAskedAfterTheRun = () =>
+    Atomics.load(memory, shared.hasStopped) === 1 && Atomics.load(memory, shared.signalsUntilStopped) !== addon.terminateSignals();
   const waitAwake = (milliseconds, isDone = () => false) => {
     let left = milliseconds;
     let read = performance.now();
@@ -79,11 +84,12 @@ const endingWorkerSource = `
   while (Atomics.load(memory, shared.hasBegun) === 0 && addon.terminateSignals() === 0) {
     pause(pollMilliseconds);
   }
-  waitAwake(bound);
-  parentPort.postMessage("over");
+  waitAwake(bound, isAskedAfterTheRun);
+  const cause = isAskedAfterTheRun() ? "asked" : "bound";
+  parentPort.postMessage(cause);
   waitAwake(ownWordsMilliseconds);
   if (Atomics.compareExchange(memory, shared.isTold, 0, 1) === 0) {
-    addon.say(opening + lastHeld() + "\\n");
+    addon.say(openings[cause] + lastHeld() + "\\n");
   }
   waitAwake(lastWordsMilliseconds - ownWordsMilliseconds, () => addon.hasSaid());
   addon.endProcess(Atomics.load(memory, shared.hasStopped) === 1 ? Atomics.load(memory, shared.exit) : failedRunExit);
@@ -107,7 +113,7 @@ function stillOpen(): string {
 
 /**
  * The bounded end of the command line's process: once its run was asked to end or left its plan, the process ends
- * within `milliseconds`, whatever a plugin holds or left open.
+ * within `milliseconds`, whatever a plugin holds or left open, and at once when it is asked again after its run.
  *
  * Without the addon, or where Node starts no worker, only the program's own thread ends it, so a plugin that holds that
  * thread is not ended.
@@ -136,6 +142,14 @@ export class BoundedEnd implements RunProgress {
     if (this.#addon !== undefined) {
       this.#hearTheSignals(this.#addon);
       this.#startTheWorker(addonPath);
+    }
+  }
+
+  /** A terminate signal came: the time starts, or, once the run has ended, is over. */
+  request(): void {
+    this.begin();
+    if (!this.#hasWorker && this.#exit !== undefined) {
+      void this.#endTheProcess("asked");
     }
   }
 
@@ -168,11 +182,15 @@ export class BoundedEnd implements RunProgress {
     this.#exit = exit;
     this.#hold("the run ended, but something a plugin or a library left holds the process");
     Atomics.store(this.#memory, shared.exit, exit);
+    Atomics.store(this.#memory, shared.signalsUntilStopped, this.#addon?.terminateSignals() ?? 0);
     Atomics.store(this.#memory, shared.hasStopped, 1);
   }
 
-  get #opening(): string {
-    return `weivel-host: the run did not end within ${this.#milliseconds} milliseconds, so its process is ended: `;
+  get #openings(): Record<Cause, string> {
+    return {
+      bound: `weivel-host: the run did not end within ${this.#milliseconds} milliseconds, so its process is ended: `,
+      asked: "weivel-host: asked to end after its run, so its process is ended: ",
+    };
   }
 
   /** Keeps what holds the process, for this thread and for the worker, which reads it once this thread cannot. */
@@ -194,7 +212,7 @@ export class BoundedEnd implements RunProgress {
       memory: this.#memory,
       shared,
       holds,
-      opening: this.#opening,
+      openings: this.#openings,
       bound: this.#milliseconds,
       failedRunExit,
       lastWordsMilliseconds,
@@ -204,7 +222,7 @@ export class BoundedEnd implements RunProgress {
     };
     try {
       new Worker(endingWorkerSource, { eval: true, execArgv: [], workerData, transferList: [holds] })
-        .on("message", () => void this.#endTheProcess())
+        .on("message", (cause: Cause) => void this.#endTheProcess(cause))
         .on("error", (error) => this.#loseTheWorker(error))
         .unref();
       this.#hasWorker = true;
@@ -222,16 +240,16 @@ export class BoundedEnd implements RunProgress {
   }
 
   #boundWithoutAWorker(): void {
-    setTimeout(() => void this.#endTheProcess(), this.#milliseconds).unref();
+    setTimeout(() => void this.#endTheProcess("bound"), this.#milliseconds).unref();
   }
 
   /** Ends the process from this thread, unless the worker has begun to, which found this thread held. */
-  async #endTheProcess(): Promise<void> {
+  async #endTheProcess(cause: Cause): Promise<void> {
     if (Atomics.compareExchange(this.#memory, shared.isTold, 0, 1) !== 0) {
       return;
     }
     const open = stillOpen();
-    process.stderr.write(`${this.#opening}${this.#held}${open === "" ? "" : ` (open: ${open})`}\n`);
+    process.stderr.write(`${this.#openings[cause]}${this.#held}${open === "" ? "" : ` (open: ${open})`}\n`);
     await Promise.all([writtenOut(process.stdout), writtenOut(process.stderr)]);
     process.exit(this.#exit ?? failedRunExit);
   }

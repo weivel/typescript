@@ -51,7 +51,8 @@ function readCommandLine(words: readonly string[]): CommandLine | string {
  *
  * The process ends within `--end-within` milliseconds of a stop request, or of the run's own end when none came,
  * `endWithinMilliseconds` by default: what still holds it up then is named on standard error and the process ended.
- * That goes on after this answered, so only a program that then ends calls it.
+ * A terminate signal that comes once the run has ended does that at once. Both go on after this answered, so only a
+ * program that then ends calls it.
  *
  * @implNote A serve run waiting for a stop request with no tick due holds nothing Node counts as work, a signal
  * listener included, so Node would end the process there; an idle interval keeps it alive until the run ends.
@@ -65,7 +66,7 @@ export async function main(commandLine: readonly string[] = process.argv.slice(2
   const { hostLibraryPath, programArguments } = read;
   const stopRequest = new AbortController();
   const requestStop = (): void => {
-    end.begin();
+    end.request();
     stopRequest.abort();
   };
   const signals = terminateSignals();
@@ -76,6 +77,5 @@ export async function main(commandLine: readonly string[] = process.argv.slice(2
     return await runWatchedHost({ ...options, hostLibraryPath, arguments: programArguments, signal: stopRequest.signal }, end);
   } finally {
     clearInterval(keepAlive);
-    signals.forEach((signal) => process.off(signal, requestStop));
   }
 }

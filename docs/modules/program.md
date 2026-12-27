@@ -102,6 +102,8 @@ option and the same default in every language's host program (`src/program/endin
   where nobody reads: a process that ends at its bound with a failing code and without a line was ended all the same.
   The worker also counts from a terminate signal sent while the thread is held already, which Node would not hear: the
   addon hooks the signals beside Node (`addon/process_end.h`).
+- A terminate signal that arrives once the run ended, while something a plugin or a library left still holds the
+  process, ends it at once in the same way. A further one that arrives before the run ended changes nothing.
 - Whoever writes a plugin has that long from the stop request, together with every other plugin of the run, to leave.
   What must not be lost is saved in `deactivate` first, before anything that can wait, and awaited there: a file or a
   request still under way at the bound is cut off. Close every timer, socket and watcher in `deactivate`: one left open
