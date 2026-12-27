@@ -11,7 +11,7 @@ interface BuiltTarget {
 }
 
 interface NativeLibrary {
-  /** The CMake project: a path under `siblings/`, or this repository's own `addon`. */
+  /** The CMake project: a path under `siblings/`, or one of this repository's own. */
   sibling: string;
   own?: boolean;
   /** The build directory's name under `build/`, kept short since MSBuild's paths below it are long. */
@@ -92,6 +92,17 @@ const nativeLibraries: NativeLibrary[] = [
       `-DWEIVEL_STANDARD_SOURCE_DIR=${join(siblingsDirectory, "standard")}`,
       `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
       `-DLIBFFI_SOURCE_DIR=${join(siblingsDirectory, "libffi")}`,
+    ],
+    companions: [],
+  },
+  {
+    sibling: join("test", "library"),
+    own: true,
+    buildName: "reels",
+    targets: [{ target: "weivel_test_reels", fileName: sharedLibraryFileName("weivel_test_reels"), destination: testLibraryDirectory }],
+    configureDefinitions: [
+      `-DWEIVEL_STANDARD_SOURCE_DIR=${join(siblingsDirectory, "standard")}`,
+      `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
     ],
     companions: [],
   },

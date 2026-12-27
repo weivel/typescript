@@ -512,7 +512,13 @@ export class OperationCall {
       if (status === Status.Ok) {
         const answer = this.#readAnswers(writer, blocks, carried);
         if (carried.handles.length === 0) {
-          keptIn.forEach((definition) => target.structs.holdings.keep(definition.hold()));
+          keptIn.forEach((definition) => {
+            const letGo = definition.hold();
+            target.structs.holdings.keep((freed) => {
+              letGo();
+              freed();
+            });
+          });
         }
         kept = carried.keepsAnswer;
         const answered = kept ? this.#keep(answer as object, carried, blocks, target) : answer;
@@ -545,10 +551,10 @@ export class OperationCall {
   /**
    * Gives an answer that carries a definition its own `release()`, kept among the holdings of what it was got through
    * so their release releases it too: releasing ends every definition it carried, and once each has no call running
-   * and has released what was got through it, frees the answer through the release its description names.
+   * and what was got through it is freed, frees the answer through the release its description names.
    */
   #keep(answer: object, carried: Carried, blocks: CallBlocks, target: OperationTarget): object {
-    const held = target.structs.holdings.keep(() => {
+    const held = target.structs.holdings.keep((freed) => {
       carried.released = true;
       let ending = carried.definitions.length;
       const releaseAnswer = (): void => {
@@ -556,6 +562,7 @@ export class OperationCall {
           this.#releaseAnswers(blocks, target);
         }
         blocks.answers.forEach((block) => block.free());
+        freed();
       };
       if (ending === 0) {
         releaseAnswer();

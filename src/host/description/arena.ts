@@ -3,9 +3,13 @@ import { EmbeddedNulError } from "../../core/text.js";
 
 const encoder = new TextEncoder();
 
-/** Native memory one call writes its inputs and empty answers into, every block freed together once the call is done. */
+/**
+ * What one call holds until it has returned: the native memory it writes its inputs and empty answers into, and the
+ * handles it was handed.
+ */
 export class CallArena {
   readonly #blocks: object[] = [];
+  readonly #lettingGo: (() => void)[] = [];
 
   /** `byteSize` zeroed bytes, never fewer than one so every block is a real address. */
   allocate(byteSize: number): object {
@@ -37,9 +41,16 @@ export class CallArena {
     return block;
   }
 
+  /** Has `letGo` run once the call is done. */
+  onFree(letGo: () => void): void {
+    this.#lettingGo.push(letGo);
+  }
+
+  /** Frees every block, then lets go of what the call was handed. */
   free(): void {
     for (const block of this.#blocks.splice(0)) {
       koffi.free(block);
     }
+    this.#lettingGo.splice(0).forEach((letGo) => letGo());
   }
 }

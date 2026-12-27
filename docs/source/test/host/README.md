@@ -13,6 +13,7 @@ Tests of the `host` module against the real core, the standard and their test li
 - [description-described-definition.test.ts](../../../../test/host/description-described-definition.test.ts) - a definition described by the description beside it
 - [description-enums.test.ts](../../../../test/host/description-enums.test.ts) - the enums a bound definition and a published contract answer, by the names their headers spell
 - [description-handed-in.test.ts](../../../../test/host/description-handed-in.test.ts) - a definition handed in as an input: called back, answered, and freed with its handle or its refusal
+- [description-held-handles.test.ts](../../../../test/host/description-held-handles.test.ts) - a handle released or unloaded while a blocking call that was handed it runs or waits for a worker
 - [description-limits.test.ts](../../../../test/host/description-limits.test.ts) - the depth limit, reached on any stack
 - [description-pool.test.ts](../../../../test/host/description-pool.test.ts) - a blocking operation on the standard's pool, answering while libuv's pool is busy, its close, and what is freed and built once
 - [description-unload.test.ts](../../../../test/host/description-unload.test.ts) - unloading a library while a blocking call runs in it

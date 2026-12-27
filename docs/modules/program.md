@@ -98,7 +98,8 @@ option and the same default in every language's host program (`src/program/endin
   other programs made into this one, or the closing of the calls between programs. Where the program's own thread is
   free it adds the kinds of what is still open (`Timeout`, `TCPServerWrap`), which Node tells and Bun does not. The
   process then ends where it stands, with the code `stop` answered, or with 1 when `stop` had not answered: no exit
-  handler runs and no library is unloaded, since either may hang.
+  handler runs and no library is unloaded, since either may hang. What a blocking call still running holds, its handles
+  and its library, is never freed under it.
 - What was written to `process.stdout` and `process.stderr` goes out first as long as somebody reads it, for at most a
   second. A pipe nobody reads keeps the rest, and so does a program whose own thread is held. The line itself is lost
   only where nobody reads or where the machine gives no thread of the process a turn in that second. In Bun the two
