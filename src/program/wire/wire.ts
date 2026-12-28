@@ -4,7 +4,7 @@ import { resolvedAnswer } from "../../host/description/absent.js";
 import { DescribedKind, DescribedReturn } from "../../host/description/layout.js";
 import { bracketSynchronousCalls } from "../../host/description/operations.js";
 import { DescribedCallError, none, OperationNotOfferedError, unreadableAnswer } from "../../host/description/outcome.js";
-import type { Description } from "../../host/description/reader.js";
+import type { DescribedParameter, Description } from "../../host/description/reader.js";
 import type { Standard } from "../../standard/index.js";
 import type { WireAddon, WireAddonModule } from "./addon.js";
 import { EngineOutcome, LogLevel, RecordKind, RecordReader } from "./records.js";
@@ -55,6 +55,21 @@ interface PendingCall {
   reject(error: unknown): void;
 }
 
+/** A call served and not answered yet, with what an answer of it is staged with. */
+interface ServedCall {
+  readonly description: Description;
+  readonly operation: number;
+}
+
+/** A release no method running at the close may be overtaken by: the object, and what releases it. */
+interface HeldRelease {
+  readonly object: object;
+  release(): void;
+}
+
+/** What a served call is settled with whose method was never begun, since the wire closed first. */
+const unbegun = Symbol("unbegun");
+
 interface RecordBatch {
   at: number;
   readonly length: number;
@@ -63,8 +78,13 @@ interface RecordBatch {
 /** What gives a provider back what it handed out; the rest tells a listener of a wire it closed itself. */
 const actedOnWhileClosing: ReadonlySet<number> = new Set([RecordKind.Serve, RecordKind.Release, RecordKind.LetGo, RecordKind.ProviderIdle]);
 
+interface ServedCapability {
+  readonly description: Description;
+  readonly implementation: Record<string, unknown>;
+}
+
 interface ServedProvider {
-  readonly capabilities: readonly { readonly description: Description; readonly implementation: Record<string, unknown> }[];
+  readonly capabilities: readonly ServedCapability[];
   idle?: () => void;
   readonly idled: Promise<void>;
 }
@@ -100,6 +120,13 @@ function answerValues(description: Description, operation: number, answered: unk
     return { [names[0]!]: answered };
   }
   return (answered ?? {}) as Record<string, unknown>;
+}
+
+/** The answers of an operation that are handles, each with the operation that releases it. */
+function handleAnswers(description: Description, operation: number): readonly (DescribedParameter & { readonly release: string })[] {
+  return partParameters(description, operation, "answers").filter(
+    (parameter): parameter is DescribedParameter & { readonly release: string } => parameter.kind === DescribedKind.Handle && parameter.release !== null,
+  );
 }
 
 function offers(mask: Uint8Array, operation: number): boolean {
@@ -162,8 +189,14 @@ export class Wire {
   /** Connections whose end was told and that the pump may still list, since a pool thread tells the pump. */
   readonly #endedButListed = new Set<number>();
   readonly #staging: StagedWriter;
-  /** The calls served and not answered yet, by what an answer of each is staged with; one `close` answered is gone. */
-  readonly #serving = new Map<number, { readonly description: Description; readonly operation: number }>();
+  /** The calls served and not answered yet; one `close` answered is gone. */
+  readonly #serving = new Map<number, ServedCall>();
+  /** The objects each method was handed as handles, from its beginning until it settled, the wire's close included. */
+  readonly #running = new Map<number, ReadonlySet<object>>();
+  /** The releases that wait for a running method, which only a closed wire has: before that the engine holds them. */
+  #heldReleases: HeldRelease[] = [];
+  /** Where the objects the inputs being read name as handles are noted. */
+  #handed: Set<object> | undefined;
   /** What the records being acted on hold that was not acted on yet. */
   #batch: RecordBatch | undefined;
   #records: ArrayBuffer;
@@ -302,8 +335,14 @@ export class Wire {
   }
 
   /**
-   * Stops the pump and the pool and destroys the engine. A call still served is answered as an unknown outcome and one
-   * not begun is refused, so each connection's end finishes and its handles are released to their providers.
+   * Stops the pump and the pool and destroys the engine. A call whose method runs is answered as an unknown outcome,
+   * and one whose method was not begun is refused and never begun, so each connection's end finishes and its handles are
+   * released to their providers before this returns. A handle a running method was handed is released once every
+   * method handed it settled, and one a method answers after the close once it answered: a method that never settles
+   * keeps its handles, as when only its connection ends.
+   *
+   * @implNote The caller may hear an unknown outcome for a refused call too, since the pump sends no more than what it
+   * had begun to.
    */
   close(): void {
     if (!this.#open) {
@@ -314,7 +353,11 @@ export class Wire {
     clearInterval(this.#alive);
     this.#actOnTheBatch();
     for (const [call, { description, operation }] of this.#serving) {
-      this.#answer(call, description, operation, Status.OutcomeUnknown, undefined);
+      if (this.#running.has(call)) {
+        this.#answer(call, description, operation, Status.OutcomeUnknown, undefined);
+      } else {
+        this.#answer(call, description, operation, Status.Refused, { detail: "the program closed before the call was begun", fix: null });
+      }
     }
     this.#addon.close();
     const pending = [...this.#pending.values()];
@@ -345,7 +388,9 @@ export class Wire {
     objectOf: (kind, reference) => {
       if (kind === "handle") {
         const adopted = [...this.#adoptedByToken.values()].find((candidate) => BigInt(candidate.reference) === reference);
-        return adopted?.object ?? this.#handleOf(Number(reference));
+        const object = adopted?.object ?? this.#handleOf(Number(reference));
+        this.#handed?.add(object);
+        return object;
       }
       throw new StagedFormError("", `a ${kind} does not cross into JavaScript yet`);
     },
@@ -426,6 +471,9 @@ export class Wire {
   }
 
   #call(target: number, description: Description, operation: number, inputs: Readonly<Record<string, unknown>>, connection: number): Promise<unknown> {
+    if (!this.#open) {
+      return Promise.reject(new DescribedCallError(description.operations[operation]!.name, Status.Refused, uncalledReason(EngineOutcome.Ended), null));
+    }
     let staged: number;
     try {
       staged = this.#stage(description, operation, "inputs", inputs);
@@ -586,11 +634,15 @@ export class Wire {
     }
     const name = served.description.operations[operation]?.name ?? "";
     let inputs: Record<string, unknown>;
+    const handed = new Set<object>();
+    this.#handed = handed;
     try {
       inputs = readStagedPart(served.description, operation, "inputs", new StagedReader(record.bytes, record.at, record.end), this.#references);
     } catch (error) {
       this.#answer(call, served.description, operation, Status.Malformed, { detail: (error as Error).message, fix: null });
       return;
+    } finally {
+      this.#handed = undefined;
     }
     const method = served.implementation[name];
     if (typeof method !== "function") {
@@ -598,11 +650,23 @@ export class Wire {
       return;
     }
     this.#serving.set(call, { description: served.description, operation });
+    const begins = (): unknown => {
+      if (!this.#serving.has(call)) {
+        return unbegun;
+      }
+      this.#running.set(call, handed);
+      return (method as (inputs: unknown) => unknown).call(served.implementation, inputs);
+    };
     serving
-      .run({ addon: this.#addon, call }, () => Promise.resolve().then(() => (method as (inputs: unknown) => unknown).call(served.implementation, inputs)))
+      .run({ addon: this.#addon, call }, () => Promise.resolve().then(begins))
       .then(
         (answered) => {
+          this.#running.delete(call);
+          if (answered === unbegun) {
+            return;
+          }
           if (!this.#serving.has(call)) {
+            this.#releaseLate(served, operation, answered);
             return;
           }
           if (answered === none) {
@@ -612,7 +676,9 @@ export class Wire {
           }
         },
         (error: unknown) => {
+          this.#running.delete(call);
           if (!this.#serving.has(call)) {
+            this.#releaseHeld();
             return;
           }
           const described = error instanceof DescribedCallError;
@@ -682,14 +748,50 @@ export class Wire {
     const served = this.#providers.get(token)?.capabilities[capability];
     const adopted = this.#adoptedByToken.get(released);
     const name = served?.description.operations[operation]?.name;
-    const release = name === undefined ? undefined : served?.implementation[name];
-    if (adopted !== undefined && typeof release === "function") {
-      try {
-        (release as (handle: object) => void).call(served!.implementation, adopted.object);
-      } catch (error) {
-        this.#listener.log?.("warning", `${name} threw: ${(error as Error).message}`);
+    if (served === undefined || adopted === undefined || name === undefined) {
+      return;
+    }
+    const { object } = adopted;
+    if (this.#open) {
+      this.#runRelease(served, name, object);
+    } else {
+      this.#heldReleases.push({ object, release: () => this.#runRelease(served, name, object) });
+      this.#releaseHeld();
+    }
+  }
+
+  #runRelease(served: ServedCapability, name: string, object: object): void {
+    const release = served.implementation[name];
+    if (typeof release !== "function") {
+      return;
+    }
+    try {
+      (release as (handle: object) => void).call(served.implementation, object);
+    } catch (error) {
+      this.#listener.log?.("warning", `${name} threw: ${(error as Error).message}`);
+    }
+  }
+
+  /** Runs each held release no running method was handed the object of. */
+  #releaseHeld(): void {
+    const running = [...this.#running.values()];
+    const due = this.#heldReleases.filter(({ object }) => !running.some((handed) => handed.has(object)));
+    this.#heldReleases = this.#heldReleases.filter((held) => !due.includes(held));
+    for (const held of due) {
+      held.release();
+    }
+  }
+
+  /** Releases the handles of an answer that came once the wire had closed, which nobody was given. */
+  #releaseLate(served: ServedCapability, operation: number, answered: unknown): void {
+    const values = answered === none ? {} : answerValues(served.description, operation, answered);
+    for (const { name, release } of handleAnswers(served.description, operation)) {
+      const object = values[name];
+      if (typeof object === "object" && object !== null && this.#handleReference(object) === undefined) {
+        this.#heldReleases.push({ object, release: () => this.#runRelease(served, release, object) });
       }
     }
+    this.#releaseHeld();
   }
 
   #letGo(token: number, reference: number, generation: number): void {

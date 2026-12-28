@@ -174,9 +174,11 @@ A process may start and end one host after another, as an application's plugin e
 callback and buffers with its engine, so nothing of the run stays reachable through it, and the pool of the `@blocking`
 operations is closed as the run ends: it refuses every later call, answers the ones still running, and then ends its
 threads. What stays until the environment's teardown is some hundred bytes of state per wire and per pool, since their
-functions may still be called. A wire closed while it still serves calls answers each as an unknown outcome and refuses
-what it had not begun, and hands its providers every release left before its engine goes, so each hears of every handle
-it handed out.
+functions may still be called. A wire closed while it still serves calls answers one whose method runs as an unknown
+outcome, and refuses one whose method was not begun, which then never begins. Its providers hear every release left
+before `close` returns, but for a handle a running method was handed, which is released once every method handed it
+settled, and one a method answers after the close, which is released as it answers. A method that never settles keeps
+its handles, as when only its connection ends.
 
 A wire still open when its environment tears down (a worker terminated, or the process ending) stops waking the loop
 at once, and its connections are ended and its threads joined and freed on a thread of its own, so a provider or a

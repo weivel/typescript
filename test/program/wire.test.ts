@@ -73,6 +73,24 @@ function addonTellingEndsLate(): { addon: WireAddonModule; tells: () => void } {
   return { addon: Object.create(real, { open: { value: open } }) as WireAddonModule, tells: () => untold.splice(0).forEach((tell) => tell()) };
 }
 
+/** The addon noting the status each call it serves is answered with, in order. */
+function addonNotingAnswers(): { addon: WireAddonModule; statuses: number[] } {
+  const real = loadWireAddon(defaultWireAddonPath());
+  const statuses: number[] = [];
+  const open: WireAddonModule["open"] = (...given) => {
+    const opened = real.open(...given);
+    const answer = opened.answer;
+    return Object.assign(opened, { answer: (call: number, status: number, staged: number) => (statuses.push(status), answer(call, status, staged)) });
+  };
+  return { addon: Object.create(real, { open: { value: open } }) as WireAddonModule, statuses };
+}
+
+/** Holds the event loop until everything the wire was sent has arrived, so one drain hands it over at once. */
+function holdTheLoop(milliseconds: number): void {
+  const until = performance.now() + milliseconds;
+  while (performance.now() < until) {}
+}
+
 /** The addon handing over the text `answered` with a length past the end of its record. */
 function addonMisreading(answered: string): WireAddonModule {
   const real = loadWireAddon(defaultWireAddonPath());
@@ -89,8 +107,8 @@ function addonMisreading(answered: string): WireAddonModule {
 }
 
 /** An exporting wire serving `provider` and an importing wire connected to it, resolving the importer's mirror. */
-function pair(provider: object, importerListener: WireListener = {}, contract: Contract = probeContract, exporterListener: WireListener = {}, importerAddon?: WireAddonModule) {
-  const exporter = wire(exporterListener, contract);
+function pair(provider: object, importerListener: WireListener = {}, contract: Contract = probeContract, exporterListener: WireListener = {}, importerAddon?: WireAddonModule, exporterAddon?: WireAddonModule) {
+  const exporter = wire(exporterListener, contract, undefined, exporterAddon);
   const at = endpoint();
   const secret = randomBytes(32);
   const exportId = exporter.listen([contract.capability], at, secret) as number;
@@ -175,45 +193,76 @@ describe("the wire between two JavaScript programs", () => {
     await expect(waiting).rejects.toMatchObject({ status: Status.OutcomeUnknown });
   });
 
-  it("answers every call it still serves when it closes, so its provider hears each handle released once", async () => {
+  it("releases every handle as it closes, one a running method was handed only once that settled", async () => {
     const released: unknown[] = [];
     const held = { walk: "under a call" };
     const idle = { walk: "under none" };
     const cursors = [held, idle];
-    let steps = 0;
-    let answerLate = (_: number): void => {};
+    const settles: ((moved: number) => void)[] = [];
     const { exporter, probe: mirror } = pair({
       open: () => cursors.shift(),
-      step: () => (steps++, new Promise<number>((resolve) => (answerLate = resolve))),
+      step: () => new Promise<number>((resolve) => settles.push(resolve)),
       release_cursor: (handle: unknown) => released.push(handle),
     });
     const probe = await mirror;
     const cursor = (await probe.open!({ label: "held" })) as { release(): void };
     await probe.open!({ label: "idle" });
-    const stepping = probe.step!({ cursor, points: [] });
-    await vi.waitFor(() => expect(steps).toBe(1));
-    cursor.release();
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(released).toEqual([]);
+    const stepping = [1, 2].map(() => probe.step!({ cursor, points: [] }));
+    await vi.waitFor(() => expect(settles).toHaveLength(2));
     exporter.close();
-    expect(new Set(released)).toEqual(new Set([held, idle]));
-    expect(released).toHaveLength(2);
-    answerLate(1);
-    await expect(stepping).rejects.toMatchObject({ status: Status.OutcomeUnknown });
+    expect(released).toEqual([idle]);
+    settles[0]!(1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(released).toEqual([idle]);
+    settles[1]!(1);
+    await vi.waitFor(() => expect(released).toEqual([idle, held]));
+    for (const outcome of await Promise.allSettled(stepping)) {
+      expect(outcome).toMatchObject({ reason: { status: Status.OutcomeUnknown } });
+    }
   });
 
-  it("refuses the calls it had not begun to serve when it closes, and serves none after", async () => {
-    let served = 0;
-    let exporter: Wire | undefined;
-    const made = pair({ scalars: () => (served++, exporter!.close(), scalars()) });
-    exporter = made.exporter;
+  it("releases the handle a method answers once the wire closed under it", async () => {
+    const released: unknown[] = [];
+    const late = { walk: "late" };
+    let answers: ((cursor: object) => void) | undefined;
+    const { exporter, probe: mirror } = pair({
+      open: () => new Promise<object>((resolve) => (answers = resolve)),
+      release_cursor: (handle: unknown) => released.push(handle),
+    });
+    const opening = (await mirror).open!({ label: "late" });
+    await vi.waitFor(() => expect(answers).toBeDefined());
+    exporter.close();
+    answers!(late);
+    await expect(opening).rejects.toMatchObject({ status: Status.OutcomeUnknown });
+    await vi.waitFor(() => expect(released).toEqual([late]));
+  });
+
+  it("begins no method once a method closed the wire, and refuses the calls it had not begun", async () => {
+    const seen: string[] = [];
+    const { addon, statuses } = addonNotingAnswers();
+    const made = pair({
+      open: () => ({}),
+      scalars: () => (made.exporter.close(), seen.push("closed"), scalars()),
+      step: () => (seen.push("step"), 1),
+      release_cursor: () => seen.push("released"),
+    }, {}, probeContract, {}, undefined, addon);
     const probe = await made.probe;
-    const calls = Array.from({ length: 20 }, () => probe.scalars!({ flags: 1 }));
+    const cursor = await probe.open!({ label: "held" });
+    statuses.length = 0;
+    const calls = [probe.scalars!({ flags: 1 }), ...Array.from({ length: 4 }, () => probe.step!({ cursor, points: [] }))];
+    holdTheLoop(100);
     const outcomes = await Promise.allSettled(calls);
     expect(outcomes.every((outcome) => outcome.status === "rejected")).toBe(true);
-    const atClose = served;
     await new Promise((resolve) => setTimeout(resolve, 50));
-    expect(served).toBe(atClose);
+    expect(seen).toEqual(["released", "closed"]);
+    expect(statuses).toEqual([Status.OutcomeUnknown, ...Array.from({ length: 4 }, () => Status.Refused)]);
+  });
+
+  it("rejects a call made through a mirror once its own wire closed, rather than throwing", async () => {
+    const { importer, probe: mirror } = pair({ scalars });
+    const probe = await mirror;
+    importer.close();
+    await expect(Promise.resolve(probe.scalars!({ flags: 1 }))).rejects.toMatchObject({ operation: "scalars", status: Status.Refused });
   });
 
   it("refuses a u32 out of range or not whole before anything crosses", async () => {
