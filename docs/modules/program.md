@@ -170,11 +170,13 @@ libraries whose contracts it took are still loaded. What does not cross yet: a d
 (a listener handed across, a definition answered). The program also hands its host the standard's pool, so a
 `@blocking` C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
 
-A process may start and end one host after another, as an application's plugin entry does. A wire closed lets go of
-its callback and buffers with its engine, so nothing of the run stays reachable through it, and the pool of the
-`@blocking` operations is closed as the run ends: it refuses every later call, answers the ones still running, and
-then ends its threads. What stays until the environment's teardown is some hundred bytes of state per wire and per
-pool, since their functions may still be called.
+A process may start and end one host after another, as an application's plugin entry does. A wire closed lets go of its
+callback and buffers with its engine, so nothing of the run stays reachable through it, and the pool of the `@blocking`
+operations is closed as the run ends: it refuses every later call, answers the ones still running, and then ends its
+threads. What stays until the environment's teardown is some hundred bytes of state per wire and per pool, since their
+functions may still be called. A wire closed while it still serves calls answers each as an unknown outcome and refuses
+what it had not begun, and hands its providers every release left before its engine goes, so each hears of every handle
+it handed out.
 
 A wire still open when its environment tears down (a worker terminated, or the process ending) stops waking the loop
 at once, and its connections are ended and its threads joined and freed on a thread of its own, so a provider or a

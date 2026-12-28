@@ -175,6 +175,47 @@ describe("the wire between two JavaScript programs", () => {
     await expect(waiting).rejects.toMatchObject({ status: Status.OutcomeUnknown });
   });
 
+  it("answers every call it still serves when it closes, so its provider hears each handle released once", async () => {
+    const released: unknown[] = [];
+    const held = { walk: "under a call" };
+    const idle = { walk: "under none" };
+    const cursors = [held, idle];
+    let steps = 0;
+    let answerLate = (_: number): void => {};
+    const { exporter, probe: mirror } = pair({
+      open: () => cursors.shift(),
+      step: () => (steps++, new Promise<number>((resolve) => (answerLate = resolve))),
+      release_cursor: (handle: unknown) => released.push(handle),
+    });
+    const probe = await mirror;
+    const cursor = (await probe.open!({ label: "held" })) as { release(): void };
+    await probe.open!({ label: "idle" });
+    const stepping = probe.step!({ cursor, points: [] });
+    await vi.waitFor(() => expect(steps).toBe(1));
+    cursor.release();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(released).toEqual([]);
+    exporter.close();
+    expect(new Set(released)).toEqual(new Set([held, idle]));
+    expect(released).toHaveLength(2);
+    answerLate(1);
+    await expect(stepping).rejects.toMatchObject({ status: Status.OutcomeUnknown });
+  });
+
+  it("refuses the calls it had not begun to serve when it closes, and serves none after", async () => {
+    let served = 0;
+    let exporter: Wire | undefined;
+    const made = pair({ scalars: () => (served++, exporter!.close(), scalars()) });
+    exporter = made.exporter;
+    const probe = await made.probe;
+    const calls = Array.from({ length: 20 }, () => probe.scalars!({ flags: 1 }));
+    const outcomes = await Promise.allSettled(calls);
+    expect(outcomes.every((outcome) => outcome.status === "rejected")).toBe(true);
+    const atClose = served;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(served).toBe(atClose);
+  });
+
   it("refuses a u32 out of range or not whole before anything crosses", async () => {
     const seen: unknown[] = [];
     const { probe: mirror } = pair({ scalars: (inputs: { flags: number }) => (seen.push(inputs.flags), scalars()) });

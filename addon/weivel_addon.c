@@ -266,6 +266,26 @@ static int hands_records(napi_env env, addon *state, double argument) {
     return napi_call_function(env, global, callback, 1, &passed, NULL) == napi_ok;
 }
 
+/** Hands JavaScript the next records, or the size they need; 0 once none was left or it threw. */
+static int hands_next(napi_env env, addon *state, uint32_t *pending) {
+    weivel_standard_wire_engine_area area = loop_area(state, 0);
+    uint32_t count = 0;
+    weivel_standard_wire_engine_outcome outcome = state->api->records(state->engine, &area, &count, pending);
+    int handed;
+    if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_SPACE) {
+        *pending = 1;
+        handed = hands_records(env, state, -(double)count);
+    } else if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE && area.out_length > 0) {
+        handed = hands_records(env, state, (double)area.out_length);
+    } else {
+        return 0;
+    }
+    if (!handed) {
+        wake(state);
+    }
+    return handed;
+}
+
 /**
  * Drains every record to JavaScript, the wake flag lowered first so a record queued meanwhile wakes the loop again.
  *
@@ -273,27 +293,16 @@ static int hands_records(napi_env env, addon *state, double argument) {
  * when the queue goes from empty to holding one, so the drain asks for another turn before the exception surfaces.
  */
 static void drains(napi_env env, addon *state) {
+    uint32_t pending = 1;
     FLAG_LOWER(state->woken);
-    while (state->engine != NULL) {
-        weivel_standard_wire_engine_area area = loop_area(state, 0);
-        uint32_t count = 0;
-        uint32_t pending = 0;
-        weivel_standard_wire_engine_outcome outcome = state->api->records(state->engine, &area, &count, &pending);
-        int handed;
-        if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_SPACE) {
-            handed = hands_records(env, state, -(double)count);
-        } else if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE && area.out_length > 0) {
-            handed = hands_records(env, state, (double)area.out_length);
-        } else {
-            return;
-        }
-        if (!handed) {
-            wake(state);
-            return;
-        }
-        if (outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE && pending == 0) {
-            return;
-        }
+    while (state->engine != NULL && pending != 0 && hands_next(env, state, &pending)) {
+    }
+}
+
+/** Drains what a stopped wire still queues, a record its handling causes included, since no wake follows any more. */
+static void drains_the_last(napi_env env, addon *state) {
+    uint32_t pending = 0;
+    while (hands_next(env, state, &pending)) {
     }
 }
 
@@ -920,9 +929,10 @@ static void destroys_closed(napi_env env, addon *state) {
 }
 
 /**
- * close(): stops the pump, runs every job the pool took, and destroys both, once every provider was withdrawn and
- * every mirror forgotten.
+ * close(): stops the pump, runs every job the pool took, hands JavaScript every record left, and destroys both.
  *
+ * @implNote The records are drained once while the pool still runs, since a SERVE refused there can end its connection,
+ * whose releases of C handles are the pool's, and once after, for what its last jobs queued.
  * @implNote Stopping the pool on the loop is safe once the pump has stopped: every connection has ended, so a pool job
  * calling a stand-in is answered refused at once and none can wait for a SERVE this loop would run.
  */
@@ -936,7 +946,9 @@ static napi_value close_wire(napi_env env, napi_callback_info info) {
         state->stopped = 1;
         state->pumping->stop(state->pump);
     }
+    drains_the_last(env, state);
     state->pooling->stop(state->pool);
+    drains_the_last(env, state);
     state->api->mark_thread(state->engine, 0);
     stops_waking(state);
     if (state->wake_function != NULL) {

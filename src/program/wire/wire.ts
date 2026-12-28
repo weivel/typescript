@@ -55,6 +55,14 @@ interface PendingCall {
   reject(error: unknown): void;
 }
 
+interface RecordBatch {
+  at: number;
+  readonly length: number;
+}
+
+/** What gives a provider back what it handed out; the rest tells a listener of a wire it closed itself. */
+const actedOnWhileClosing: ReadonlySet<number> = new Set([RecordKind.Serve, RecordKind.Release, RecordKind.LetGo, RecordKind.ProviderIdle]);
+
 interface ServedProvider {
   readonly capabilities: readonly { readonly description: Description; readonly implementation: Record<string, unknown> }[];
   idle?: () => void;
@@ -154,6 +162,10 @@ export class Wire {
   /** Connections whose end was told and that the pump may still list, since a pool thread tells the pump. */
   readonly #endedButListed = new Set<number>();
   readonly #staging: StagedWriter;
+  /** The calls served and not answered yet, by what an answer of each is staged with; one `close` answered is gone. */
+  readonly #serving = new Map<number, { readonly description: Description; readonly operation: number }>();
+  /** What the records being acted on hold that was not acted on yet. */
+  #batch: RecordBatch | undefined;
   #records: ArrayBuffer;
   #recordBytes: Uint8Array;
   #recordView: DataView;
@@ -289,7 +301,10 @@ export class Wire {
     this.#addon.forget(mirror);
   }
 
-  /** Stops the pump and the pool and destroys the engine: every provider withdrawn and every mirror forgotten first. */
+  /**
+   * Stops the pump and the pool and destroys the engine. A call still served is answered as an unknown outcome and one
+   * not begun is refused, so each connection's end finishes and its handles are released to their providers.
+   */
   close(): void {
     if (!this.#open) {
       return;
@@ -297,6 +312,10 @@ export class Wire {
     this.#open = false;
     clearTimeout(this.#deadline);
     clearInterval(this.#alive);
+    this.#actOnTheBatch();
+    for (const [call, { description, operation }] of this.#serving) {
+      this.#answer(call, description, operation, Status.OutcomeUnknown, undefined);
+    }
     this.#addon.close();
     const pending = [...this.#pending.values()];
     this.#pending.clear();
@@ -426,17 +445,31 @@ export class Wire {
       this.#growRecords(-length);
       return;
     }
-    let at = 0;
+    this.#batch = { at: 0, length };
+    this.#actOnTheBatch();
+  }
+
+  /**
+   * Acts on every record of the batch not acted on yet.
+   *
+   * @implNote A listener that closes the wire from within a batch has the rest acted on by `close`, before the buffer
+   * the batch lies in is drained into again.
+   */
+  #actOnTheBatch(): void {
+    const batch = this.#batch;
     let thrown: { error: unknown } | undefined;
-    while (at + 8 <= length) {
+    while (batch !== undefined && batch.at + 8 <= batch.length) {
+      const { at } = batch;
       const kind = this.#recordView.getUint32(at, true);
-      const size = this.#recordView.getUint32(at + 4, true);
+      batch.at += this.#recordView.getUint32(at + 4, true);
+      const record = new RecordReader(this.#recordBytes, this.#recordView, at + 8, batch.at);
       try {
-        this.#act(kind, new RecordReader(this.#recordBytes, this.#recordView, at + 8, at + size));
+        if (this.#open || actedOnWhileClosing.has(kind)) {
+          this.#act(kind, record);
+        }
       } catch (error) {
         thrown ??= { error };
       }
-      at += size;
     }
     if (thrown !== undefined) {
       const { error } = thrown;
@@ -547,7 +580,7 @@ export class Wire {
     record.u32();
     record.id();
     const served = this.#providers.get(token)?.capabilities[capability];
-    if (served === undefined) {
+    if (served === undefined || !this.#open) {
       this.#answer(call, undefined, 0, Status.Refused, undefined);
       return;
     }
@@ -564,10 +597,14 @@ export class Wire {
       this.#answer(call, served.description, operation, Status.Refused, { detail: `the provider does not offer ${name}`, fix: null });
       return;
     }
+    this.#serving.set(call, { description: served.description, operation });
     serving
       .run({ addon: this.#addon, call }, () => Promise.resolve().then(() => (method as (inputs: unknown) => unknown).call(served.implementation, inputs)))
       .then(
         (answered) => {
+          if (!this.#serving.has(call)) {
+            return;
+          }
           if (answered === none) {
             this.#answer(call, served.description, operation, Status.None, undefined);
           } else {
@@ -575,6 +612,9 @@ export class Wire {
           }
         },
         (error: unknown) => {
+          if (!this.#serving.has(call)) {
+            return;
+          }
           const described = error instanceof DescribedCallError;
           const status = described ? error.status : Status.Refused;
           this.#answer(call, served.description, operation, status === Status.Ok ? Status.Refused : status, {
@@ -593,6 +633,7 @@ export class Wire {
       this.#answerLost(call, description, operation, (error as Error).message);
       return;
     }
+    this.#serving.delete(call);
     const outcome = this.#addon.answer(call, Status.Ok, staged);
     if (outcome !== EngineOutcome.Done) {
       this.#answerLost(call, description, operation, `the engine did not take it, outcome ${outcome}`);
@@ -617,6 +658,7 @@ export class Wire {
     refusal: { detail: string | null; fix: string | null } | undefined,
     retried = false,
   ): void {
+    this.#serving.delete(call);
     let staged = 0;
     if (description !== undefined && status === Status.Refused && refusal !== undefined) {
       const parameter = partParameters(description, operation, "refusal")[0];
