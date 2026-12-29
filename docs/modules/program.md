@@ -108,7 +108,9 @@ option and the same default in every language's host program (`src/program/endin
   or where the machine gives no thread of the process a turn in that second. In Bun the two streams take nothing more
   from then on, so what is written in that second is lost.
 - A terminate signal that arrives once the run ended, while something a plugin or a library left still holds the
-  process, ends it at once in the same way. A further one that arrives before the run ended changes nothing. From the
+  process, ends it at once in the same way. A further one that arrives before the run ended changes nothing, one every
+  millisecond included. Only a sender that never pauses, so that the next signal always waits already, can hold up Node
+  itself on Linux, which begins a short sleep again at each: the run may then reach its bound and end with 1. From the
   run's end on the signals reach the addon alone, so one that comes while Node itself is ending cannot end the process
   without the run's code, and a listener a plugin left hears none.
 - Whoever writes a plugin has that long from the stop request, together with every other plugin of the run, to leave.
