@@ -20,6 +20,8 @@ Tests of the host program, in process and as a child process, and the helpers th
 - [scopes.test.ts](../../../../test/program/scopes.test.ts) - a plugin's scope that cannot be offered in full, and one answering further services
 - [staged-vectors.test.ts](../../../../test/program/staged-vectors.test.ts) - the staged form's writer and reader held to the kit's staged vectors on the probe contracts
 - [stop-request.test.ts](../../../../test/program/stop-request.test.ts) - a run's wait for its next tick, its stop request or a wake
+- [told-worker.test.ts](../../../../test/program/told-worker.test.ts) - a worker terminated while blocking calls tell a definition it handed in crashes no process
+- [told-worker.ts](../../../../test/program/told-worker.ts) - the program of that test, which terminates its worker and says that it survived
 - [wire-worker.ts](../../../../test/program/wire-worker.ts) - a worker holding two open wires, which the teardown test terminates without closing
 - [wire.test.ts](../../../../test/program/wire.test.ts) - two JavaScript programs over the wire: an empty part, an answer that does not stage, a close with calls waiting, a u32 out of range, a listener that throws; a mirror's surface held to a bound definition's, and a handle it answered released once; a JavaScript consumer of the kit's `serve-probe` peer, a C exporter in another program, through every operation of the probe, a refusal and the peer killed; every kind the probe holds, left out, empty and full, read through a mirror and through a bound C definition of one provider, each handed to the other
 - [worker-only.ts](../../../../test/program/worker-only.ts) - a process whose main thread never loads the addon, ending the workers that alone loaded it
