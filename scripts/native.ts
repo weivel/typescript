@@ -114,7 +114,7 @@ const nativeLibraries: NativeLibrary[] = [
     companions: [],
   },
   {
-    sibling: join("test", "library", "lasting"),
+    sibling: join("addon", "lasting"),
     own: true,
     buildName: "lasting",
     targets: [{ target: "lasting", fileName: sharedLibraryFileName("lasting"), destination: lastingDirectory }],

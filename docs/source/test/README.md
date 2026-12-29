@@ -8,7 +8,7 @@ The suite vitest runs, one folder per module, plus the conformance kit's vectors
 - [core/](core/) - loading the core, the wrapper, its declarations, embedded NULs and failures inside a call
 - [handles/](handles/) - the handle and holding tables
 - [host/](host/) - the host: registration, activation, lifecycle, records, libraries, plugin services and described definitions
-- [library/](library/) - the standard's reels library as the tests drive it, and a library whose unloading never returns
+- [library/](library/) - the standard's reels library as the tests drive it
 - [native.test.ts](../../../test/native.test.ts) - that the native libraries built from the pinned siblings load and answer
 - [program/](program/) - the host program, in process and as a child process, and the helpers that run and kill it
 - [real-core.ts](../../../test/real-core.ts) - a core from `native/`, every event it dispatches recorded

@@ -7,6 +7,7 @@ The Node-API addon's C glue, which holds no wire code: it reaches the standard's
 - [delay_load_hook.c](../../../addon/delay_load_hook.c) - Windows only: resolves the addon's Node-API imports against whichever executable loaded it
 - [detached.c](../../../addon/detached.c) - starts a thread nobody joins, and keeps the addon loaded for it
 - [detached.h](../../../addon/detached.h) - the declarations of both
+- [lasting/](lasting/) - a library for the tests whose unloading never returns, kept here as this is where the repository's C lies
 - [process_end.c](../../../addon/process_end.c) - what each platform does for the bounded end: the terminate signals beside Node, the awake clock, the last write, and the process ended where it stands
 - [process_end.h](../../../addon/process_end.h) - what the bounded end asks of a platform, the same for each
 - [weivel_addon.c](../../../addon/weivel_addon.c) - the glue: a wire per `open`, each engine call one crossing, the loop woken to drain, runs and transports' ends on the standard's pool
