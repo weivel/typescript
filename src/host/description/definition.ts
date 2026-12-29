@@ -178,7 +178,7 @@ interface BindingEnvironment {
 }
 
 /**
- * What a definition an answer carried lives in, with everything got through it: its blocking calls counted, each one
+ * What a definition an answer carried lives in, with everything got through it: its calls counted, each one
  * counted in what it was got from too, and its answers and handles held, so the carrying answer is released only
  * once all of that has ended.
  */
@@ -350,12 +350,12 @@ class DescribedBinding {
   #targetsOf(pointer: object, environment: BindingEnvironment, here: DescribedHere): ReadonlyMap<string, OperationTarget> {
     const answeredSize = this.#answeredSizeOf(pointer);
     const context = contextOf(pointer, answeredSize, this.layouts.type(this.#description.definition));
+    const { holdings, isOpen, canRelease, calls } = environment;
     const releases = new Map(
       this.#description.operations
         .filter((operation) => operation.returns === DescribedReturn.Nothing)
-        .map((operation) => [operation.name, new ReleaseCall(functionAt(pointer, operation.offset, answeredSize), context)] as const),
+        .map((operation) => [operation.name, new ReleaseCall(functionAt(pointer, operation.offset, answeredSize), context, calls)] as const),
     );
-    const { holdings, isOpen, canRelease, calls } = environment;
     const structs: StructContext = {
       layouts: this.layouts,
       holdings,

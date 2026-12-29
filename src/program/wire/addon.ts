@@ -23,7 +23,7 @@ export interface WireAddonModule {
   /** The pool for `@blocking` C operations, one per call of this, made from the standard's pool table. */
   blockingPool(pool: bigint, callsInvoke: bigint): BlockingPool;
   /**
-   * The definitions JavaScript hands to C in this environment. `relay` is a C function of koffi's taking one pointer, by
+   * The definitions JavaScript hands to C in this environment. `relay` is a C function of koffi's taking nothing, by
    * which a call on this thread reaches `answer`; `hear` answers every call with a status.
    */
   hearDefinitions(relay: bigint, hear: (holder: number, operation: number, parameters: readonly unknown[]) => number): HeardDefinitions;
@@ -57,8 +57,8 @@ export interface HeardDefinitions {
   make(closuresMake: bigint, closuresRelease: bigint, description: object): { readonly definition: object; readonly struct: object };
   /** Has every call made from now on heard as `holder`'s. */
   hold(definition: object, holder: number): void;
-  /** Answers the call the relay was handed. */
-  answer(call: object): void;
+  /** Answers the call that went through the relay last. */
+  answer(): void;
   free(definition: object): void;
 }
 

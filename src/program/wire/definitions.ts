@@ -4,7 +4,7 @@ import type { DefinitionHearer, MadeDefinition } from "../../host/index.js";
 import type { ClosureFunctions } from "../../standard/index.js";
 import type { HeardDefinitions, WireAddonModule } from "./addon.js";
 
-const relayPrototype = koffi.proto("void", ["void *"]);
+const relayPrototype = koffi.proto("void", []);
 
 /** The definitions this environment hears through one addon, each call finding its hearer by the holder it was made for. */
 class DefinitionHearing {
@@ -13,7 +13,7 @@ class DefinitionHearing {
   #holders = 0;
 
   constructor(addon: WireAddonModule) {
-    const relay = koffi.register((call: object) => this.#definitions.answer(call), koffi.pointer(relayPrototype));
+    const relay = koffi.register(() => this.#definitions.answer(), koffi.pointer(relayPrototype));
     this.#definitions = addon.hearDefinitions(koffi.address(relay), (holder, operation, parameters) => {
       const hearer = this.#hearers.get(holder);
       return hearer === undefined ? Status.Refused : hearer(operation, parameters);

@@ -2,7 +2,7 @@
  * Terminates workers while the library calls what each handed in, and says as JSON how many of their calls returned and
  * what the library's own threads were answered.
  *
- * node|bun <this, bundled> <standard> <addon> <tell|ring|late|held> <workers>
+ * node|bun <this, bundled> <standard> <addon> <tell|ring|late|held|here> <workers>
  */
 import { writeSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -39,6 +39,13 @@ const scenes: Readonly<Record<string, Scene>> = {
     told.hear({ value: 0 });
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
   },
+  /** Calls on the worker's own event loop tell one, one call after another. */
+  here: async (desk, told) => {
+    await desk.keep({ told });
+    for (;;) {
+      await desk.ring_here({ times: 5 });
+    }
+  },
 };
 
 async function playsAScene(): Promise<void> {
@@ -70,7 +77,7 @@ async function endWorkers(): Promise<void> {
   waits.openGate();
   if (scene === "late") {
     await waits.rungAlone(Number(workers));
-  } else {
+  } else if (scene !== "here") {
     await waits.returned(Number(workers) * calls);
   }
   const { returned, rungAlone, refusedAlone } = waits.counts;

@@ -12,7 +12,7 @@ export interface MadeDefinition {
   readonly struct: object;
   /** Has `hearer` hear every call made from now on, and no call made before. */
   hearBy(hearer: DefinitionHearer | undefined): void;
-  /** Frees it, once no thread calls it any more. */
+  /** Refuses every call still waiting to be heard and every later one, and frees it unless a thread is still inside. */
   free(): void;
 }
 

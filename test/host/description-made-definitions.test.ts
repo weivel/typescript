@@ -176,6 +176,43 @@ describe("a definition handed to a library of a host with the standard's pool", 
     expect([...first.heard, ...second.heard]).toEqual([]);
   });
 
+  it("may unload its library from inside a call of it on the loop's own thread", async () => {
+    const { desk, library, unmapped } = opened();
+    const unmappedInside: number[] = [];
+    await desk.keep({
+      told: {
+        hear: () => {
+          library.unload();
+          unmappedInside.push(unmapped.length);
+        },
+      },
+    });
+
+    await expect(desk.ring_here({ times: againAndAgain })).resolves.toBe(none);
+
+    expect(unmappedInside).toEqual([0]);
+    expect(unmapped).toHaveLength(1);
+  });
+
+  it("refuses the calls of the library's own threads that wait as it is unloaded", async () => {
+    const { desk, library, waits } = opened();
+    const { told, heard } = listening();
+    const threads = 4;
+    await desk.keep({ told });
+    for (let thread = 0; thread < threads; thread++) {
+      await desk.ring_alone({ times: 1 });
+    }
+    await waits.waiting(threads);
+
+    waits.openGate();
+    holdTheLoop(200);
+    library.unload();
+    holdTheLoop(200);
+
+    expect(waits.counts.refusedAlone).toBe(threads);
+    expect(heard).toEqual([]);
+  });
+
   it("is made of as many C definitions as are held at once, each freed with its library", async () => {
     const { desk, made, library } = opened();
     const registrations = vi.spyOn(koffi, "register");

@@ -29,6 +29,7 @@ describe("a definition handed in by a worker that was terminated", () => {
     ["refuses later calls of a library that kept it", "ring", { returned: workers * callsEach, rungAlone: 0, refusedAlone: 0 }],
     ["refuses a thread of the library's own", "late", { returned: 0, rungAlone: workers, refusedAlone: workers }],
     ["refuses the calls that waited for the worker's event loop", "held", { returned: workers * callsEach, rungAlone: 0, refusedAlone: 0 }],
+    ["ends with the worker whose own event loop calls it", "here", { returned: 0, rungAlone: 0, refusedAlone: 0 }],
   ])("%s", (_does, scene, said) => {
     expect(runsOf(scene)).toEqual(Array.from({ length: runs }, () => said));
   }, 90_000);

@@ -20,8 +20,9 @@ typedef void (*release_function)(weivel_standard_closures *made);
 
 struct heard_definition;
 
-/** One call into a definition, on the stack of the thread that makes it. */
+/** One call into a definition, on the stack of the thread that makes it, which waits for `answered`. */
 typedef struct heard_call {
+    addon_condition answered;
     const struct heard_definition *definition;
     double holder;
     size_t operation;
@@ -34,21 +35,25 @@ typedef struct heard_call {
 
 /**
  * What the definitions of one environment share. `waiting` holds the calls other threads made and that are not
- * answered yet, the oldest first; it and `has_ended` are the lock's, all else is the event loop's.
+ * answered yet, the oldest first; they and `has_ended` are the lock's, all else is the event loop's.
  */
 typedef struct hearing {
     addon_lock lock;
-    addon_condition answered;
     int has_ended;
     heard_call *waiting;
+    heard_call *waiting_last;
     addon_thread loop;
     napi_threadsafe_function wake;
     napi_ref hear;
-    void (*relay)(void *call);
+    void (*relay)(void);
+    heard_call *relayed;
     size_t definition_count;
 } hearing;
 
-/** `holder`, the lock's, is who hears it now, so a call that waited for an earlier holder reaches no later one. */
+/**
+ * `holder` is who hears it now, so a call that waited for an earlier holder reaches no later one. It, `callers`, the
+ * calls inside it, and `is_let_go` are the lock's.
+ */
 typedef struct heard_definition {
     hearing *owner;
     const weivel_standard_description *description;
@@ -56,49 +61,75 @@ typedef struct heard_definition {
     const void *definition;
     release_function release;
     double holder;
+    size_t callers;
+    int is_let_go;
 } heard_definition;
 
 /** Under the lock. */
 static void joins_the_waiting(hearing *owner, heard_call *call) {
-    heard_call **last = &owner->waiting;
-    while (*last != NULL) {
-        last = &(*last)->next;
+    if (owner->waiting == NULL) {
+        owner->waiting = call;
+    } else {
+        owner->waiting_last->next = call;
     }
-    *last = call;
+    owner->waiting_last = call;
 }
 
 /** Under the lock. */
 static void leaves_the_waiting(hearing *owner, const heard_call *call) {
     heard_call **at = &owner->waiting;
+    heard_call *before = NULL;
     while (*at != call) {
-        at = &(*at)->next;
+        before = *at;
+        at = &before->next;
     }
     *at = call->next;
+    if (owner->waiting_last == call) {
+        owner->waiting_last = before;
+    }
+}
+
+/** Under the lock, with which the call, on its own thread's stack, is gone. */
+static void answers_the_call(heard_call *call, weivel_status status) {
+    call->status = status;
+    call->is_answered = 1;
+    CONDITION_TELL(call->answered);
 }
 
 /** Under the lock, which it gives up meanwhile. */
 static void waits_for_the_loop(hearing *owner, heard_call *call) {
+    CONDITION_INIT(call->answered);
     joins_the_waiting(owner, call);
     if (napi_call_threadsafe_function(owner->wake, NULL, napi_tsfn_nonblocking) != napi_ok) {
         leaves_the_waiting(owner, call);
-        return;
+        call->is_answered = 1;
     }
     while (!call->is_answered) {
-        CONDITION_AWAIT(owner->answered, owner->lock);
+        CONDITION_AWAIT(call->answered, owner->lock);
     }
+    CONDITION_FREE(call->answered);
+}
+
+/** On the loop: has JavaScript answer the call on the runtime's own stack. */
+static void goes_through_the_relay(hearing *owner, heard_call *call) {
+    call->next = owner->relayed;
+    owner->relayed = call;
+    owner->relay();
+    owner->relayed = call->next;
 }
 
 /**
  * What every closure calls, on whichever thread called it.
  *
  * @implNote koffi runs C on a stack of its own, on which no JavaScript may run, so a call on the loop's own thread goes
- * back through a function of koffi's, which changes to the runtime's stack.
+ * back through a function of koffi's, which changes to the runtime's stack. That function takes nothing, since koffi
+ * aborts the process when it makes a pointer for JavaScript in an environment that is ending.
  */
 static weivel_status hears(void *context, size_t operation, void **arguments) {
     heard_definition *definition = context;
     hearing *owner = definition->owner;
     const int is_on_the_loop = IS_THIS_THREAD(owner->loop);
-    int is_relayed;
+    int is_heard;
     heard_call call = {0};
     call.definition = definition;
     call.operation = operation;
@@ -106,14 +137,17 @@ static weivel_status hears(void *context, size_t operation, void **arguments) {
     call.status = WEIVEL_STATUS_REFUSED;
     LOCK_TAKE(owner->lock);
     call.holder = definition->holder;
-    is_relayed = !owner->has_ended && is_on_the_loop;
-    if (!owner->has_ended && !is_on_the_loop) {
+    is_heard = !owner->has_ended && !definition->is_let_go;
+    definition->callers++;
+    if (is_heard && is_on_the_loop) {
+        LOCK_GIVE(owner->lock);
+        goes_through_the_relay(owner, &call);
+        LOCK_TAKE(owner->lock);
+    } else if (is_heard) {
         waits_for_the_loop(owner, &call);
     }
+    definition->callers--;
     LOCK_GIVE(owner->lock);
-    if (is_relayed) {
-        owner->relay(&call);
-    }
     return call.status;
 }
 
@@ -192,7 +226,7 @@ static napi_value parameters_of(napi_env env, const heard_call *call) {
     return parameters;
 }
 
-/** The status JavaScript answers `call` with; REFUSED where it cannot run any more. */
+/** The status JavaScript answers `call` with; REFUSED, and the exception pending, where it threw or was stopped. */
 static weivel_status asks_javascript(napi_env env, const hearing *owner, const heard_call *call) {
     napi_value given[3];
     napi_value nobody = NULL;
@@ -204,11 +238,9 @@ static weivel_status asks_javascript(napi_env env, const hearing *owner, const h
     napi_create_double(env, call->holder, &given[0]);
     napi_create_double(env, (double)call->operation, &given[1]);
     given[2] = parameters_of(env, call);
-    if (napi_call_function(env, nobody, hear, 3, given, &answer) != napi_ok) {
-        napi_get_and_clear_last_exception(env, &answer);
-        return WEIVEL_STATUS_REFUSED;
+    if (napi_call_function(env, nobody, hear, 3, given, &answer) == napi_ok) {
+        napi_get_value_int32(env, answer, &status);
     }
-    napi_get_value_int32(env, answer, &status);
     return (weivel_status)status;
 }
 
@@ -234,6 +266,7 @@ static heard_call *takes_the_oldest(hearing *owner) {
 static void answers_the_oldest(napi_env env, napi_value callback, void *context, void *data) {
     hearing *owner = context;
     heard_call *call = env == NULL ? NULL : takes_the_oldest(owner);
+    napi_value forgotten = NULL;
     weivel_status status;
     (void)callback;
     (void)data;
@@ -241,18 +274,16 @@ static void answers_the_oldest(napi_env env, napi_value callback, void *context,
         return;
     }
     status = asks_javascript(env, owner, call);
+    napi_get_and_clear_last_exception(env, &forgotten);
     LOCK_TAKE(owner->lock);
     if (!owner->has_ended) {
         leaves_the_waiting(owner, call);
-        call->status = status;
-        call->is_answered = 1;
-        CONDITION_TELL(owner->answered);
+        answers_the_call(call, status);
     }
     LOCK_GIVE(owner->lock);
 }
 
 static void frees_hearing(hearing *owner) {
-    CONDITION_FREE(owner->answered);
     LOCK_FREE(owner->lock);
     free(owner);
 }
@@ -266,9 +297,8 @@ static void ends_the_hearing(void *context) {
     LOCK_TAKE(owner->lock);
     owner->has_ended = 1;
     for (; owner->waiting != NULL; owner->waiting = owner->waiting->next) {
-        owner->waiting->is_answered = 1;
+        answers_the_call(owner->waiting, WEIVEL_STATUS_REFUSED);
     }
-    CONDITION_TELL(owner->answered);
     LOCK_GIVE(owner->lock);
     napi_release_threadsafe_function(owner->wake, napi_tsfn_abort);
     if (owner->definition_count == 0) {
@@ -335,23 +365,53 @@ static napi_value hold(napi_env env, napi_callback_info info) {
     return NULL;
 }
 
-/** answer(call): answers the call `relay` was handed. */
+/**
+ * answer(): answers the call that went through `relay` last.
+ *
+ * @implNote An exception stays pending: it is the environment's end, which would else let JavaScript run on into its
+ * next call of koffi's, where that aborts the process.
+ */
 static napi_value answer_relayed(napi_env env, napi_callback_info info) {
-    napi_value argument = NULL;
-    const hearing *owner = owner_of(env, info, 1, &argument);
-    heard_call *call = pointer_in(env, argument);
+    const hearing *owner = owner_of(env, info, 0, NULL);
+    heard_call *call = owner->relayed;
     call->status = asks_javascript(env, owner, call);
     return NULL;
 }
 
-/** free(definition): once no provider may call it any more, its library being closed. */
+/** Refuses every call that waits to be heard, and every later one; whether no thread is inside `definition`. */
+static int lets_go_of(hearing *owner, heard_definition *definition) {
+    heard_call *call;
+    heard_call *next;
+    int is_left;
+    LOCK_TAKE(owner->lock);
+    definition->is_let_go = 1;
+    for (call = owner->waiting; call != NULL; call = next) {
+        next = call->next;
+        if (call->definition == definition && !call->is_taken) {
+            leaves_the_waiting(owner, call);
+            answers_the_call(call, WEIVEL_STATUS_REFUSED);
+        }
+    }
+    is_left = definition->callers == 0;
+    LOCK_GIVE(owner->lock);
+    return is_left;
+}
+
+/**
+ * free(definition): once no provider may call it any more, its library being closed.
+ *
+ * @implNote One a thread is still inside stays for as long as the process: that thread reads the closure once more on
+ * its way out, after all this code can see of it.
+ */
 static napi_value free_definition(napi_env env, napi_callback_info info) {
     napi_value argument = NULL;
     hearing *owner = owner_of(env, info, 1, &argument);
     heard_definition *definition = pointer_in(env, argument);
-    definition->release(definition->made);
-    free(definition);
-    owner->definition_count--;
+    if (lets_go_of(owner, definition)) {
+        definition->release(definition->made);
+        free(definition);
+        owner->definition_count--;
+    }
     return NULL;
 }
 
@@ -383,9 +443,8 @@ napi_value hear_definitions(napi_env env, napi_callback_info info) {
     }
     pins_the_addon();
     LOCK_INIT(owner->lock);
-    CONDITION_INIT(owner->answered);
     owner->loop = THIS_THREAD();
-    owner->relay = (void (*)(void *))(uintptr_t)address_in(env, arguments[0]);
+    owner->relay = (void (*)(void))(uintptr_t)address_in(env, arguments[0]);
     napi_unref_threadsafe_function(env, owner->wake);
     napi_add_env_cleanup_hook(env, ends_the_hearing, owner);
     return functions_of(env, owner);

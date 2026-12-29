@@ -24,6 +24,7 @@ export class ReleaseCall {
   constructor(
     readonly functionPointer: object | null,
     readonly context: object | null,
+    readonly calls: CallTracking,
   ) {}
 
   /** Frees `pointer`; a release the provider left NULL frees nothing. */
@@ -31,14 +32,24 @@ export class ReleaseCall {
     if (this.functionPointer === null) {
       return;
     }
-    synchronously(() => koffi.call(this.functionPointer, releasePrototype, this.context, pointer));
+    tracked(this.calls, () => synchronously(() => koffi.call(this.functionPointer, releasePrototype, this.context, pointer)));
   }
 }
 
-/** Counts the blocking calls that run or wait to, so the binary they run in is not closed under them. */
+/** Counts the calls that run or wait to, so the binary they run in is not closed under them. */
 export interface CallTracking {
   begin(): void;
   end(): void;
+}
+
+/** Makes `call`, which may run a provider's code and so a definition handed to it, whose function may close the binary. */
+function tracked<Answer>(calls: CallTracking, call: () => Answer): Answer {
+  calls.begin();
+  try {
+    return call();
+  } finally {
+    calls.end();
+  }
 }
 
 /** What a call on the pool is handed after the context, a slot of eight bytes for each parameter. */
@@ -388,7 +399,8 @@ export class OperationCall {
     if (target.functionPointer === null) {
       throw new OperationNotOfferedError(this.definition, this.name);
     }
-    return this.blocking ? this.#invokeBlocking(input, target, target.functionPointer) : this.#invokeHere(input, target, target.functionPointer);
+    const { functionPointer } = target;
+    return this.blocking ? this.#invokeBlocking(input, target, functionPointer) : tracked(target.calls, () => this.#invokeHere(input, target, functionPointer));
   }
 
   #invokeHere(input: OperationInput, target: OperationTarget, functionPointer: object): unknown {
@@ -402,7 +414,7 @@ export class OperationCall {
       const writer = new StructWriter(target.structs, arena);
       const parameters = this.#prepare(writer, input, blocks, target, handedIn);
       const status = synchronously(() => koffi.call(functionPointer, this.#proto, ...parameters)) as number;
-      return this.#outcome(writer, status, blocks, target, false, handedIn);
+      return this.#outcome(writer, status, blocks, target, !target.isOpen(), handedIn);
     } finally {
       this.#calling = nested;
       letGoOf(arena, handedIn);
@@ -519,7 +531,7 @@ export class OperationCall {
   }
 
   /**
-   * @param releasedAtOnce whether the binary closed to calls while a blocking call ran: the call still answers, and every
+   * @param releasedAtOnce whether the binary closed to calls while the call ran: the call still answers, and every
    * handle and carried definition it answered is released at once, since the unload that would release them has run.
    * @param handedIn the definitions the caller handed in, held as long as the standard lets the provider call them: not
    * past the call when it borrows them, else by every handle it answered, and with none answered by the holdings of
