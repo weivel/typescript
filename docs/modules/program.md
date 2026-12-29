@@ -184,5 +184,5 @@ A wire still open when its environment tears down (a worker terminated, or the p
 at once, and its connections are ended and its threads joined and freed on a thread of its own, so a provider or a
 `@blocking` operation still running never holds the teardown; what it holds is freed once it returns, or ends with the
 process. The memory such an operation was handed stays the addon's until then and is freed with its return, so a
-program that ends one worker after another in the middle of calls grows by nothing but the calls still running. What the
+program that ends one worker after another in the middle of calls keeps nothing its calls were handed. What the
 operation answers after its environment ended, a handle it opened among it, nobody is left to release.
