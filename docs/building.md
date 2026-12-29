@@ -17,8 +17,8 @@ hand layouts are checked against, the standard's `weivel_standard_wire_probe`, w
 the engine row read, the kit's `stub-host` into `native/test/stub-host/` beside its declarations,
 which the host vectors run, the kit's `weivel-benchmark-cross-process`, the C to C reading the engine
 row is held against and, as `serve-probe`, the C exporter of the whole probe the wire's tests call from JavaScript,
-and this repository's own `lasting` from `addon/lasting/`, a
-library whose unloading never returns. It builds the wire's Node-API addon from `addon/` into `native/weivel_addon.node`, against the
+and this repository's own `lasting` from `addon/lasting/`, a library whose unloading never returns, and `weivel_waits`
+from `addon/waits/`, whose blocking operations read all they are handed before and after a gate. It builds the wire's Node-API addon from `addon/` into `native/weivel_addon.node`, against the
 `node-api-headers` the lockfile pins, so nothing is fetched while it builds. `npm run build` and `npm test` both run it first, so CMake and a C compiler are needed.
 It builds each project in Release under `build/<name>` (`core`, `standard` and, kept short since MSBuild's paths below
 it are long, `sh` for the stub host) and takes each binary from `bin/Release` under it, where a multi-configuration

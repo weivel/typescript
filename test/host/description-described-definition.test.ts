@@ -274,7 +274,7 @@ function recordedPool(events: string[] = []): { blockingCalls: BlockingCalls; pr
       prepared.push({ description: koffi.address(description), calls: calls! });
       return calls;
     },
-    call: (calls, definition, operation, argumentsAddress) => pool.call(calls, definition, operation, argumentsAddress),
+    begin: () => pool.begin(),
     release: (calls) => {
       released.push(calls);
       events.push("calls released");

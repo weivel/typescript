@@ -340,7 +340,7 @@ export class StructWriter {
       return { value: texts.map((text, index) => checkedText(text, `${where}[${index}]`)), count: texts.length };
     }
     const block = this.arena.allocate(texts.length * pointerSize);
-    texts.forEach((text, index) => koffi.encode(block, index * pointerSize, "void *", this.#arenaText(text, `${where}[${index}]`)));
+    koffi.encode(block, 0, "void *", texts.map((text, index) => this.#arenaText(text, `${where}[${index}]`)), texts.length);
     return { value: block, count: texts.length };
   }
 
@@ -407,7 +407,7 @@ export class StructWriter {
   #arenaScalars(plan: ReachPlan, scalars: readonly unknown[]): object {
     const type = scalarTypes[plan.reached.element]!;
     const block = this.arena.allocate(scalars.length * plan.stride);
-    scalars.forEach((scalar, index) => koffi.encode(block, index * plan.stride, type, scalar));
+    koffi.encode(block, 0, type, scalars, scalars.length);
     return block;
   }
 

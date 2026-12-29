@@ -169,8 +169,8 @@ rather than waiting for the loop it holds. The run's end keeps rev 48's and rev 
 the exports' connections ended and each one's drop's cancels awaited, then the plugins released, then every withdrawn
 provider awaited idle, then each import ended and every mirror forgotten and released, and the wire closed while the
 libraries whose contracts it took are still loaded. What does not cross yet: a definition or a description in a value
-(a listener handed across, a definition answered). The program also hands its host the standard's pool, so a
-`@blocking` C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
+(a listener handed across, a definition answered). The program also hands its host the standard's pool, so
+every `@blocking` C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
 
 A process may start and end one host after another, as an application's plugin entry does. A wire closed lets go of its
 callback and buffers with its engine, so nothing of the run stays reachable through it, and the pool of the `@blocking`
@@ -185,4 +185,6 @@ its handles, as when only its connection ends.
 A wire still open when its environment tears down (a worker terminated, or the process ending) stops waking the loop
 at once, and its connections are ended and its threads joined and freed on a thread of its own, so a provider or a
 `@blocking` operation still running never holds the teardown; what it holds is freed once it returns, or ends with the
-process.
+process. The memory such an operation was handed stays the addon's until then and is freed with its return, so a
+program that ends one worker after another in the middle of calls grows by nothing but the calls still running. What the
+operation answers after its environment ended, a handle it opened among it, nobody is left to release.
