@@ -32,6 +32,10 @@ static struct {
     /** What the speaker is to say, once. */
     char *words;
     int is_said;
+    int is_due;
+    /** Whether standard output may still hold what nobody read, and when it last did. */
+    int is_handing_over;
+    int64_t handed_over_at;
     napi_threadsafe_function on_due;
 } end;
 
@@ -70,9 +74,14 @@ static int is_answered(void) {
     return end.is_answered;
 }
 
-/** What the program's thread wrote is waited for only when that thread is free to say that it is out. */
+/** Whether no write holds the program's thread, nor did just before, so that something else keeps it from answering. */
+static int is_held_by_no_write(void) {
+    return !end.is_handing_over && awake_milliseconds() - end.handed_over_at >= ANSWER_MILLISECONDS;
+}
+
+/** What the program's thread wrote is out once it says so, or, while it cannot, once standard output is read. */
 static int is_all_told(void) {
-    return end.is_said && (!end.is_answered || end.is_written_out);
+    return end.is_said && (end.is_answered ? end.is_written_out : is_held_by_no_write());
 }
 
 /** Under the lock: the words, in memory of their own; NULL when memory ran out. */
@@ -106,6 +115,9 @@ static void tell_the_program(void) {
 static void end_the_process(void) {
     int is_asked_again = is_asked_after_the_run();
     int64_t since = awake_milliseconds();
+    end.is_due = 1;
+    end.is_handing_over = 1;
+    wake_the_end();
     tell_the_program();
     await_until(is_answered, since + ANSWER_MILLISECONDS);
     end.words = why_it_ends(is_asked_again);
@@ -120,6 +132,34 @@ static void count_the_time(void *context) {
     await_the_end_of_the_plan();
     await_the_bound();
     end_the_process();
+}
+
+/** Under the lock, given up meanwhile. Where it had to wait for the reader, the program's thread may have stood in a write. */
+static void hand_over_the_output(void) {
+    int64_t since = awake_milliseconds();
+    end.is_handing_over = 1;
+    unlock_the_end();
+    await_the_output_read();
+    lock_the_end();
+    end.is_handing_over = 0;
+    if (awake_milliseconds() > since) {
+        end.handed_over_at = awake_milliseconds();
+    }
+    wake_the_end();
+}
+
+/** Until the program's thread answers, since it may write again as soon as one write is read. */
+static void hand_over_once_due(void *context) {
+    (void)context;
+    lock_the_end();
+    while (!end.is_due) {
+        await_the_end(LAST_WORDS_MILLISECONDS);
+    }
+    while (!end.is_answered) {
+        hand_over_the_output();
+        await_the_end(POLL_MILLISECONDS);
+    }
+    unlock_the_end();
 }
 
 /** Is told nothing in a process that ends in time, whose end takes this thread with it. */
@@ -231,7 +271,8 @@ napi_value bound_the_end(napi_env env, napi_callback_info info) {
     lock_the_end();
     end.on_due = on_due;
     unlock_the_end();
-    return boolean_of(env, runs_detached(say_once_told, NULL) && runs_detached(count_the_time, NULL));
+    return boolean_of(env, runs_detached(say_once_told, NULL) && runs_detached(hand_over_once_due, NULL) &&
+                               runs_detached(count_the_time, NULL));
 }
 
 napi_value hear_terminate_signals(napi_env env, napi_callback_info info) {

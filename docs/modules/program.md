@@ -101,7 +101,9 @@ option and the same default in every language's host program (`src/program/endin
   handler runs and no library is unloaded, since either may hang. What a blocking call still running holds, its handles
   and its library, is never freed under it.
 - What was written to `process.stdout` and `process.stderr` goes out first as long as somebody reads it, for at most a
-  second. A pipe nobody reads keeps the rest, and so does a program whose own thread is held. The line itself is lost
+  second, also where a write to a full pipe holds the program's own thread, as on Windows: the end waits for that pipe
+  to be read (`FlushFileBuffers`). A pipe nobody reads keeps the rest, and what a program whose thread something else
+  holds had not handed over yet is lost. The line itself is lost
   only where nobody reads or where the machine gives no thread of the process a turn in that second. In Bun the two
   streams take nothing more from then on, so what is written in that second is lost.
 - A terminate signal that arrives once the run ended, while something a plugin or a library left still holds the

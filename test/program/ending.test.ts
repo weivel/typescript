@@ -20,6 +20,8 @@ const bundlingTimeout = 180_000;
 const runExit = 7;
 /** Far more than any platform's pipe holds. */
 const longText = 1 << 20;
+/** Later than a thread that a plugin holds is waited for, well within the second in which what was written goes out. */
+const late = 400;
 
 /** A library of the plan that is loaded like any other, and whose unloading never returns. */
 function lasting(): { binary: string; declaration: string } {
@@ -461,17 +463,17 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
 
   const writesMuch = `export default { activate() { setInterval(() => {}, 1000); }, deactivate() { process.stdout.write("x".repeat(${longText})); } };`;
 
-  it("loses nothing of what a plugin wrote to a pipe that is read only once the bound came", async () => {
+  it("loses nothing of what a plugin wrote to a pipe that is read only after the bound came", async () => {
     const run = await new Leaving(writesMuch, { output: "pipe" }).ask();
     const closed = new Promise((resolve) => run.child.on("close", resolve));
-    await pause(bound + 200);
+    await pause(bound + late);
     let read = 0;
     run.child.stdout?.on("data", (chunk: Buffer) => (read += chunk.length));
 
-    const { code, said } = await run.end();
+    const { said } = await run.end();
     await closed;
 
-    expect(code, said).toBe(runExit);
+    expect(said).toContain(opening);
     expect(read).toBe(longText);
   });
 
