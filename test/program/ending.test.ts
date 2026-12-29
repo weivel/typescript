@@ -22,8 +22,13 @@ const runExit = 7;
 const longText = 1 << 20;
 
 /** A library of the plan that is loaded like any other, and whose unloading never returns. */
-const lastingDirectory = join(import.meta.dirname, "..", "..", "native", "test", "lasting");
-const lasting = { binary: join(lastingDirectory, sharedLibraryFileName("lasting")), declaration: join(lastingDirectory, "library.json") };
+function lasting(): { binary: string; declaration: string } {
+  const declaration = join(temporaryDirectory(), "library.json");
+  const functions = [{ name: "nothing", symbol: "lasting_nothing", kind: "bytes" }];
+  const services = [{ id: "lasting", revision: 1, functions }];
+  writeFileSync(declaration, JSON.stringify({ importName: "lasting", version: "1.0.0", release: "lasting_release", services }));
+  return { binary: join(import.meta.dirname, "..", "..", "native", "test", sharedLibraryFileName("lasting")), declaration };
+}
 
 const manifest = { contracts: { "weivel.typescript": 1 }, importName: "alpha", language: "typescript", entry: "entry.mjs", services: {} };
 
@@ -430,7 +435,7 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
   });
 
   it("comes at the bound with stop's code for a library of the plan whose unloading never returns", async () => {
-    const run = await new Leaving("export default { activate() {} };", { stubHost: { libraries: [lasting] } }).ask();
+    const run = await new Leaving("export default { activate() {} };", { stubHost: { libraries: [lasting()] } }).ask();
 
     const { code, after, said } = await run.end();
 

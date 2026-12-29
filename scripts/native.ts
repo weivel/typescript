@@ -28,7 +28,6 @@ const buildDirectory = join(repositoryRoot, "build");
 const nativeDirectory = join(repositoryRoot, "native");
 const testLibraryDirectory = join(nativeDirectory, "test");
 const stubHostDirectory = join(testLibraryDirectory, "stub-host");
-const lastingDirectory = join(testLibraryDirectory, "lasting");
 
 const nativeLibraries: NativeLibrary[] = [
   {
@@ -117,9 +116,9 @@ const nativeLibraries: NativeLibrary[] = [
     sibling: join("addon", "lasting"),
     own: true,
     buildName: "lasting",
-    targets: [{ target: "lasting", fileName: sharedLibraryFileName("lasting"), destination: lastingDirectory }],
+    targets: [{ target: "lasting", fileName: sharedLibraryFileName("lasting"), destination: testLibraryDirectory }],
     configureDefinitions: [],
-    companions: [{ source: "library.json", destination: join(lastingDirectory, "library.json") }],
+    companions: [],
   },
 ];
 
@@ -180,7 +179,6 @@ function buildNativeLibrary(library: NativeLibrary): void {
 }
 
 mkdirSync(stubHostDirectory, { recursive: true });
-mkdirSync(lastingDirectory, { recursive: true });
 for (const library of nativeLibraries) {
   buildNativeLibrary(library);
 }

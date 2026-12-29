@@ -1,4 +1,4 @@
-A library of this repository's own whose unloading never returns, for the test of the program's end at its bound. `scripts/native.ts` builds it into `native/test/lasting/` beside its declaration.
+A library of this repository's own whose unloading never returns, for the test of the program's end at its bound. `scripts/native.ts` builds it into `native/test/`, and the test declares it.
 
 <!-- generated: source-children -->
 - [CMakeLists.txt](../../../../addon/lasting/CMakeLists.txt) - the library's build, which needs neither the core nor the standard
