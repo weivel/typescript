@@ -103,16 +103,19 @@ not offer. The code is in [src/host/description/](../source/src/host/description
   does, so an interface whose calls wait for nothing, as `weivel.events`, can be offered as synchronous; a blocking
   operation still answers a promise.
 - An operation its description does not mark blocking runs on the calling thread when the method is called; the
-  promise is the method's shape, not a worker. An operation it marks blocking (its `blocking` list, as the
-  standard's `docs/descriptions.md` states) runs on the standard's pool through `weivel_standard_calls_invoke`,
-  whatever it takes, when the host was given `blockingCalls`, which the host program gives it whenever the wire's
-  addon lies beside it. `blockingOperationsOf(bound)` names those operations. The pool runs each call on a thread of
-  its own at once, up to its ceiling (1024 threads, 256 in a 32-bit process), and a call beyond it rejects. Without the
-  addon a blocking call runs on koffi's worker instead, which shares the runtime's few threads (Node's four, unless
-  `UV_THREADPOOL_SIZE` says otherwise) with every file read and name lookup: calls beyond them wait for one another, as
-  many silent ones as there are threads stop all of it, and koffi queues 256 at once unless configured otherwise and
-  refuses the next, which then rejects. A call that waits in that queue cannot be taken back, so it runs, however long
-  after the unload, on handles and a library that are still there. The event loop stays free on either.
+  promise is the method's shape, not a worker. An operation it marks blocking (its `blocking` list, as the standard's
+  `docs/descriptions.md` states) runs on the standard's pool through `weivel_standard_calls_invoke`, when the host was
+  given `blockingCalls`, which the host program gives it whenever the wire's addon lies beside it.
+  `blockingOperationsOf(bound)` names those operations. The pool runs each call on a thread of its own at once, up to
+  its ceiling (1024 threads, 256 in a 32-bit process), and a call beyond it rejects. One handed a definition runs on
+  koffi's worker even then: the definition's functions are koffi's, which would crash the process once the environment
+  they belong to ended, and a terminated worker waits for koffi's worker, so it does not end before such a call
+  returns. Without the addon every blocking call runs on koffi's worker, which shares the runtime's few threads
+  (Node's four, unless `UV_THREADPOOL_SIZE` says otherwise) with every file read and name lookup: calls beyond them
+  wait for one another, as many silent ones as there are threads stop all of it, and koffi queues 256 at once unless
+  configured otherwise and refuses the next, which then rejects. A call that waits in that queue cannot be taken back,
+  so it runs, however long after the unload, on handles and a library that are still there. The event loop stays free
+  on either.
 - What a blocking call points at (its structs, texts, bytes, arrays, answers and refusal) is copied into memory of that
   call alone, which never moves, so the caller may change what it handed in at once. The memory is freed once the
   call returned and its answers were copied out, or when the answer that lives in it is released, whoever gave up

@@ -260,6 +260,7 @@ export class OperationCall {
   readonly #fixed: CallBlocks<SharedAnswerBlock> | undefined;
   /** Every call's scalars on their way to the pool, which copies them as it takes the call. */
   readonly #scalarSlots: DataView;
+  readonly #isHandedDefinitions: boolean;
   readonly #workers = new Map<bigint, WorkerFunction>();
   readonly #handedIn: (definition: string | null) => HandedInShape;
   readonly #operationIndex: number;
@@ -309,6 +310,7 @@ export class OperationCall {
       this.#fixed = this.#allocateBlocks((shape) => new SharedAnswerBlock(shape, memory));
       fixedMemory.register(this, memory);
     }
+    this.#isHandedDefinitions = this.#steps.some((step) => step.role === "handedIn");
     this.#scalarSlots = new DataView(new ArrayBuffer((this.#steps.length - 1) * slotSize));
     this.#proto = koffi.proto(
       "int",
@@ -408,16 +410,19 @@ export class OperationCall {
   }
 
   /**
-   * Calls a blocking operation on the standard's pool, or on koffi's worker where no pool was given.
+   * Calls a blocking operation on the standard's pool, or on koffi's worker where no pool was given or it is handed a
+   * definition.
    *
    * @implNote The call counts as running before its input is read: reading it runs the caller's code, which may release
    * the very answer that holds the definition and the calls prepared for it.
+   * @implNote A definition handed in is called through koffi, which crashes the process when the environment it was
+   * registered in has ended. The end of an environment waits for koffi's worker, but for no thread of the pool.
    */
   async #invokeBlocking(input: OperationInput, target: OperationTarget, functionPointer: object): Promise<unknown> {
     target.calls.begin();
     try {
       refuseUnknownNames(input, this.inputNames, `${this.name}'s input`);
-      const pooled = target.beginPoolCall();
+      const pooled = this.#isHandedDefinitions ? undefined : target.beginPoolCall();
       return await this.#callThrough(pooled === undefined ? this.#workerRoute(functionPointer) : this.#poolRoute(pooled), input, target);
     } finally {
       target.calls.end();
