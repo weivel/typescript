@@ -16,20 +16,22 @@ export interface CallMemory {
   free(): void;
 }
 
-/** Memory koffi allocates, for a call made through koffi. */
+/**
+ * Memory koffi allocates, for a call made through koffi.
+ *
+ * @implNote koffi zeroes what it allocates, which its documentation leaves out.
+ */
 export class KoffiMemory implements CallMemory {
   readonly #blocks: object[] = [];
 
   allocate(byteSize: number): object {
     const block = koffi.alloc("uint8_t", byteSize) as object;
     this.#blocks.push(block);
-    koffi.encode(block, 0, "uint8_t", new Uint8Array(byteSize), byteSize);
     return block;
   }
 
   bytes(bytes: Uint8Array): object {
-    const block = koffi.alloc("uint8_t", bytes.length) as object;
-    this.#blocks.push(block);
+    const block = this.allocate(bytes.length);
     koffi.encode(block, 0, "uint8_t", bytes, bytes.length);
     return block;
   }

@@ -4,6 +4,7 @@ Tests of the `host` module against the real core, the standard and their test li
 - [activation-step.test.ts](../../../../test/host/activation-step.test.ts) - activation as one step of a dispatch, a refused plan, and what an outcome carries
 - [contract.test.ts](../../../../test/host/contract.test.ts) - registration, verification and release as the core's contract states them
 - [definitions.test.ts](../../../../test/host/definitions.test.ts) - a definition service registered without a description, when its binary closes, and a registration awaiting releases
+- [description-arena.test.ts](../../../../test/host/description-arena.test.ts) - the memory of a call koffi makes, zeroed though koffi does not promise it
 - [description-bind.test.ts](../../../../test/host/description-bind.test.ts) - binding a description, and every way a changed description refuses the load
 - [description-blocking.test.ts](../../../../test/host/description-blocking.test.ts) - an operation marked blocking running on the worker thread with the event loop free
 - [description-carried-lifetime.test.ts](../../../../test/host/description-carried-lifetime.test.ts) - a definition an answer carried, once that answer is released

@@ -158,8 +158,7 @@ class OwnAnswerBlock implements AnswerBlock {
   }
 
   get view(): DataView {
-    const bytes = koffi.decode(this.block, 0, "uint8_t", this.shape.byteSize) as Uint8Array;
-    return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    return new DataView(koffi.view(this.block, this.shape.byteSize));
   }
 }
 
