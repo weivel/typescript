@@ -70,21 +70,32 @@ describe("a blocking described operation given the standard's pool", () => {
 
   it("gives back what a call holds when the pool refuses it by throwing", async () => {
     const pool = standardBlockingCalls(realStandard())!;
+    const freed: string[] = [];
     const refusing: BlockingCalls = {
       prepare: (description) => pool.prepare(description),
       release: (calls) => pool.release(calls),
-      call: () => {
-        throw new Error("the pool takes no call");
+      makeDefinition: (description) => pool.makeDefinition(description),
+      begin: () => {
+        const call = pool.begin();
+        return {
+          allocate: (byteSize) => call.allocate(byteSize),
+          bytes: (bytes) => call.bytes(bytes),
+          text: (text) => call.text(text),
+          invoke: () => {
+            throw new Error("the pool takes no call");
+          },
+          free: () => {
+            freed.push("memory");
+            call.free();
+          },
+        };
       },
     };
     const { walker } = walkerWith(refusing);
-    const allocated = vi.spyOn(koffi, "alloc");
-    const freed = vi.spyOn(koffi, "free");
 
     await expect(walker.wait!({ ticks: 5 })).rejects.toThrow("the pool takes no call");
 
-    expect(allocated.mock.calls.length).toBeGreaterThan(0);
-    expect(freed.mock.calls.length).toBe(allocated.mock.calls.length);
+    expect(freed).toEqual(["memory"]);
   });
 
   it("has what was prepared for a library freed once, after the call that runs as its host is destroyed", async () => {

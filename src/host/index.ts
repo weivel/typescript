@@ -15,12 +15,15 @@ export {
   bindDefinition,
   bindDefinitionSynchronously,
   blockingOperationsOf,
+  type BlockingCall,
   type BlockingCalls,
   boundDefinitionOf,
   revisionOf,
   type BoundDefinition,
   type SynchronousBoundDefinition,
 } from "./description/definition.js";
+export type { DefinitionHearer, MadeDefinition } from "./description/made-definitions.js";
+export type { PoolArguments } from "./description/operations.js";
 export type { DescribedHandle } from "./description/handles.js";
 export { DescribedCallError, OperationNotOfferedError, none } from "./description/outcome.js";
 export type { NativeValue } from "./description/values.js";

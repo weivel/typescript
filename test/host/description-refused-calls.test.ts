@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import koffi from "koffi";
 import { CallArena } from "../../src/host/description/arena.ts";
 import { HandleHoldings } from "../../src/host/description/handles.ts";
+import { ReleaseCall } from "../../src/host/description/operations.ts";
 import { bindLibrary, type BoundLibrary } from "../../src/host/libraries.ts";
 import { playerId, Reels, reelsDeclaration, reelsLibraryPath, type Player } from "../library/reels.ts";
 import { realStandard } from "../real-standard.ts";
@@ -107,5 +108,18 @@ describe("what a call holds", () => {
 
     expect(() => holdings.releaseAll(() => released.push("all"))).toThrow("the first is stuck");
     expect(released).toEqual(["other", "all"]);
+  });
+});
+
+describe("a release of a definition", () => {
+  it("counts as a call of its library while it runs, since it may call what the library was handed", () => {
+    const order: string[] = [];
+    const releasing = koffi.register(() => void order.push("releasing"), koffi.pointer(koffi.proto("void", ["void *", "void *"])));
+    const release = new ReleaseCall(releasing as object, null, { begin: () => void order.push("begun"), end: () => void order.push("ended") });
+
+    release.free(koffi.alloc("uint8_t", 1) as object);
+    koffi.unregister(releasing);
+
+    expect(order).toEqual(["begun", "releasing", "ended"]);
   });
 });

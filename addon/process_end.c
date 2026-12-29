@@ -69,6 +69,18 @@ void write_to_standard_error(const char *text, size_t length) {
     }
 }
 
+/** @implNote Flushing a pipe returns once its reader took all of it, a write under way included. */
+static void await_the_pipe_read(HANDLE stream) {
+    if (GetFileType(stream) == FILE_TYPE_PIPE) {
+        FlushFileBuffers(stream);
+    }
+}
+
+void await_the_output_read(void) {
+    await_the_pipe_read(GetStdHandle(STD_OUTPUT_HANDLE));
+    await_the_pipe_read(GetStdHandle(STD_ERROR_HANDLE));
+}
+
 /** @implNote ExitProcess would wait for the lock of a library whose own end hangs. */
 void end_where_it_stands(int32_t code) {
     TerminateProcess(GetCurrentProcess(), (UINT)code);
@@ -261,6 +273,10 @@ void write_to_standard_error(const char *text, size_t length) {
             return;
         }
     }
+}
+
+/** @implNote Nothing to wait for: Node's writes to a pipe never hold its thread here, which then answers itself. */
+void await_the_output_read(void) {
 }
 
 void end_where_it_stands(int32_t code) {

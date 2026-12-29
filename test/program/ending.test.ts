@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setImmediate as turn } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { sharedLibraryFileName } from "../../src/core/index.ts";
 import { failedRunExit } from "../../src/program/index.ts";
 import { defaultWireAddonPath } from "../../src/program/wire/addon.ts";
 import { bundleRelocatedProgram, killEveryChild, startChildProgram, type ChildProgram, type RelocatedProgram } from "./child.ts";
@@ -19,6 +20,17 @@ const bundlingTimeout = 180_000;
 const runExit = 7;
 /** Far more than any platform's pipe holds. */
 const longText = 1 << 20;
+/** Later than a thread that a plugin holds is waited for, well within the second in which what was written goes out. */
+const late = 400;
+
+/** A library of the plan that is loaded like any other, and whose unloading never returns. */
+function lasting(): { binary: string; declaration: string } {
+  const declaration = join(temporaryDirectory(), "library.json");
+  const functions = [{ name: "nothing", symbol: "lasting_nothing", kind: "bytes" }];
+  const services = [{ id: "lasting", revision: 1, functions }];
+  writeFileSync(declaration, JSON.stringify({ importName: "lasting", version: "1.0.0", release: "lasting_release", services }));
+  return { binary: join(import.meta.dirname, "..", "..", "native", "test", sharedLibraryFileName("lasting")), declaration };
+}
 
 const manifest = { contracts: { "weivel.typescript": 1 }, importName: "alpha", language: "typescript", entry: "entry.mjs", services: {} };
 
@@ -280,7 +292,7 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
   });
 
   it("comes with stop's code for a run that stops while the last words are said, and says them once", async () => {
-    const run = new Leaving(`
+    const run = new Leaving(`${says}
       import { Worker } from "node:worker_threads";
       const fillsStandardError = \`
         const { writeSync } = require("node:fs");
@@ -296,7 +308,7 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
         }
       \`;
       export default {
-        activate() { setInterval(() => {}, 1000); },
+        activate() { setInterval(() => { if (process.exitCode !== undefined) says("knows its code"); }, 10); },
         deactivate() {
           new Worker(fillsStandardError, { eval: true });
           const until = Date.now() + 1900;
@@ -306,7 +318,7 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
     `);
     run.child.stderr?.pause();
     await run.ask();
-    await run.written("record.txt", "stop");
+    await run.written("said.txt", "knows its code");
     run.child.stderr?.resume();
 
     const { code, said } = await run.end();
@@ -424,6 +436,18 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
     expect(after).toBeLessThan(longerBound);
   });
 
+  it("comes at the bound with stop's code for a library of the plan whose unloading never returns", async () => {
+    const run = await new Leaving("export default { activate() {} };", { stubHost: { libraries: [lasting()] } }).ask();
+
+    const { code, after, said } = await run.end();
+
+    expect(run.record).toContain("stop");
+    expect(said).toContain("lasting: its unloading never returns");
+    expect(code, said).toBe(runExit);
+    expect(after).toBeGreaterThanOrEqual(bound);
+    expect(said).toContain(`${opening}${leftOpen}`);
+  });
+
   it("is counted once for a process, and refused to whoever asks again", () => {
     const asks = `
       const addon = require(${JSON.stringify(defaultWireAddonPath())});
@@ -437,24 +461,33 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
     expect(asked.stderr).toContain("the end of this process is bounded already");
   });
 
-  const writesMuch = `export default { activate() { setInterval(() => {}, 1000); }, deactivate() { process.stdout.write("x".repeat(${longText})); } };`;
+  /** In several writes, since what the program says itself may come between two of them. */
+  const writesMuch = (stream: "stdout" | "stderr"): string => `
+    export default {
+      activate() { setInterval(() => {}, 1000); },
+      deactivate() { for (let part = 0; part < 4; part++) process.${stream}.write("#".repeat(${longText / 4})); },
+    };
+  `;
 
-  it("loses nothing of what a plugin wrote to a pipe that is read only once the bound came", async () => {
-    const run = await new Leaving(writesMuch, { output: "pipe" }).ask();
+  it.each(["stdout", "stderr"] as const)("loses nothing of what a plugin wrote to a pipe on %s that is read only after the bound came", async (stream) => {
+    const run = new Leaving(writesMuch(stream), { output: "pipe" });
     const closed = new Promise((resolve) => run.child.on("close", resolve));
-    await pause(bound + 200);
     let read = 0;
-    run.child.stdout?.on("data", (chunk: Buffer) => (read += chunk.length));
+    run.child[stream]?.on("data", (chunk: Buffer) => (read += chunk.toString().split("#").length - 1));
+    run.child[stream]?.pause();
+    await run.ask();
+    await pause(bound + late);
+    run.child[stream]?.resume();
 
-    const { code, said } = await run.end();
+    const { said } = await run.end();
     await closed;
 
-    expect(code, said).toBe(runExit);
+    expect(said).toContain(opening);
     expect(read).toBe(longText);
   });
 
   it("comes all the same when nobody reads what a plugin wrote", async () => {
-    const run = await new Leaving(writesMuch, { output: "pipe" }).ask();
+    const run = await new Leaving(writesMuch("stdout"), { output: "pipe" }).ask();
 
     const ended = await run.end();
 

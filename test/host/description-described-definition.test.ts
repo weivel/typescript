@@ -7,6 +7,7 @@ import { DescribedKind, DescribedReturn, DescribedRole, descriptionStructs } fro
 import type { DescribedParameter, Description } from "../../src/host/description/reader.ts";
 import type { BlockingCalls, BoundDefinition, DescriptionCheck } from "../../src/host/index.ts";
 import { standardBlockingCalls } from "../../src/program/wire/blocking.ts";
+import { lentDeskOf } from "../library/waits.ts";
 import { realStandard } from "../real-standard.ts";
 import { describedDescription, describedLibraryPath } from "./world.ts";
 
@@ -75,9 +76,9 @@ function lenderDescription(): Description {
 }
 
 interface Lending {
-  /** The walker's struct, the mirror's, or null to lend none. */
-  readonly definition?: "walker" | "mirror" | null;
-  /** The walker's description, the mirror's, a fresh copy of the walker's per loan, one the check refuses, or null to lend none. */
+  /** The walker's struct, the mirror's, the waits library's desk, or null to lend none. */
+  readonly definition?: "walker" | "mirror" | "desk" | null;
+  /** The walker's description, the mirror's, a fresh copy of the walker's or the desk's per loan, one the check refuses, or null to lend none. */
   readonly description?: "walker" | "mirror" | "copied" | "malformed" | null;
   readonly blockingCalls?: BlockingCalls;
   /** Where the lender records what it does; a list of its own when absent. */
@@ -114,11 +115,12 @@ function lenderOf(lending: Lending = {}, withCheck = true): Lender {
   binaries.push(binary);
   const walker = symbolOf(binary, "described_walker_definition");
   const walkerDescription = describedDescription("described-walker");
-  const lentDefinition = lending.definition === null ? null : lending.definition === "mirror" ? symbolOf(binary, "described_mirror_definition") : walker;
+  const desk = lending.definition === "desk" ? lentDeskOf(realStandard()) : undefined;
+  const lentDefinition = lending.definition === null ? null : lending.definition === "mirror" ? symbolOf(binary, "described_mirror_definition") : (desk?.definition ?? walker);
   const lentDescriptions = {
     walker: () => walkerDescription,
     mirror: () => describedDescription("described-mirror"),
-    copied: () => copyOf(walkerDescription),
+    copied: () => copyOf(desk?.description ?? walkerDescription),
     malformed: () => malformedCopyOf(walkerDescription),
   };
   const describe = (): object | null => (lending.description === null ? null : lentDescriptions[lending.description ?? "walker"]());
@@ -263,6 +265,26 @@ describe("definitions described beside them by one description", () => {
   });
 });
 
+describe("what is handed to a definition described beside it, where there is a pool", () => {
+  it("is heard through one C definition of the lender's library, however many answers carry the definition", async () => {
+    const pool = standardBlockingCalls(realStandard())!;
+    const made = vi.spyOn(pool, "makeDefinition");
+    const { lender } = lenderOf({ definition: "desk", description: "copied", blockingCalls: pool });
+    const heard: number[] = [];
+    const told = { hear: ({ value }: { value: number }) => void heard.push(value) };
+    const answers = 50;
+
+    for (let answer = 0; answer < answers; answer += 1) {
+      const loan = (await lender.lend!()) as Loan;
+      await loan.walker!.tell!({ told, times: 1 });
+      loan.release();
+    }
+
+    expect(heard).toHaveLength(answers);
+    expect(made).toHaveBeenCalledTimes(1);
+  });
+});
+
 /** The standard's pool, recording the address of each description it prepares the calls of and the calls it releases. */
 function recordedPool(events: string[] = []): { blockingCalls: BlockingCalls; prepared: { description: bigint; calls: bigint }[]; released: bigint[] } {
   const pool = standardBlockingCalls(realStandard())!;
@@ -274,7 +296,8 @@ function recordedPool(events: string[] = []): { blockingCalls: BlockingCalls; pr
       prepared.push({ description: koffi.address(description), calls: calls! });
       return calls;
     },
-    call: (calls, definition, operation, argumentsAddress) => pool.call(calls, definition, operation, argumentsAddress),
+    begin: () => pool.begin(),
+    makeDefinition: (description) => pool.makeDefinition(description),
     release: (calls) => {
       released.push(calls);
       events.push("calls released");

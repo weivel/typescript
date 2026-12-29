@@ -101,9 +101,12 @@ option and the same default in every language's host program (`src/program/endin
   handler runs and no library is unloaded, since either may hang. What a blocking call still running holds, its handles
   and its library, is never freed under it.
 - What was written to `process.stdout` and `process.stderr` goes out first as long as somebody reads it, for at most a
-  second. A pipe nobody reads keeps the rest, and so does a program whose own thread is held. The line itself is lost
-  only where nobody reads or where the machine gives no thread of the process a turn in that second. In Bun the two
-  streams take nothing more from then on, so what is written in that second is lost.
+  second, also where a write to a full pipe holds the program's own thread, as on Windows: the end waits for both
+  pipes to be read (`FlushFileBuffers`). A pipe nobody reads keeps the rest and takes no time from the other, but a
+  plugin whose own thread is stuck writing to it never writes what would have come after, to either. What a program
+  whose thread something else holds had not handed over yet is lost. The line itself is lost only where nobody reads
+  or where the machine gives no thread of the process a turn in that second. In Bun the two streams take nothing more
+  from then on, so what is written in that second is lost.
 - A terminate signal that arrives once the run ended, while something a plugin or a library left still holds the
   process, ends it at once in the same way. A further one that arrives before the run ended changes nothing. From the
   run's end on the signals reach the addon alone, so one that comes while Node itself is ending cannot end the process
@@ -167,8 +170,8 @@ rather than waiting for the loop it holds. The run's end keeps rev 48's and rev 
 the exports' connections ended and each one's drop's cancels awaited, then the plugins released, then every withdrawn
 provider awaited idle, then each import ended and every mirror forgotten and released, and the wire closed while the
 libraries whose contracts it took are still loaded. What does not cross yet: a definition or a description in a value
-(a listener handed across, a definition answered). The program also hands its host the standard's pool, so a
-`@blocking` C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
+(a listener handed across, a definition answered). The program also hands its host the standard's pool, so
+every `@blocking` C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
 
 A process may start and end one host after another, as an application's plugin entry does. A wire closed lets go of its
 callback and buffers with its engine, so nothing of the run stays reachable through it, and the pool of the `@blocking`
@@ -183,4 +186,6 @@ its handles, as when only its connection ends.
 A wire still open when its environment tears down (a worker terminated, or the process ending) stops waking the loop
 at once, and its connections are ended and its threads joined and freed on a thread of its own, so a provider or a
 `@blocking` operation still running never holds the teardown; what it holds is freed once it returns, or ends with the
-process.
+process. The memory such an operation was handed stays the addon's until then and is freed with its return, so a
+program that ends one worker after another in the middle of calls keeps nothing its calls were handed. What the
+operation answers after its environment ended, a handle it opened among it, nobody is left to release.

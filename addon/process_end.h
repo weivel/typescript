@@ -47,6 +47,12 @@ uint32_t heard_terminate_signals(void);
 /** Writes to standard error past every stream and its lock; waits for as long as a full pipe is not read. */
 void write_to_standard_error(const char *text, size_t length);
 
+/**
+ * Where a write to standard output or standard error holds the thread that makes it until its pipe is read, waits until
+ * somebody read all of both, for ever when nobody does.
+ */
+void await_the_output_read(void);
+
 /** Ends the process where it stands: an exit handler or a library that is unloaded may hang. */
 void end_where_it_stands(int32_t code);
 

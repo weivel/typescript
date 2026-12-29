@@ -170,6 +170,11 @@ export class Standard {
     return koffi.address(this.#native.symbol("weivel_standard_calls_invoke", "uint8_t"));
   }
 
+  /** The address of weivel_standard_closures_make, which the addon calls. */
+  closuresMakeAddress(): bigint {
+    return koffi.address(this.#native.symbol("weivel_standard_closures_make", "uint8_t"));
+  }
+
   /** Validates a JSON manifest and, only when it is valid, reads it, as weivel_standard_load_manifest does. */
   loadManifest(json: string, options?: ValidationOptions): ManifestAnswer {
     const document = utf8(json);
