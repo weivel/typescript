@@ -407,16 +407,16 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
     const until = Date.now() + Number(process.env.FOR ?? 45) * 1000; let rounds = 0, bad = 0;
     const one = async (kind: number) => {
       while (Date.now() < until) {
-        const run = await new Leaving("export default { activate() {} };", { bound: 6000 }).ask();
+        const run = await new Leaving("export default { activate() {} };", { bound: 9000 }).ask();
         if (kind === 1) { await pause(rounds % 40); run.askAgain(); }
         const pid = run.child.pid!;
         const looks = setTimeout(() => {
-          const looked = spawnSync("bash", ["-c", `cd /proc/${pid}/task; for t in *; do echo "T $t $(cat $t/comm) $(cut -d' ' -f3,14,15 $t/stat) $(cat $t/wchan) $(grep -E 'SigBlk|SigPnd|ShdPnd' $t/status | tr '\\n\\t' '  ') $(sudo cat $t/syscall)"; done; sudo gdb -p ${pid} -batch -ex 'thread apply all bt 25' 2>&1 | grep -E '^#|^Thread' | cut -c1-200`], { encoding: "utf8" });
+          const looked = spawnSync("bash", ["-c", `cd /proc/${pid}/task; for t in *; do echo "T $t $(cat $t/comm) $(cut -d' ' -f3,14,15 $t/stat) $(cat $t/wchan) $(grep -E 'SigBlk|SigPnd|ShdPnd' $t/status | tr '\\n\\t' '  ') $(sudo cat $t/syscall)"; done; sudo gdb -p ${pid} -batch -ex 'thread 1' -ex 'bt 60' -ex 'info registers rip' 2>&1 | grep -E '^#|^Thread|^rip' | cut -c1-260`], { encoding: "utf8" });
           appendFileSync("/tmp/stress.txt", "LOOK " + looked.stdout + looked.stderr + "\n");
         }, 3500);
         const { code, signal, after, said } = await (kind === 2 ? run.askUntilTheEnd() : run.end());
         clearTimeout(looks); rounds++;
-        if (code !== runExit || after > 5000) { bad++; appendFileSync("/tmp/stress.txt", JSON.stringify({ kind, code, signal, after, record: run.record, said }) + "\n"); }
+        if (code !== runExit || after > 3400) { bad++; appendFileSync("/tmp/stress.txt", JSON.stringify({ kind, code, signal, after, record: run.record, said }) + "\n"); }
       }
     };
     await Promise.all((process.env.KINDS ?? "2").split(",").map(Number).map(one));
