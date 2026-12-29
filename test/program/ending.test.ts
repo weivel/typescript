@@ -2,7 +2,6 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { setImmediate as turn } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { sharedLibraryFileName } from "../../src/core/index.ts";
 import { failedRunExit } from "../../src/program/index.ts";
@@ -127,13 +126,18 @@ class Leaving {
     this.#program.requestStop();
   }
 
-  /** Asks again and again, as often as this process can, until the program is gone. */
+  /**
+   * Asks again every millisecond until the program is gone.
+   *
+   * @implNote Never faster: V8 begins a sleep of a millisecond again at each signal, once in a process, so a program
+   * that is sent the next one before it handled the last stands still in it until its bound.
+   */
   async askUntilTheEnd(): Promise<Ended> {
     let isGone = false;
     const ended = this.end().finally(() => (isGone = true));
     while (!isGone) {
       this.askAgain();
-      await turn();
+      await pause(1);
     }
     return ended;
   }
@@ -404,14 +408,16 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
   });
 
   it("comes with stop's code however many requests follow until the process is gone", { timeout: 10 * allowance }, async () => {
-    const codes: (number | null | string)[] = [];
+    const others: Ended[] = [];
     for (let round = 0; round < 60; round++) {
       const run = await new Leaving("export default { activate() {} };", { bound: longerBound }).ask();
-      const { code, signal } = await run.askUntilTheEnd();
-      codes.push(code ?? signal);
+      const ended = await run.askUntilTheEnd();
+      if (ended.code !== runExit) {
+        others.push(ended);
+      }
     }
 
-    expect(codes).toEqual(codes.map(() => runExit));
+    expect(others).toEqual([]);
   });
 
   it("comes at the bound with stop's code for a timer left open, without running what a library would hang in as the process exits", async () => {
