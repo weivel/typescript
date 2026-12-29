@@ -1,7 +1,6 @@
 /**
  * Terminates one worker after another in the middle of a blocking call, lets every ten calls return together, and
- * prints as one line of JSON what the library counted and how much memory the process held after the first ten and at
- * the end.
+ * prints as one line of JSON what the library counted and how many megabytes the process held after each ten.
  *
  * node|bun <this, bundled> <the worker, bundled> <standard> <addon> <workers> <characters of a text> <times each call is handed it>
  */
@@ -21,7 +20,7 @@ async function abandonedCall(waits: Waits, seed: number, waiting: number): Promi
 
 let returned = 0;
 let changed = 0;
-let first = 0;
+const held: number[] = [];
 for (let seed = 0; seed < Number(workers); seed += together) {
   const waits = new Waits();
   for (let at = 0; at < together; at++) {
@@ -31,9 +30,7 @@ for (let seed = 0; seed < Number(workers); seed += together) {
   await waits.returned(together);
   returned += waits.counts.returned;
   changed += waits.counts.changed;
-  if (seed === 0) {
-    first = megabytes();
-  }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  held.push(megabytes());
 }
-await new Promise((resolve) => setTimeout(resolve, 200));
-process.stdout.write(`${JSON.stringify({ returned, changed, first, last: megabytes() })}\n`);
+process.stdout.write(`${JSON.stringify({ returned, changed, held })}\n`);
