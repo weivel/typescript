@@ -292,7 +292,7 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
   });
 
   it("comes with stop's code for a run that stops while the last words are said, and says them once", async () => {
-    const run = new Leaving(`
+    const run = new Leaving(`${says}
       import { Worker } from "node:worker_threads";
       const fillsStandardError = \`
         const { writeSync } = require("node:fs");
@@ -308,7 +308,7 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
         }
       \`;
       export default {
-        activate() { setInterval(() => {}, 1000); },
+        activate() { setInterval(() => { if (process.exitCode !== undefined) says("knows its code"); }, 10); },
         deactivate() {
           new Worker(fillsStandardError, { eval: true });
           const until = Date.now() + 1900;
@@ -318,7 +318,7 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
     `);
     run.child.stderr?.pause();
     await run.ask();
-    await run.written("record.txt", "stop");
+    await run.written("said.txt", "knows its code");
     run.child.stderr?.resume();
 
     const { code, said } = await run.end();
