@@ -1,0 +1,26 @@
+name: Probe
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    uses: naula/workflows/.github/workflows/test.yml@main
+    with:
+      toolchains: node cmake
+      runners: '["ubuntu-latest"]'
+      cmake_version: '4.4.4'
+      cmake_configure: ''
+      cmake_build: ''
+      cmake_test: ''
+      node_install: npm ci
+      node_build: npm run build
+      node_test: bash test/probe.sh
+    secrets:
+      envPAT: ${{ secrets.PAT }}
