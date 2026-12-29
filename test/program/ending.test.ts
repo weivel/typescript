@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { setImmediate as turn } from "node:timers/promises";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { sharedLibraryFileName } from "../../src/core/index.ts";
 import { failedRunExit } from "../../src/program/index.ts";
 import { defaultWireAddonPath } from "../../src/program/wire/addon.ts";
 import { bundleRelocatedProgram, killEveryChild, startChildProgram, type ChildProgram, type RelocatedProgram } from "./child.ts";
@@ -19,6 +20,10 @@ const bundlingTimeout = 180_000;
 const runExit = 7;
 /** Far more than any platform's pipe holds. */
 const longText = 1 << 20;
+
+/** A library of the plan that is loaded like any other, and whose unloading never returns. */
+const lastingDirectory = join(import.meta.dirname, "..", "..", "native", "test", "lasting");
+const lasting = { binary: join(lastingDirectory, sharedLibraryFileName("lasting")), declaration: join(lastingDirectory, "library.json") };
 
 const manifest = { contracts: { "weivel.typescript": 1 }, importName: "alpha", language: "typescript", entry: "entry.mjs", services: {} };
 
@@ -422,6 +427,18 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
 
     expect(code, said).toBe(runExit);
     expect(after).toBeLessThan(longerBound);
+  });
+
+  it("comes at the bound with stop's code for a library of the plan whose unloading never returns", async () => {
+    const run = await new Leaving("export default { activate() {} };", { stubHost: { libraries: [lasting] } }).ask();
+
+    const { code, after, said } = await run.end();
+
+    expect(run.record).toContain("stop");
+    expect(said).toContain("lasting: its unloading never returns");
+    expect(code, said).toBe(runExit);
+    expect(after).toBeGreaterThanOrEqual(bound);
+    expect(said).toContain(`${opening}${leftOpen}`);
   });
 
   it("is counted once for a process, and refused to whoever asks again", () => {

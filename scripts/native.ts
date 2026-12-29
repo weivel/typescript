@@ -11,7 +11,7 @@ interface BuiltTarget {
 }
 
 interface NativeLibrary {
-  /** The CMake project: a path under `siblings/`, or this repository's own `addon`. */
+  /** The CMake project: a path under `siblings/`, or one of this repository's own where `own` is set. */
   sibling: string;
   own?: boolean;
   /** The build directory's name under `build/`, kept short since MSBuild's paths below it are long. */
@@ -28,6 +28,7 @@ const buildDirectory = join(repositoryRoot, "build");
 const nativeDirectory = join(repositoryRoot, "native");
 const testLibraryDirectory = join(nativeDirectory, "test");
 const stubHostDirectory = join(testLibraryDirectory, "stub-host");
+const lastingDirectory = join(testLibraryDirectory, "lasting");
 
 const nativeLibraries: NativeLibrary[] = [
   {
@@ -112,6 +113,14 @@ const nativeLibraries: NativeLibrary[] = [
     ],
     companions: [],
   },
+  {
+    sibling: join("test", "library", "lasting"),
+    own: true,
+    buildName: "lasting",
+    targets: [{ target: "lasting", fileName: sharedLibraryFileName("lasting"), destination: lastingDirectory }],
+    configureDefinitions: [],
+    companions: [{ source: "library.json", destination: join(lastingDirectory, "library.json") }],
+  },
 ];
 
 function isMissingProgram(error: unknown): boolean {
@@ -171,6 +180,7 @@ function buildNativeLibrary(library: NativeLibrary): void {
 }
 
 mkdirSync(stubHostDirectory, { recursive: true });
+mkdirSync(lastingDirectory, { recursive: true });
 for (const library of nativeLibraries) {
   buildNativeLibrary(library);
 }

@@ -6,7 +6,7 @@ Tests of the host program, in process and as a child process, and the helpers th
 - [closed-wire.test.ts](../../../../test/program/closed-wire.test.ts) - wires and pools closed in the middle of calls: every call settles, and no wire and no thread is left
 - [closing-rounds.ts](../../../../test/program/closing-rounds.ts) - the rounds of that test, a program for Node and Bun that closes at random moments and prints what is left
 - [console-relay.ts](../../../../test/program/console-relay.ts) - on Windows, a child run in a console of its own that is sent CTRL_BREAK_EVENT
-- [ending.test.ts](../../../../test/program/ending.test.ts) - the end of the bundled command line at its bound: a plugin that never leaves, holds the thread, leaves a timer and a socket open, or wrote more than the pipe holds
+- [ending.test.ts](../../../../test/program/ending.test.ts) - the end of the bundled command line at its bound: a plugin that never leaves, holds the thread, leaves a timer and a socket open, or wrote more than the pipe holds, and a library of the plan whose unloading never returns
 - [events.test.ts](../../../../test/program/events.test.ts) - the run's events: offered typed to a plugin declaring any, closed, forgotten, and the wake against a due tick
 - [held-handles.test.ts](../../../../test/program/held-handles.test.ts) - a process ending while blocking calls hold handles: at its bound, and by itself once they returned
 - [held-reels.ts](../../../../test/program/held-reels.ts) - the program of that test, which destroys its host under the calls and prints what the library counted
