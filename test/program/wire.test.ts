@@ -207,7 +207,7 @@ describe("the wire between two JavaScript programs", () => {
     const probe = await mirror;
     const cursor = (await probe.open!({ label: "held" })) as { release(): void };
     await probe.open!({ label: "idle" });
-    const stepping = [1, 2].map(() => probe.step!({ cursor, points: [] }));
+    const stepping = Promise.allSettled([1, 2].map(() => probe.step!({ cursor, points: [] })));
     await vi.waitFor(() => expect(settles).toHaveLength(2));
     exporter.close();
     expect(released).toEqual([idle]);
@@ -216,7 +216,7 @@ describe("the wire between two JavaScript programs", () => {
     expect(released).toEqual([idle]);
     settles[1]!(1);
     await vi.waitFor(() => expect(released).toEqual([idle, held]));
-    for (const outcome of await Promise.allSettled(stepping)) {
+    for (const outcome of await stepping) {
       expect(outcome).toMatchObject({ reason: { status: Status.OutcomeUnknown } });
     }
   });
@@ -235,6 +235,35 @@ describe("the wire between two JavaScript programs", () => {
     answers!(late);
     await expect(opening).rejects.toMatchObject({ status: Status.OutcomeUnknown });
     await vi.waitFor(() => expect(released).toEqual([late]));
+  });
+
+  it.each([
+    ["null", () => { throw null; }],
+    ["a value with no text", () => { throw Object.create(null); }],
+  ])("runs every release a method kept past the close though each throws %s and the log throws too", async (_, fails) => {
+    let released = 0;
+    let settles: ((moved: number) => void) | undefined;
+    const twice = { walk: "opened twice" };
+    const { exporter, probe: mirror } = pair({
+      open: () => twice,
+      step: () => new Promise<number>((resolve) => (settles = resolve)),
+      release_cursor: () => (released++, fails()),
+    }, {}, probeContract, { log: () => { throw new Error("the log threw"); } });
+    const probe = await mirror;
+    const cursor = await probe.open!({ label: "once" });
+    await probe.open!({ label: "again" });
+    const stepping = expect(probe.step!({ cursor, points: [] })).rejects.toMatchObject({ status: Status.OutcomeUnknown });
+    await vi.waitFor(() => expect(settles).toBeDefined());
+    exporter.close();
+    await stepping;
+    expect(released).toBe(0);
+    settles!(1);
+    await vi.waitFor(() => expect(released).toBe(2));
+  });
+
+  it("answers a call whose method throws a value with no text", async () => {
+    const { probe: mirror } = pair({ scalars: () => { throw Object.create(null); } });
+    await expect((await mirror).scalars!({ flags: 1 })).rejects.toMatchObject({ status: Status.Refused });
   });
 
   it("begins no method once a method closed the wire, and refuses the calls it had not begun", async () => {

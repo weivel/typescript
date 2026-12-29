@@ -61,10 +61,13 @@ interface ServedCall {
   readonly operation: number;
 }
 
-/** A release no method running at the close may be overtaken by: the object, and what releases it. */
-interface HeldRelease {
-  readonly object: object;
-  release(): void;
+/** What a thrown value says; one that cannot be read as text says so. */
+function thrownText(error: unknown): string {
+  try {
+    return error instanceof Error ? String(error.message) : String(error);
+  } catch {
+    return "a value with no text";
+  }
 }
 
 /** What a served call is settled with whose method was never begun, since the wire closed first. */
@@ -193,8 +196,10 @@ export class Wire {
   readonly #serving = new Map<number, ServedCall>();
   /** The objects each method was handed as handles, from its beginning until it settled, the wire's close included. */
   readonly #running = new Map<number, ReadonlySet<object>>();
-  /** The releases that wait for a running method, which only a closed wire has: before that the engine holds them. */
-  #heldReleases: HeldRelease[] = [];
+  /** How many running methods each object was handed to. */
+  readonly #holders = new Map<object, number>();
+  /** The releases of an object that wait for its holders, which only a closed wire has: before, the engine holds them. */
+  readonly #heldReleases = new Map<object, (() => void)[]>();
   /** Where the objects the inputs being read name as handles are noted. */
   #handed: Set<object> | undefined;
   /** What the records being acted on hold that was not acted on yet. */
@@ -655,13 +660,16 @@ export class Wire {
         return unbegun;
       }
       this.#running.set(call, handed);
+      for (const object of handed) {
+        this.#holders.set(object, (this.#holders.get(object) ?? 0) + 1);
+      }
       return (method as (inputs: unknown) => unknown).call(served.implementation, inputs);
     };
     serving
       .run({ addon: this.#addon, call }, () => Promise.resolve().then(begins))
       .then(
         (answered) => {
-          this.#running.delete(call);
+          this.#settled(call);
           if (answered === unbegun) {
             return;
           }
@@ -676,15 +684,14 @@ export class Wire {
           }
         },
         (error: unknown) => {
-          this.#running.delete(call);
+          this.#settled(call);
           if (!this.#serving.has(call)) {
-            this.#releaseHeld();
             return;
           }
           const described = error instanceof DescribedCallError;
           const status = described ? error.status : Status.Refused;
           this.#answer(call, served.description, operation, status === Status.Ok ? Status.Refused : status, {
-            detail: described ? error.detail : error instanceof Error ? error.message : String(error),
+            detail: described ? error.detail : thrownText(error),
             fix: described ? error.fix : null,
           });
         },
@@ -755,8 +762,7 @@ export class Wire {
     if (this.#open) {
       this.#runRelease(served, name, object);
     } else {
-      this.#heldReleases.push({ object, release: () => this.#runRelease(served, name, object) });
-      this.#releaseHeld();
+      this.#releaseOnceUnheld(served, name, object);
     }
   }
 
@@ -768,17 +774,46 @@ export class Wire {
     try {
       (release as (handle: object) => void).call(served.implementation, object);
     } catch (error) {
-      this.#listener.log?.("warning", `${name} threw: ${(error as Error).message}`);
+      this.#warnOfRelease(`${name} threw: ${thrownText(error)}`);
     }
   }
 
-  /** Runs each held release no running method was handed the object of. */
-  #releaseHeld(): void {
-    const running = [...this.#running.values()];
-    const due = this.#heldReleases.filter(({ object }) => !running.some((handed) => handed.has(object)));
-    this.#heldReleases = this.#heldReleases.filter((held) => !due.includes(held));
-    for (const held of due) {
-      held.release();
+  /** Logs what a release threw; a log that throws too is let go, since the releases after this one still have to run. */
+  #warnOfRelease(text: string): void {
+    try {
+      this.#listener.log?.("warning", text);
+    } catch {}
+  }
+
+  /** Releases an object of a closed wire, now or once the last running method it was handed to settled. */
+  #releaseOnceUnheld(served: ServedCapability, name: string, object: object): void {
+    if (!this.#holders.has(object)) {
+      this.#runRelease(served, name, object);
+      return;
+    }
+    const release = (): void => this.#runRelease(served, name, object);
+    const waiting = this.#heldReleases.get(object);
+    if (waiting === undefined) {
+      this.#heldReleases.set(object, [release]);
+    } else {
+      waiting.push(release);
+    }
+  }
+
+  /** Lets go of what a method was handed, running each release that waited for it alone. */
+  #settled(call: number): void {
+    const handed = this.#running.get(call) ?? [];
+    this.#running.delete(call);
+    for (const object of handed) {
+      const left = this.#holders.get(object)! - 1;
+      if (left > 0) {
+        this.#holders.set(object, left);
+        continue;
+      }
+      this.#holders.delete(object);
+      const due = this.#heldReleases.get(object) ?? [];
+      this.#heldReleases.delete(object);
+      due.forEach((release) => release());
     }
   }
 
@@ -788,10 +823,9 @@ export class Wire {
     for (const { name, release } of handleAnswers(served.description, operation)) {
       const object = values[name];
       if (typeof object === "object" && object !== null && this.#handleReference(object) === undefined) {
-        this.#heldReleases.push({ object, release: () => this.#runRelease(served, release, object) });
+        this.#releaseOnceUnheld(served, release, object);
       }
     }
-    this.#releaseHeld();
   }
 
   #letGo(token: number, reference: number, generation: number): void {
