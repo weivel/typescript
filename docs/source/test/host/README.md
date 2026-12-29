@@ -16,6 +16,7 @@ Tests of the `host` module against the real core, the standard and their test li
 - [description-held-handles.test.ts](../../../../test/host/description-held-handles.test.ts) - a handle released or unloaded while a blocking call that was handed it runs or waits for a worker
 - [description-limits.test.ts](../../../../test/host/description-limits.test.ts) - the depth limit, reached on any stack
 - [description-pool.test.ts](../../../../test/host/description-pool.test.ts) - a blocking operation on the standard's pool, answering while libuv's pool is busy, its close, and what is freed and built once
+- [description-pooled-calls.test.ts](../../../../test/host/description-pooled-calls.test.ts) - blocking calls that take structs, texts, counted numbers, handles and definitions on the pool: all at once, their memory and lines kept until they return
 - [description-refused-calls.test.ts](../../../../test/host/description-refused-calls.test.ts) - a blocking call koffi's full queue refuses giving back all it held, and a release that throws holding up no other
 - [description-unload.test.ts](../../../../test/host/description-unload.test.ts) - unloading a library while a blocking call runs in it
 - [description.test.ts](../../../../test/host/description.test.ts) - a described definition loaded through the host and called

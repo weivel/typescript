@@ -1,0 +1,27 @@
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { build } from "esbuild";
+import { beforeAll, describe, expect, it } from "vitest";
+import { defaultWireAddonPath } from "../../src/program/wire/addon.ts";
+import { standardLibraryPath } from "../real-standard.ts";
+
+const bundles = join(import.meta.dirname, "..", "..", "build", "tests");
+const programs = ["abandoned-calls", "abandoned-calls-worker"];
+const workers = 40;
+const charactersPerCall = 8 * 1_048_576;
+
+beforeAll(async () => {
+  await build({ entryPoints: programs.map((name) => join(import.meta.dirname, `${name}.ts`)), outdir: bundles, outExtension: { ".js": ".mjs" }, bundle: true, format: "esm", platform: "node", target: "node22", external: ["koffi"], logLevel: "silent" });
+});
+
+describe("a blocking call whose worker was terminated", () => {
+  it("reads all it was handed until it returned, and leaves none of it behind", () => {
+    const [program, worker] = programs.map((name) => join(bundles, `${name}.mjs`)) as [string, string];
+    const ran = spawnSync(process.execPath, [program, worker, standardLibraryPath, defaultWireAddonPath(), String(workers), String(charactersPerCall)], { encoding: "utf8", windowsHide: true, timeout: 100_000 });
+
+    expect(ran.status, ran.stderr).toBe(0);
+    const { returned, changed, first, last } = JSON.parse(ran.stdout) as Record<"returned" | "changed" | "first" | "last", number>;
+    expect({ returned, changed }).toEqual({ returned: workers, changed: 0 });
+    expect(last - first).toBeLessThan(((workers - 10) * charactersPerCall) / 1_048_576 / 2);
+  }, 120_000);
+});

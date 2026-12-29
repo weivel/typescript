@@ -1,6 +1,9 @@
 Tests of the host program, in process and as a child process, and the helpers that bundle, run and stop a child on each platform.
 
 <!-- generated: source-children -->
+- [abandoned-calls-worker.ts](../../../../test/program/abandoned-calls-worker.ts) - the worker of that test, which makes one blocking call and is terminated inside it
+- [abandoned-calls.test.ts](../../../../test/program/abandoned-calls.test.ts) - a call whose worker was terminated reads its inputs to its end and leaves none of them behind
+- [abandoned-calls.ts](../../../../test/program/abandoned-calls.ts) - the program of that test, which ends worker after worker and prints what the library counted and the memory held
 - [b2-peer.ts](../../../../test/program/b2-peer.ts) - the peer of the 10.7 test, a program whose provider calls back into the program calling it
 - [child.ts](../../../../test/program/child.ts) - a relocated bundle of the program, a child run of it, its stop request, and killing every child left
 - [closed-wire.test.ts](../../../../test/program/closed-wire.test.ts) - wires and pools closed in the middle of calls: every call settles, and no wire and no thread is left

@@ -2,7 +2,7 @@ import koffi from "koffi";
 import { Status } from "../../core/constants.js";
 import { runEach } from "../../core/each.js";
 import { resolvedAnswer } from "./absent.js";
-import { CallArena } from "./arena.js";
+import { CallArena, KoffiMemory, type CallMemory } from "./arena.js";
 import { DescribedKind, DescribedRole } from "./layout.js";
 import type { HandedInDefinition, HandedInShape } from "./handed-in.js";
 import type { DescribedLayouts, LaidOutType, ReachPlan } from "./layouts.js";
@@ -34,10 +34,26 @@ export class ReleaseCall {
   }
 }
 
-/** Counts the calls running on koffi's worker thread, so the binary they run in is not closed under them. */
+/** Counts the blocking calls that run or wait to, so the binary they run in is not closed under them. */
 export interface CallTracking {
   begin(): void;
   end(): void;
+}
+
+/** What a call on the pool is handed after the context, a slot of eight bytes for each parameter. */
+export interface PoolArguments {
+  /** Every slot, a scalar in it as C passes it, until the call was made. */
+  readonly scalars: DataView;
+  /** What each slot points at, undefined for a scalar's. */
+  readonly pointers: readonly (object | null | undefined)[];
+}
+
+/** One call of a definition's operation on the standard's pool. */
+export interface PoolCall {
+  /** What the call reads and answers in, which lives until it returned though nobody is left to free it. */
+  readonly memory: CallMemory;
+  /** Calls operation `operation` of the definition with what follows its context, answering the status it returned. */
+  invoke(operation: number, parameters: PoolArguments): Promise<number>;
 }
 
 /** What one bound definition hands every call of an operation: its own function, context, releases and holdings. */
@@ -52,11 +68,8 @@ export interface OperationTarget {
   readonly isOpen: () => boolean;
   /** Whether the binary is still mapped, so a provider's release may still be called. */
   readonly canRelease: () => boolean;
-  /**
-   * Calls operation `operation` of the definition on the standard's pool, handed one pointer per parameter after the
-   * context at `argumentsAddress`, answering the status it returned; absent where no pool was given.
-   */
-  readonly poolCall?: (operation: number, argumentsAddress: bigint) => Promise<number>;
+  /** Begins a call on the standard's pool; undefined where no pool was given. */
+  readonly beginPoolCall: () => PoolCall | undefined;
 }
 
 /** How large a block an answer or a refusal is handed, and the size its leading `size` is set to, if it has one. */
@@ -80,6 +93,9 @@ function synchronously<Answer>(call: () => Answer): Answer {
   return synchronousCallBracket === undefined ? call() : synchronousCallBracket(call);
 }
 
+/** One argument of a call on the pool: as wide as the widest scalar. */
+const slotSize = 8;
+
 /** Writes a scalar input into its slot as C passes it. */
 function writeScalarSlot(view: DataView, at: number, kind: number, value: number | bigint): void {
   if (kind === DescribedKind.U32) {
@@ -93,33 +109,58 @@ function writeScalarSlot(view: DataView, at: number, kind: number, value: number
   }
 }
 
-/** A block an operation hands its provider as an answer or a refusal, emptied before the call, its leading size set. */
-class AnswerBlock {
+/** A block an operation hands its provider as an answer or a refusal, empty when it is handed over, its leading size set. */
+interface AnswerBlock {
+  readonly block: object;
+  /** What the provider wrote, once it returned. */
+  readonly view: DataView;
+}
+
+/** A block the calls of an operation share, one after another. */
+class SharedAnswerBlock implements AnswerBlock {
   readonly block: object;
   readonly view: DataView;
   readonly #bytes: Uint8Array;
 
-  constructor(readonly shape: BlockShape) {
-    this.block = koffi.alloc("uint8_t", shape.byteSize) as object;
-    const memory = koffi.view(this.block, shape.byteSize);
-    this.view = new DataView(memory);
-    this.#bytes = new Uint8Array(memory);
+  constructor(
+    readonly shape: BlockShape,
+    memory: CallMemory,
+  ) {
+    this.block = memory.allocate(shape.byteSize);
+    const bytes = koffi.view(this.block, shape.byteSize);
+    this.view = new DataView(bytes);
+    this.#bytes = new Uint8Array(bytes);
   }
 
-  empty(): this {
+  empty(): void {
     this.#bytes.fill(0);
     if (this.shape.leadingSize !== undefined) {
       this.view.setUint32(0, this.shape.leadingSize, littleEndian);
     }
-    return this;
-  }
-
-  free(): void {
-    koffi.free(this.block);
   }
 }
 
-const fixedBlocks = new FinalizationRegistry<readonly AnswerBlock[]>((blocks) => blocks.forEach((block) => block.free()));
+/** A block of one call, in its zeroed memory. */
+class OwnAnswerBlock implements AnswerBlock {
+  readonly block: object;
+
+  constructor(
+    readonly shape: BlockShape,
+    arena: CallArena,
+  ) {
+    this.block = arena.allocate(shape.byteSize);
+    if (shape.leadingSize !== undefined) {
+      koffi.encode(this.block, 0, "uint32_t", shape.leadingSize);
+    }
+  }
+
+  get view(): DataView {
+    const bytes = koffi.decode(this.block, 0, "uint8_t", this.shape.byteSize) as Uint8Array;
+    return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+}
+
+const fixedMemory = new FinalizationRegistry<CallMemory>((memory) => memory.free());
 
 /** An answer slot of an operation: what the provider writes into, and how it is read and freed. */
 interface AnswerSlot {
@@ -137,11 +178,9 @@ interface RefusalSlot {
 }
 
 /** The blocks one call hands its provider: one per answer slot, in slot order, and the refusal's. */
-interface CallBlocks {
-  readonly answers: readonly AnswerBlock[];
-  readonly refusal: AnswerBlock | undefined;
-  /** Whether the blocks were allocated for this call alone, so the call frees them. */
-  readonly ownedByCall: boolean;
+interface CallBlocks<Block extends AnswerBlock = AnswerBlock> {
+  readonly answers: readonly Block[];
+  readonly refusal: Block | undefined;
 }
 
 /** What one parameter is handed, worked out at the bind. */
@@ -172,10 +211,16 @@ function statusFromWorker(worker: WorkerFunction, parameters: readonly unknown[]
   });
 }
 
+/** Where a blocking call runs, away from the calling thread. */
+interface BlockingRoute {
+  readonly memory: CallMemory;
+  call(parameters: readonly unknown[]): Promise<number>;
+}
+
 /** What a caller of the bound object's method hands it: one value per input parameter, keyed by its name. */
 export type OperationInput = Readonly<Record<string, unknown>>;
 
-/** How an operation is called: on the calling thread, or on koffi's worker thread for one its description marks blocking. */
+/** How an operation is called: on the calling thread, or away from it for one its description marks blocking. */
 export interface OperationOptions {
   readonly blocking: boolean;
   /** Whether its provider calls a definition handed in during the call alone, never after it. */
@@ -194,8 +239,8 @@ export interface OperationOptions {
  * @implNote An operation that runs on the calling thread and whose answer carries no definition hands its provider
  * the same blocks on every call: a call runs to its end there, and every answer is copied out and released before the
  * call returns. A call made while another holds them, from a getter of its input or a function handed in, gets blocks of
- * its own. A blocking operation allocates its blocks per call, since calls may overlap on the worker thread, and so
- * does an operation whose answer may carry a definition, since that answer lives until its caller releases it.
+ * its own. A blocking operation allocates its blocks per call, since calls may overlap, and so does an operation whose
+ * answer may carry a definition, since that answer lives until its caller releases it.
  */
 export class OperationCall {
   readonly name: string;
@@ -212,11 +257,11 @@ export class OperationCall {
   readonly #steps: readonly ParameterStep[];
   readonly #answers: readonly AnswerSlot[];
   readonly #refusal: RefusalSlot | undefined;
-  readonly #fixed: CallBlocks | undefined;
+  readonly #fixed: CallBlocks<SharedAnswerBlock> | undefined;
+  /** Every call's scalars on their way to the pool, which copies them as it takes the call. */
+  readonly #scalarSlots: DataView;
   readonly #workers = new Map<bigint, WorkerFunction>();
   readonly #handedIn: (definition: string | null) => HandedInShape;
-  /** Whether every parameter after the context is a scalar, an answer or a refusal, so the pool can be handed it. */
-  readonly #poolable: boolean;
   readonly #operationIndex: number;
   readonly #borrows: boolean;
   #calling = false;
@@ -258,17 +303,24 @@ export class OperationCall {
     this.#answers = answers;
     this.#refusal = refusal;
     this.answerParameters = answers.map((slot) => slot.parameter);
-    this.#poolable =
-      this.#steps[0]?.role === "context" && this.#steps.slice(1).every((step) => step.role === "scalar" || step.role === "answer" || step.role === "refusal");
     this.keepsAnswers = answers.some((slot) => this.layouts.carriesDefinition(slot.parameter));
     if (!this.blocking && !this.keepsAnswers) {
-      this.#fixed = this.#allocateBlocks(false);
-      fixedBlocks.register(this, [...this.#fixed.answers, ...(this.#fixed.refusal === undefined ? [] : [this.#fixed.refusal])]);
+      const memory = new KoffiMemory();
+      this.#fixed = this.#allocateBlocks((shape) => new SharedAnswerBlock(shape, memory));
+      fixedMemory.register(this, memory);
     }
+    this.#scalarSlots = new DataView(new ArrayBuffer((this.#steps.length - 1) * slotSize));
     this.#proto = koffi.proto(
       "int",
-      this.#steps.map((step) => (step.role === "scalar" || step.role === "count" ? scalarTypes[step.parameter.kind]! : step.role === "reached" ? this.layouts.inputCallType(step.plan) : "void *")),
+      this.#steps.map((step) => this.#callTypeOf(step)),
     );
+  }
+
+  #callTypeOf(step: ParameterStep): string | KoffiType {
+    if (step.role === "scalar" || step.role === "count") {
+      return scalarTypes[step.parameter.kind]!;
+    }
+    return step.role === "reached" && !this.blocking ? this.layouts.inputCallType(step.plan) : "void *";
   }
 
   #stepOf(parameter: DescribedParameter): ParameterStep {
@@ -300,26 +352,27 @@ export class OperationCall {
     return { parameter, plan, type: undefined, shape: { byteSize: Math.max(pointerSize, 8), leadingSize: undefined } };
   }
 
-  #allocateBlocks(ownedByCall: boolean): CallBlocks {
+  #allocateBlocks<Block extends AnswerBlock>(allocate: (shape: BlockShape) => Block): CallBlocks<Block> {
     return {
-      answers: this.#answers.map((slot) => new AnswerBlock(slot.shape)),
-      refusal: this.#refusal === undefined ? undefined : new AnswerBlock(this.#refusal.shape),
-      ownedByCall,
+      answers: this.#answers.map((slot) => allocate(slot.shape)),
+      refusal: this.#refusal === undefined ? undefined : allocate(this.#refusal.shape),
     };
   }
 
-  /** Blocks emptied for one call: the operation's own fixed ones unless a call holds them, or ones for this call alone. */
-  #blocksForCall(fixedAreHeld = false): CallBlocks {
-    const blocks = (fixedAreHeld ? undefined : this.#fixed) ?? this.#allocateBlocks(true);
-    blocks.answers.forEach((block) => block.empty());
-    blocks.refusal?.empty();
-    return blocks;
+  /** Empty blocks for one call: the operation's own fixed ones unless a call holds them, or ones in the call's arena. */
+  #blocksForCall(arena: CallArena, fixedAreHeld = false): CallBlocks {
+    if (this.#fixed === undefined || fixedAreHeld) {
+      return this.#allocateBlocks((shape) => new OwnAnswerBlock(shape, arena));
+    }
+    this.#fixed.answers.forEach((block) => block.empty());
+    this.#fixed.refusal?.empty();
+    return this.#fixed;
   }
 
   /**
    * Calls the operation with `input` through `target`, every answer copied out before it settles, and released then
    * unless it carries a definition, which lives until the caller calls the answer's `release()`. A blocking operation
-   * runs on koffi's worker thread and answers a promise; every other one runs to its end before this returns.
+   * runs away from the calling thread and answers a promise; every other one runs to its end before this returns.
    *
    * @returns the answer on OK, `none` on NONE.
    * @throws DescribedCallError for any other status, and of OUTCOME_UNKNOWN for an answer that cannot be read; TypeError for an input its parameter does not hold, a name it
@@ -333,118 +386,81 @@ export class OperationCall {
     if (target.functionPointer === null) {
       throw new OperationNotOfferedError(this.definition, this.name);
     }
-    if (this.blocking && this.#poolable) {
-      return this.#invokeCounted(input, target, target.functionPointer);
-    }
-    refuseUnknownNames(input, this.inputNames, `${this.name}'s input`);
-    return this.blocking ? this.#invokeOnWorker(input, target, target.functionPointer) : this.#invokeHere(input, target, target.functionPointer);
+    return this.blocking ? this.#invokeBlocking(input, target, target.functionPointer) : this.#invokeHere(input, target, target.functionPointer);
   }
 
   #invokeHere(input: OperationInput, target: OperationTarget, functionPointer: object): unknown {
+    refuseUnknownNames(input, this.inputNames, `${this.name}'s input`);
     const nested = this.#calling;
     this.#calling = true;
     const arena = new CallArena();
-    const blocks = this.#blocksForCall(nested);
     const handedIn: HandedInDefinition[] = [];
-    let called = false;
     try {
+      const blocks = this.#blocksForCall(arena, nested);
       const writer = new StructWriter(target.structs, arena);
       const parameters = this.#prepare(writer, input, blocks, target.context, handedIn);
       const status = synchronously(() => koffi.call(functionPointer, this.#proto, ...parameters)) as number;
-      called = true;
       return this.#outcome(writer, status, blocks, target, false, handedIn);
     } finally {
       this.#calling = nested;
-      if (!called) {
-        this.#freeOwned(blocks);
-      }
       letGoOf(arena, handedIn);
     }
   }
 
   /**
-   * Calls the operation on koffi's worker thread. What the call holds is given back however it ends, also when koffi,
-   * whose queue is bounded, takes no more calls and throws.
-   */
-  async #invokeOnWorker(input: OperationInput, target: OperationTarget, functionPointer: object): Promise<unknown> {
-    const arena = new CallArena();
-    const blocks = this.#blocksForCall();
-    const handedIn: HandedInDefinition[] = [];
-    target.calls.begin();
-    try {
-      let status: number;
-      let writer: StructWriter;
-      try {
-        writer = new StructWriter(target.structs, arena);
-        const parameters = this.#prepare(writer, input, blocks, target.context, handedIn);
-        status = await statusFromWorker(this.#workerOf(functionPointer), parameters);
-      } catch (error) {
-        this.#freeOwned(blocks);
-        throw error;
-      }
-      return this.#outcome(writer, status, blocks, target, !target.isOpen(), handedIn);
-    } finally {
-      try {
-        letGoOf(arena, handedIn);
-      } finally {
-        target.calls.end();
-      }
-    }
-  }
-
-  /**
-   * Calls a blocking operation the pool can take, on the pool where one was given.
+   * Calls a blocking operation on the standard's pool, or on koffi's worker where no pool was given.
    *
    * @implNote The call counts as running before its input is read: reading it runs the caller's code, which may release
    * the very answer that holds the definition and the calls prepared for it.
    */
-  async #invokeCounted(input: OperationInput, target: OperationTarget, functionPointer: object): Promise<unknown> {
+  async #invokeBlocking(input: OperationInput, target: OperationTarget, functionPointer: object): Promise<unknown> {
     target.calls.begin();
     try {
       refuseUnknownNames(input, this.inputNames, `${this.name}'s input`);
-      const { poolCall } = target;
-      return await (poolCall === undefined ? this.#invokeOnWorker(input, target, functionPointer) : this.#invokeOnPool(input, target, poolCall));
+      const pooled = target.beginPoolCall();
+      return await this.#callThrough(pooled === undefined ? this.#workerRoute(functionPointer) : this.#poolRoute(pooled), input, target);
     } finally {
       target.calls.end();
     }
   }
 
   /**
-   * Calls the operation on the standard's pool, never libuv's (records spec 10.7, B2), its parameters laid out as the
-   * standard's calls take them: a slot per parameter after the context, and a pointer to each. What the call holds is
-   * given back however it ends, also when the pool refuses it by throwing.
+   * Calls the operation where `route` leads. What the call holds is given back once it returned and its answers were
+   * copied out, or when `route` does not take it, whoever still waits for it.
    */
-  async #invokeOnPool(input: OperationInput, target: OperationTarget, poolCall: NonNullable<OperationTarget["poolCall"]>): Promise<unknown> {
-    const arena = new CallArena();
-    const blocks = this.#blocksForCall();
-    const writer = new StructWriter(target.structs, arena);
-    const count = this.#steps.length - 1;
-    const memory = koffi.alloc("uint8_t", Math.max(1, count * 16)) as object;
-    const view = new DataView(koffi.view(memory, Math.max(1, count * 16)));
-    const base = koffi.address(memory);
+  async #callThrough(route: BlockingRoute, input: OperationInput, target: OperationTarget): Promise<unknown> {
+    const arena = new CallArena(route.memory);
+    const handedIn: HandedInDefinition[] = [];
     try {
-      let status: number;
-      try {
-        const parameters = this.#prepare(writer, input, blocks, target.context, []);
-        this.#steps.slice(1).forEach((step, at) => {
-          const value = parameters[at + 1];
-          if (step.role === "scalar") {
-            writeScalarSlot(view, at * 8, step.parameter.kind, value as number | bigint);
-          } else {
-            view.setBigUint64(at * 8, value === null ? 0n : koffi.address(value as object), true);
-          }
-          view.setBigUint64(count * 8 + at * 8, base + BigInt(at * 8), true);
-        });
-        status = await poolCall(this.#operationIndex, base + BigInt(count * 8));
-      } catch (error) {
-        this.#freeOwned(blocks);
-        throw error;
-      }
-      return this.#outcome(writer, status, blocks, target, !target.isOpen(), []);
+      const blocks = this.#blocksForCall(arena);
+      const writer = new StructWriter(target.structs, arena);
+      const parameters = this.#prepare(writer, input, blocks, target.context, handedIn);
+      const status = await route.call(parameters);
+      return this.#outcome(writer, status, blocks, target, !target.isOpen(), handedIn);
     } finally {
-      koffi.free(memory);
-      arena.free();
+      letGoOf(arena, handedIn);
     }
+  }
+
+  #workerRoute(functionPointer: object): BlockingRoute {
+    return { memory: new KoffiMemory(), call: (parameters) => statusFromWorker(this.#workerOf(functionPointer), parameters) };
+  }
+
+  /** The standard's pool, never libuv's (records spec 10.7, B2). */
+  #poolRoute(pooled: PoolCall): BlockingRoute {
+    return { memory: pooled.memory, call: (parameters) => pooled.invoke(this.#operationIndex, this.#argumentsOf(parameters)) };
+  }
+
+  #argumentsOf(parameters: readonly unknown[]): PoolArguments {
+    const pointers = this.#steps.slice(1).map((step, at) => {
+      const value = parameters[at + 1];
+      if (step.role !== "scalar" && step.role !== "count") {
+        return value as object | null;
+      }
+      writeScalarSlot(this.#scalarSlots, at * slotSize, step.parameter.kind, value as number | bigint);
+      return undefined;
+    });
+    return { scalars: this.#scalarSlots, pointers };
   }
 
   /** The operation at `functionPointer` as a koffi function, whose `async` calls it on the worker thread. */
@@ -458,6 +474,11 @@ export class OperationCall {
     return worker;
   }
 
+  /**
+   * @implNote koffi writes the inputs of a call on the calling thread as it makes it. A blocking call's are written into
+   * its arena, since the pool is handed addresses alone, and since koffi would hand its worker a caller's own bytes,
+   * which the caller may change, and the garbage collector free, while the call runs.
+   */
   #prepare(writer: StructWriter, input: OperationInput, blocks: CallBlocks, context: object | null, handedIn: HandedInDefinition[]): unknown[] {
     const parameters = new Array<unknown>(this.#steps.length);
     this.#steps.forEach((step, index) => {
@@ -484,7 +505,7 @@ export class OperationCall {
           return;
         }
         case "reached": {
-          const written = writer.written(step.plan, input[step.parameter.name], `${this.name}'s ${step.parameter.name}`, true);
+          const written = writer.written(step.plan, input[step.parameter.name], `${this.name}'s ${step.parameter.name}`, !this.blocking);
           parameters[index] = written.value;
           if (step.countIndex >= 0) {
             parameters[step.countIndex] = written.count;
@@ -496,7 +517,7 @@ export class OperationCall {
   }
 
   /**
-   * @param releasedAtOnce whether the binary closed to calls while a worker call ran: the call still answers, and every
+   * @param releasedAtOnce whether the binary closed to calls while a blocking call ran: the call still answers, and every
    * handle and carried definition it answered is released at once, since the unload that would release them has run.
    * @param handedIn the definitions the caller handed in, held as long as the standard lets the provider call them: not
    * past the call when it borrows them, else by every handle it answered, and with none answered by the holdings of
@@ -519,7 +540,7 @@ export class OperationCall {
           });
         }
         kept = carried.keepsAnswer;
-        const answered = kept ? this.#keep(answer as object, carried, blocks, target) : answer;
+        const answered = kept ? this.#keep(answer as object, carried, blocks, target, writer.arena.holdMemory()) : answer;
         if (releasedAtOnce) {
           carried.handles.forEach((handle) => handle.release());
           if (kept) {
@@ -540,18 +561,16 @@ export class OperationCall {
         this.#releaseAnswers(blocks, target);
       }
       this.#releaseRefusal(blocks, target);
-      if (!kept && blocks.ownedByCall) {
-        blocks.answers.forEach((block) => block.free());
-      }
     }
   }
 
   /**
    * Gives an answer that carries a definition its own `release()`, kept among the holdings of what it was got through
    * so their release releases it too: releasing ends every definition it carried, and once each has no call running
-   * and what was got through it is freed, frees the answer through the release its description names.
+   * and what was got through it is freed, frees the answer through the release its description names, and then the
+   * memory it lies in through `freeMemory`.
    */
-  #keep(answer: object, carried: Carried, blocks: CallBlocks, target: OperationTarget): object {
+  #keep(answer: object, carried: Carried, blocks: CallBlocks, target: OperationTarget, freeMemory: () => void): object {
     const held = target.structs.holdings.keep((freed) => {
       carried.released = true;
       let ending = carried.definitions.length;
@@ -559,7 +578,7 @@ export class OperationCall {
         if (target.canRelease()) {
           this.#releaseAnswers(blocks, target);
         }
-        blocks.answers.forEach((block) => block.free());
+        freeMemory();
         freed();
       };
       if (ending === 0) {
@@ -578,13 +597,6 @@ export class OperationCall {
     Object.defineProperty(answer, "release", { value: () => held.release() });
     carried.definitions.forEach((definition) => Object.freeze(definition.bound));
     return answer;
-  }
-
-  #freeOwned(blocks: CallBlocks): void {
-    if (blocks.ownedByCall) {
-      blocks.answers.forEach((block) => block.free());
-      blocks.refusal?.free();
-    }
   }
 
   /** @throws DescribedCallError of OUTCOME_UNKNOWN for an answer that cannot be read, since its provider ran. */
@@ -623,9 +635,6 @@ export class OperationCall {
   #releaseRefusal(blocks: CallBlocks, target: OperationTarget): void {
     if (this.#refusal?.parameter.release != null) {
       target.releases.get(this.#refusal.parameter.release)!.free(blocks.refusal!.block);
-    }
-    if (blocks.ownedByCall) {
-      blocks.refusal?.free();
     }
   }
 

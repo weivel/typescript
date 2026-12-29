@@ -203,11 +203,19 @@ const unit = windows ? 1 : 1000;
 
 async function closeAPool(): Promise<void> {
   const pool = addon.blockingPool(standard.wireTables(addon.engineVersion)!.pool, waits);
-  const calls = Array.from({ length: pick(12) + 1 }, () => pool.call(BigInt(pick(12) * unit), 0n, 0, 0n));
+  const call = async (milliseconds: number): Promise<number> => {
+    const memory = pool.openMemory();
+    try {
+      return await pool.call(BigInt(milliseconds * unit), 0n, 0, new DataView(new ArrayBuffer(0)), [], memory);
+    } finally {
+      pool.freeMemory(memory);
+    }
+  };
+  const calls = Array.from({ length: pick(12) + 1 }, () => call(pick(12)));
   await moment();
   pool.close();
   pool.close();
-  const late = pool.call(0n, 0n, 0, 0n).then(() => "answered", () => "refused");
+  const late = call(0).then(() => "answered", () => "refused");
   for (const ended of await Promise.allSettled(calls)) {
     if (ended.status !== "fulfilled" || ended.value !== 0) {
       failures.push(`a pool call ended as ${JSON.stringify(ended)}`);

@@ -79,10 +79,10 @@ not offer. The code is in [src/host/description/](../source/src/host/description
   after the unload, does nothing, and a released handle handed as an input is refused with a `TypeError`. The unload
   releases every handle of the library still held, while the binary is still open. Whoever releases it, a handle is
   freed only once every call that was handed it, in a struct too, has returned, and an answer it was got through only
-  after it. A blocking call that still waits for a worker counts as well: nothing can take it back from koffi's queue,
-  so it runs, on a handle and a library that are still there, however long after the unload. koffi queues 256 calls at
-  once unless configured otherwise and throws at the next, which then rejects and gives back all it held. One that never returns
-  keeps its handle and the library to the end of the process, which [program.md](program.md) bounds.
+  after it, so a release asked for meanwhile waits, and nothing waits for it. The release itself runs on the event
+  loop, whichever call it follows, and the standard lets no description mark one blocking: it only lets go, and must
+  not wait for what still runs, which ends and frees itself. A call that never returns keeps its handle, its memory and
+  the library to the end of the process, which [program.md](program.md) bounds.
 - A definition handed in as an input (a DEFINITION parameter of the INPUT role, its `type` naming one of the
   description's `definitions`) is written from a plain object holding one function per operation of that nested
   description that answers a status, by the operation's name; one left out is NULL in the struct, and a name the
@@ -105,11 +105,20 @@ not offer. The code is in [src/host/description/](../source/src/host/description
 - An operation its description does not mark blocking runs on the calling thread when the method is called; the
   promise is the method's shape, not a worker. An operation it marks blocking (its `blocking` list, as the
   standard's `docs/descriptions.md` states) runs on the standard's pool through `weivel_standard_calls_invoke`,
-  never on libuv's thread pool, when the host was given `blockingCalls` (the host program gives it whenever the wire's
-  addon lies beside it) and every parameter after the context is a scalar, an answer or a refusal; otherwise it runs
-  on koffi's worker thread; either way the event loop stays free while the C
-  function waits, and its blocks are allocated per call, since such calls may
-  overlap; `blockingOperationsOf(bound)` names those operations. A holding outlives the unload, so a bound method
+  whatever it takes, when the host was given `blockingCalls`, which the host program gives it whenever the wire's
+  addon lies beside it. `blockingOperationsOf(bound)` names those operations. The pool runs each call on a thread of
+  its own at once, up to its ceiling (1024 threads, 256 in a 32-bit process), and a call beyond it rejects. Without the
+  addon a blocking call runs on koffi's worker instead, which shares the runtime's few threads (Node's four, unless
+  `UV_THREADPOOL_SIZE` says otherwise) with every file read and name lookup: calls beyond them wait for one another, as
+  many silent ones as there are threads stop all of it, and koffi queues 256 at once unless configured otherwise and
+  refuses the next, which then rejects. A call that waits in that queue cannot be taken back, so it runs, however long
+  after the unload, on handles and a library that are still there. The event loop stays free on either.
+- What a blocking call points at (its structs, texts, bytes, arrays, answers and refusal) is copied into memory of that
+  call alone, which never moves, so the caller may change what it handed in at once. The memory is freed once the
+  call returned and its answers were copied out, or when the answer that lives in it is released, whoever gave up
+  waiting meanwhile. On the pool it is the addon's, so it outlives even the environment the call was made in
+  ([program.md](program.md)).
+- A holding outlives the unload, so a bound method
   stays callable until the binary closes, and rejects with a `LibraryUnloadedError` from then on; a blocking call
   still running then keeps the binary mapped until it returns, and what the standard's pool prepared for the library's
   operations is freed just before the unmap. An operation named `then` refuses the load, since it

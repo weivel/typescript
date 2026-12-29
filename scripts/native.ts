@@ -18,6 +18,8 @@ interface NativeLibrary {
   buildName: string;
   targets: BuiltTarget[];
   configureDefinitions: string[];
+  /** Programs a project above it built, each handed to CMake as the definition it is named by. */
+  builtTools?: Record<string, { buildName: string; fileName: string }>;
   /** Files of the project copied beside what it built, each from its path in the project to a destination. */
   companions: { source: string; destination: string }[];
 }
@@ -112,6 +114,18 @@ const nativeLibraries: NativeLibrary[] = [
     ],
     companions: [],
   },
+  {
+    sibling: join("addon", "test"),
+    own: true,
+    buildName: "waits",
+    targets: [{ target: "weivel_waits", fileName: sharedLibraryFileName("weivel_waits"), destination: testLibraryDirectory }],
+    configureDefinitions: [
+      `-DWEIVEL_STANDARD_SOURCE_DIR=${join(siblingsDirectory, "standard")}`,
+      `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
+    ],
+    builtTools: { WEIVEL_DESCRIBE: { buildName: "standard", fileName: executableFileName("weivel-describe") } },
+    companions: [],
+  },
 ];
 
 function isMissingProgram(error: unknown): boolean {
@@ -140,13 +154,17 @@ function requireSibling(sibling: string): string {
   return siblingDirectory;
 }
 
-function findBuiltLibrary(libraryBuildDirectory: string, fileName: string): string {
+function findBuiltFile(libraryBuildDirectory: string, fileName: string): string {
   const candidates = [join(libraryBuildDirectory, "bin", "Release", fileName), join(libraryBuildDirectory, "bin", fileName)];
   const found = candidates.find((candidate) => existsSync(candidate));
   if (found === undefined) {
     throw new Error(`${fileName} was not built; looked for ${candidates.join(" and ")}`);
   }
   return found;
+}
+
+function builtToolDefinitions(library: NativeLibrary): string[] {
+  return Object.entries(library.builtTools ?? {}).map(([name, { buildName, fileName }]) => `-D${name}=${findBuiltFile(join(buildDirectory, buildName), fileName)}`);
 }
 
 function buildNativeLibrary(library: NativeLibrary): void {
@@ -159,11 +177,12 @@ function buildNativeLibrary(library: NativeLibrary): void {
     libraryBuildDirectory,
     "-DCMAKE_BUILD_TYPE=Release",
     ...library.configureDefinitions,
+    ...builtToolDefinitions(library),
   ]);
   const targetNames = library.targets.map((built) => built.target);
   runCmake(["--build", libraryBuildDirectory, "--config", "Release", "--target", ...targetNames, "--parallel"]);
   for (const built of library.targets) {
-    copyFileSync(findBuiltLibrary(libraryBuildDirectory, built.fileName), join(built.destination, built.fileName));
+    copyFileSync(findBuiltFile(libraryBuildDirectory, built.fileName), join(built.destination, built.fileName));
   }
   for (const companion of library.companions) {
     copyFileSync(join(sourceDirectory, companion.source), companion.destination);

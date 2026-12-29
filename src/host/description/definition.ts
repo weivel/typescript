@@ -3,11 +3,12 @@ import { rememberDescribedEnums, type DescribedEnums } from "../../context/descr
 import { Status } from "../../core/constants.js";
 import { LibraryUnloadedError, OutOfMemoryError, type DescriptionCheck, type LibraryDefinition } from "../libraries.js";
 import { enumsByName } from "./enums.js";
+import type { CallMemory } from "./arena.js";
 import { HandleHoldings } from "./handles.js";
 import { DescribedKind, DescribedReturn } from "./layout.js";
 import { HandedInShape } from "./handed-in.js";
 import { DescribedLayouts, DescriptionLayoutError, type LaidOutType } from "./layouts.js";
-import { OperationCall, ReleaseCall, type CallTracking, type OperationInput, type OperationTarget } from "./operations.js";
+import { OperationCall, ReleaseCall, type CallTracking, type OperationInput, type OperationTarget, type PoolArguments, type PoolCall } from "./operations.js";
 import { descriptionPointerOf, readDescription, type Description } from "./reader.js";
 import type { CarriedDefinition, StructContext } from "./structs.js";
 
@@ -40,7 +41,7 @@ export function boundDefinitionOf(object: unknown): LibraryDefinition | undefine
 
 /**
  * The operations of a bound definition that its description marks blocking, in the order the description lists its
- * operations, each of which runs on koffi's worker thread; undefined for anything but a bound definition.
+ * operations, each of which runs away from the calling thread; undefined for anything but a bound definition.
  */
 export function blockingOperationsOf(object: unknown): readonly string[] | undefined {
   return typeof object === "object" && object !== null ? blockingNames.get(object) : undefined;
@@ -56,12 +57,21 @@ export interface DefinitionToBind {
   readonly isOpen: () => boolean;
   /** Whether the binary is still mapped, so a provider's release may run; `isOpen` when absent. */
   readonly canRelease?: () => boolean;
-  /** Counts the calls running on the worker thread; nothing counts them when absent. */
+  /** Counts the blocking calls; nothing counts them when absent. */
   readonly calls?: CallTracking;
   /** The standard's check, run over a description carried beside a definition before it is bound; none when absent. */
   readonly check?: DescriptionCheck;
   /** The library's calls on the standard's pool, for `@blocking` operations; koffi's worker when absent. */
   readonly libraryCalls?: LibraryCalls;
+}
+
+/**
+ * One call on the standard's pool: the memory it reads and answers in, and the call itself. Memory freed by nobody, as
+ * when the JavaScript that began the call ended before it returned, goes once the call returned, never before.
+ */
+export interface BlockingCall extends CallMemory {
+  /** Calls `operation` of the definition at `definition`, once; a promise of the status it returned. */
+  invoke(calls: bigint, definition: bigint, operation: number, parameters: PoolArguments): Promise<number>;
 }
 
 /**
@@ -71,8 +81,8 @@ export interface DefinitionToBind {
 export interface BlockingCalls {
   /** The standard's prepared calls of the description at `description`, or undefined when it cannot prepare them. */
   prepare(description: object): bigint | undefined;
-  /** Calls `operation` of the definition at `definition` on the pool; a promise of the status it returned. */
-  call(calls: bigint, definition: bigint, operation: number, argumentsAddress: bigint): Promise<number>;
+  /** Begins one call. @throws Error once the pool takes no more. */
+  begin(): BlockingCall;
   /** Frees prepared calls, once no call through them runs or may still start. */
   release(calls: bigint): void;
 }
@@ -157,7 +167,7 @@ interface BindingEnvironment {
 }
 
 /**
- * What a definition an answer carried lives in, with everything got through it: its worker calls counted, each one
+ * What a definition an answer carried lives in, with everything got through it: its blocking calls counted, each one
  * counted in what it was got from too, and its answers and handles held, so the carrying answer is released only
  * once all of that has ended.
  */
@@ -355,12 +365,13 @@ class DescribedBinding {
     const offsets = new Map(this.#description.operations.map((operation) => [operation.name, operation.offset] as const));
     const definition = koffi.address(pointer);
     const { libraryCalls } = environment;
-    const poolCall = (): OperationTarget["poolCall"] => {
-      if (libraryCalls === undefined) {
+    const beginPoolCall = (): PoolCall | undefined => {
+      const prepared = here.carriedCalls === undefined ? libraryCalls?.get(here.description) : here.carriedCalls.get();
+      if (libraryCalls === undefined || prepared === undefined) {
         return undefined;
       }
-      const prepared = here.carriedCalls === undefined ? libraryCalls.get(here.description) : here.carriedCalls.get();
-      return prepared === undefined ? undefined : (operation, argumentsAddress) => libraryCalls.blockingCalls.call(prepared, definition, operation, argumentsAddress);
+      const memory = libraryCalls.blockingCalls.begin();
+      return { memory, invoke: (operation, parameters) => memory.invoke(prepared, definition, operation, parameters) };
     };
     return new Map(
       this.#calls.map((call) => [
@@ -374,9 +385,7 @@ class DescribedBinding {
           calls,
           isOpen,
           canRelease,
-          get poolCall() {
-            return poolCall();
-          },
+          beginPoolCall,
         },
       ] as const),
     );
@@ -533,7 +542,7 @@ export function bindDescribed(bind: DefinitionToBind): BoundDefinition {
 
 /**
  * Binds a definition a host got some other way than from a library's service, as the binding binds one a library
- * serves: one async method per operation, a blocking one run on koffi's worker thread.
+ * serves: one async method per operation, a blocking one run on koffi's worker thread, since no pool was given.
  *
  * No library stands behind the object, so nothing is released for its caller: every handle it answers, and every
  * answer carrying a definition, lives until the caller calls its `release()`.
