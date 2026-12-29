@@ -39,12 +39,14 @@ const scenes: Readonly<Record<string, Scene>> = {
     told.hear({ value: 0 });
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
   },
-  /** Calls on the worker's own event loop tell one, one call after another. */
+  /**
+   * A call on the worker's own event loop tells one without an end, and others follow in the same turn only if the
+   * worker outlived its end. Never many short ones: koffi aborts a process that enters it while its worker ends.
+   */
   here: async (desk, told) => {
     await desk.keep({ told });
-    for (;;) {
-      await desk.ring_here({ times: 5 });
-    }
+    const calledInOneTurn = [withoutAnEnd, 1, 1, 1].map((times) => desk.ring_here({ times }));
+    await Promise.allSettled(calledInOneTurn);
   },
 };
 
