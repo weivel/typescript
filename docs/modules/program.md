@@ -102,10 +102,11 @@ option and the same default in every language's host program (`src/program/endin
   and its library, is never freed under it.
 - What was written to `process.stdout` and `process.stderr` goes out first as long as somebody reads it, for at most a
   second, also where a write to a full pipe holds the program's own thread, as on Windows: the end waits for both
-  pipes to be read (`FlushFileBuffers`). A pipe nobody reads keeps the rest, and what a program whose thread something else
-  holds had not handed over yet is lost. The line itself is lost
-  only where nobody reads or where the machine gives no thread of the process a turn in that second. In Bun the two
-  streams take nothing more from then on, so what is written in that second is lost.
+  pipes to be read (`FlushFileBuffers`). A pipe nobody reads keeps the rest and takes no time from the other, but a
+  plugin whose own thread is stuck writing to it never writes what would have come after, to either. What a program
+  whose thread something else holds had not handed over yet is lost. The line itself is lost only where nobody reads
+  or where the machine gives no thread of the process a turn in that second. In Bun the two streams take nothing more
+  from then on, so what is written in that second is lost.
 - A terminate signal that arrives once the run ended, while something a plugin or a library left still holds the
   process, ends it at once in the same way. A further one that arrives before the run ended changes nothing. From the
   run's end on the signals reach the addon alone, so one that comes while Node itself is ending cannot end the process
