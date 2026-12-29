@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { HostProgramRun } from "../../src/conformance/index.ts";
 import { failedRunExit, main, runHost, terminateSignals } from "../../src/program/index.ts";
 import { recordingLogger } from "../context/world.ts";
@@ -111,24 +111,49 @@ describe("the host program's command line", () => {
   });
 
   it.each(terminateSignals())(
-    "takes %s as a stop request, and leaves no listener of it behind",
+    "takes %s as a stop request, and without the addon listens for it until the process ends",
     async (signal) => {
-      const listenersBefore = process.listenerCount(signal);
+      const listenersBefore = process.listeners(signal);
       const log = recordingLogger();
       const seen = await witness(serveWithNoPlugin({ exit: 3 }, "tick 1 first"), (programArguments, stopRequest) => {
         stopRequest.addEventListener("abort", () => process.emit(signal as "SIGINT"));
-        return main([stubHostLibraryPath, ...programArguments], { coreLibraryPath, standardLibraryPath, log: log.logger });
+        return main(["--end-within", "600000", stubHostLibraryPath, ...programArguments], { coreLibraryPath, standardLibraryPath, wireAddonPath: "no-addon.node", log: log.logger });
       });
 
       expect(seen.record).toEqual(["start", "started 0", "tick 1 first", "stop"]);
       expect(seen.exit).toBe(3);
-      expect(process.listenerCount(signal)).toBe(listenersBefore);
+      const added = terminateSignals().map((each) => [each, process.listeners(each).at(-1)!] as const);
+      expect(process.listenerCount(signal)).toBe(listenersBefore.length + 1);
+      added.forEach(([each, listener]) => process.off(each, listener));
     },
     hostTestTimeout,
   );
 
+  it.each([
+    ["--end-within=1500", "--end-within takes its milliseconds as an argument of its own"],
+    ["--unknown", "usage: weivel-host"],
+  ])("exits non-zero, taking the option %s for no host library", async (option, why) => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await main([option, stubHostLibraryPath])).toBe(failedRunExit);
+      expect(said).toHaveBeenCalledWith(expect.stringContaining(why));
+    } finally {
+      said.mockRestore();
+    }
+  });
+
   it("exits non-zero, running nothing, when no host library is named", async () => {
     expect(await main([])).toBe(failedRunExit);
+  });
+
+  it.each(["", "0", "-1", "+5", "1.5", "1e3", "10s", "2147483648"])("exits non-zero, running nothing, for the bound %j", async (bound) => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(await main(["--end-within", bound, stubHostLibraryPath])).toBe(failedRunExit);
+      expect(said).toHaveBeenCalledWith(expect.stringContaining("--end-within takes a whole number of milliseconds"));
+    } finally {
+      said.mockRestore();
+    }
   });
 });
 

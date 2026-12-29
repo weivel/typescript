@@ -54,6 +54,11 @@ const nativeLibraries: NativeLibrary[] = [
         fileName: sharedLibraryFileName("weivel_standard_echo"),
         destination: testLibraryDirectory,
       },
+      {
+        target: "weivel_standard_reels",
+        fileName: sharedLibraryFileName("weivel_standard_reels"),
+        destination: testLibraryDirectory,
+      },
       { target: "layouts", fileName: executableFileName("layouts"), destination: testLibraryDirectory },
       {
         target: "weivel_standard_wire_probe",

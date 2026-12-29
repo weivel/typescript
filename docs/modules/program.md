@@ -4,8 +4,9 @@ How this package reads the core's `docs/contract/program.md`, and how to run the
 [src/program/](../source/src/program/README.md).
 
 `program` runs any library serving the standard's `weivel.host` (`weivel/host.h`): `runHost(options)` answers a
-promise of the exit code, and `node dist/program/bin.js <host library> <arguments...>` (the package's `weivel-host`)
-is the same run from a command line, SIGINT and SIGTERM, or SIGINT and SIGBREAK on Windows, its stop request.
+promise of the exit code, and `node dist/program/bin.js [--end-within <milliseconds>] <host library> <arguments...>`
+(the package's `weivel-host`) is the same run from a command line, SIGINT and SIGTERM, or SIGINT and SIGBREAK on
+Windows, its stop request, and its process ended within a bound (below).
 `startHost(options)` is the same run hosted by a process that goes on doing its own work: it answers a `RunningHost`
 once `started` has been told, or once the run ended before that, whose `service(plugin, id)` answers the object the
 plugin of that `importName` itself registered under `id` and still has registered, whose `stop()` requests the stop
@@ -74,12 +75,68 @@ with no tick and no action; one during a later call takes effect once that call 
 language's convention for an entry, not the standard's. The core plans each activation over capabilities, under which
 a consumed one is always optional, so the plan's order is the library's alone.
 
+## The end is bounded
+
+Node keeps a process for as long as a timer or a socket is open, and a plugin's `deactivate` may never settle, so either
+would keep a program that was asked to end. So the command line's process ends within `--end-within` milliseconds, a
+whole number from 1 to 2147483647, 15000 (`endWithinMilliseconds`) unless a program's caller says otherwise, the same
+option and the same default in every language's host program (`src/program/ending.ts`).
+
+- The time counts once from the stop request, whatever the run was doing then, or, when none came, from the moment the
+  run left its plan: a tick refused, an action finished, a failure. It goes on past `stop` until the process is gone. No
+  change of the system's time moves it, and while the machine sleeps it stands still.
+- A request counts during an activation and during an action too, since one that hangs has to end as well. Whichever
+  outlasts the bound is cut off, and `started`, `finished` and `stop` are then never called. A program whose actions or
+  activations take long after a request passes a longer bound.
+- A run that ends in time is not touched: Node ends the process as soon as nothing is open any more, everything written
+  and every file operation under way finished.
+- A thread of the addon's own counts the time and ends the process (`addon/bounded_end.h`), so nothing a plugin does on
+  the program's own thread, a loop without an end included, holds it up. It counts from a terminate signal sent while
+  that thread is held too, which Node would not hear, as the addon hears the signals beside Node.
+- When the time is over, that thread says on standard error what has not ended: the plugin being activated or released
+  by its manifest, the action by its name, the imports that have not been connected or have not settled, the calls
+  other programs made into this one, or the closing of the calls between programs. Where the program's own thread is
+  free it adds the kinds of what is still open (`Timeout`, `TCPServerWrap`), which Node tells and Bun does not. The
+  process then ends where it stands, with the code `stop` answered, or with 1 when `stop` had not answered: no exit
+  handler runs and no library is unloaded, since either may hang. What a blocking call still running holds, its handles
+  and its library, is never freed under it.
+- What was written to `process.stdout` and `process.stderr` goes out first as long as somebody reads it, for at most a
+  second. A pipe nobody reads keeps the rest, and so does a program whose own thread is held. The line itself is lost
+  only where nobody reads or where the machine gives no thread of the process a turn in that second. In Bun the two
+  streams take nothing more from then on, so what is written in that second is lost.
+- A terminate signal that arrives once the run ended, while something a plugin or a library left still holds the
+  process, ends it at once in the same way. A further one that arrives before the run ended changes nothing. From the
+  run's end on the signals reach the addon alone, so one that comes while Node itself is ending cannot end the process
+  without the run's code, and a listener a plugin left hears none.
+- Whoever writes a plugin has that long from the stop request, together with every other plugin of the run, to leave.
+  What must not be lost is saved in `deactivate` first, before anything that can wait, and awaited there: a file or a
+  request still under way at the bound is cut off. Close every timer, socket and watcher in `deactivate`: one left open
+  costs the program its whole bound, though it no longer holds it for ever.
+- A host library that ends its plugins itself, with a shorter time of its own, comes first and can still log and clean
+  up. Whatever it leaves for `stop` to remove stays when the program's time is over before.
+- Only the command line does this, since the process is its own. A program that hosts a run with `startHost` keeps its
+  process: it calls `stop()`, waits as long as it likes, and ends its process itself.
+- All this needs `weivel_addon.node`, as a call between programs does. Without it the program says once, as it starts,
+  that its end is not bounded for a plugin that holds the program's thread: that thread then counts the time itself,
+  gives what was written a second to go out and calls `process.exit`, which a library whose unloading hangs holds up.
+  A terminate signal that comes while Node itself is ending then ends the process without the run's code.
+  On Windows Node waits in the write itself for a pipe that is full, so there a pipe nobody reads holds that thread too.
+- An addon that is there but does not load, damaged or built for another platform, is no missing one: the program says
+  so in one line that names the file and exits with 1 before it runs anything, since calls between programs and blocking
+  calls would fail with it too. Replace the file, or remove it to run without.
+- A process ends once, so the addon bounds one end for each: `main` called again in the same process says so and answers
+  1. A program that hosts several runs uses `startHost`.
+- On Windows two hangs of a library are out of reach. When Node leaves by itself, with nothing open any more, the system
+  ends every other thread, the clock's too, before it tells the libraries still loaded, so one that hangs there keeps
+  the process. And one that hangs as it is loaded or unloaded holds the loader's lock, which the thread that would hear a
+  terminate signal waits for: the signal goes unheard, though a clock that counts already still ends the process.
+
 ## Calls between programs
 
 A plan that exports or imports (`weivel/host.h`'s `exports` and `imports`) carries calls between host programs over the
 standard's wire engine (`weivel/wire_engine.h`), which this package drives through its Node-API addon,
 `weivel_addon.node` beside the core and the standard, and never through a codec of its own; a plan that does neither
-never loads the addon. Once the plan's libraries are loaded the program opens one wire: it hands the engine each
+opens no wire. Once the plan's libraries are loaded the program opens one wire: it hands the engine each
 contract a loaded library publishes, registers and listens at each export, and connects each import, logging an export,
 an import or a contract the engine refuses and going on. It activates the plan's plugins only once each import's list
 was read whole and every mirror it named settled, the import ended, or a stop was requested. An import that ended, also
@@ -113,11 +170,15 @@ libraries whose contracts it took are still loaded. What does not cross yet: a d
 (a listener handed across, a definition answered). The program also hands its host the standard's pool, so a
 `@blocking` C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
 
-A process may start and end one host after another, as an application's plugin entry does. A wire closed lets go of
-its callback and buffers with its engine, so nothing of the run stays reachable through it, and the pool of the
-`@blocking` operations is closed as the run ends: it refuses every later call, answers the ones still running, and
-then ends its threads. What stays until the environment's teardown is some hundred bytes of state per wire and per
-pool, since their functions may still be called.
+A process may start and end one host after another, as an application's plugin entry does. A wire closed lets go of its
+callback and buffers with its engine, so nothing of the run stays reachable through it, and the pool of the `@blocking`
+operations is closed as the run ends: it refuses every later call, answers the ones still running, and then ends its
+threads. What stays until the environment's teardown is some hundred bytes of state per wire and per pool, since their
+functions may still be called. A wire closed while it still serves calls answers one whose method runs as an unknown
+outcome, and refuses one whose method was not begun, which then never begins. Its providers hear every release left
+before `close` returns, but for a handle a running method was handed, which is released once every method handed it
+settled, and one a method answers after the close, which is released as it answers. A method that never settles keeps
+its handles, as when only its connection ends.
 
 A wire still open when its environment tears down (a worker terminated, or the process ending) stops waking the loop
 at once, and its connections are ended and its threads joined and freed on a thread of its own, so a provider or a

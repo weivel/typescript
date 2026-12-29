@@ -62,7 +62,7 @@ interface LoadState {
   binaryOpen: boolean;
   /** Whether the binary is still mapped, so a provider's release may still run after the binary closed to calls. */
   mapped: boolean;
-  /** How many blocking calls are running on koffi's worker thread, inside the binary. */
+  /** How many blocking calls run inside the binary on koffi's worker thread, or wait for one. */
   running: number;
   /** Called once `running` falls to 0, while the binary waits to be closed under the calls still running. */
   whenIdle: (() => void) | undefined;
@@ -386,8 +386,8 @@ export interface BoundLibrary {
   /** Says every holding of a definition service has ended since it was unregistered, or that it never was registered. */
   released(id: string): void;
   /**
-   * Refuses every later bytes call, releases every handle a definition answered and nobody released, and
-   * closes the binary once no definition service awaits its release.
+   * Refuses every later bytes call, releases every handle a definition answered and nobody released, each freed once the
+   * calls it was handed to have returned, and closes the binary once no definition service awaits its release.
    */
   unload(): void;
   /** Closes the binary now, whatever still awaits its release; a later call does nothing. */
@@ -400,8 +400,9 @@ export interface BoundLibrary {
  *
  * @implNote A bytes answer and a described answer are copied into JavaScript memory and released before their call
  * settles, so nothing the library answered outlives a call but a handle or an answer carrying a definition, which the
- * unload releases. A blocking call may still be running on koffi's worker thread when this decides, so the binary is
- * then closed to every new call at once and unmapped once the last running call has returned.
+ * unload releases, each freed once no call it was handed to is left. A blocking call may still run on koffi's worker
+ * thread, or wait for one, when this decides, so the binary is then closed to every new call at once and unmapped once
+ * the last such call has returned, and everything it held is freed.
  */
 class BinaryClosing {
   readonly #awaiting = new Set<string>();
@@ -429,8 +430,11 @@ class BinaryClosing {
   unload(): void {
     this.state.openToCalls = false;
     this.#unloaded = true;
-    this.holdings.releaseAll();
-    this.#closeIfFree();
+    try {
+      this.holdings.releaseAll();
+    } finally {
+      this.#closeIfFree();
+    }
   }
 
   close(): void {

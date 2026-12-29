@@ -6,6 +6,7 @@ The `core` module: the core's C declarations laid out for koffi, the binary load
 - [core.ts](../../../../src/core/core.ts) - loading the binary and the wrapper: each call, its drain and dispatch, the deadline and clock hooks, the error sink
 - [declarations.ts](../../../../src/core/declarations.ts) - the core's structs and function signatures for koffi, every type anonymous
 - [deferred-step.ts](../../../../src/core/deferred-step.ts) - a step queued among events, run when handling reaches it
+- [each.ts](../../../../src/core/each.ts) - running every step whatever became of the one before, then throwing what failed
 - [events.ts](../../../../src/core/events.ts) - the core's events as values, and what an event the layer could not copy whole carries
 - [index.ts](../../../../src/core/index.ts) - the module's exports
 - [library-file.ts](../../../../src/core/library-file.ts) - the file name CMake gives a shared library or a program on each platform

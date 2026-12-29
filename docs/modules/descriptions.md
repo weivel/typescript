@@ -77,7 +77,12 @@ not offer. The code is in [src/host/description/](../source/src/host/description
 - A handle answer becomes a frozen object whose only member is `release()`, handed back as an input of an operation
   taking that handle type. `release()` frees it once through the release its description names; a second call, or one
   after the unload, does nothing, and a released handle handed as an input is refused with a `TypeError`. The unload
-  releases every handle of the library still held, while the binary is still open.
+  releases every handle of the library still held, while the binary is still open. Whoever releases it, a handle is
+  freed only once every call that was handed it, in a struct too, has returned, and an answer it was got through only
+  after it. A blocking call that still waits for a worker counts as well: nothing can take it back from koffi's queue,
+  so it runs, on a handle and a library that are still there, however long after the unload. koffi queues 256 calls at
+  once unless configured otherwise and throws at the next, which then rejects and gives back all it held. One that never returns
+  keeps its handle and the library to the end of the process, which [program.md](program.md) bounds.
 - A definition handed in as an input (a DEFINITION parameter of the INPUT role, its `type` naming one of the
   description's `definitions`) is written from a plain object holding one function per operation of that nested
   description that answers a status, by the operation's name; one left out is NULL in the struct, and a name the

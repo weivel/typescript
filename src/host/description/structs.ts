@@ -315,7 +315,7 @@ export class StructWriter {
         return this.#array(plan, value, where, byKoffi, depth);
       case DescribedKind.Handle:
         return {
-          value: value === undefined || value === null ? null : this.context.holdings.pointerOf(value, plan.reached.type!, where),
+          value: value === undefined || value === null ? null : this.context.holdings.pointerOf(value, plan.reached.type!, where, this.arena),
           count: 0,
         };
       default:

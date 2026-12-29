@@ -1,11 +1,16 @@
 import koffi from "koffi";
+import { runEach } from "../../core/each.js";
 import { EmbeddedNulError } from "../../core/text.js";
 
 const encoder = new TextEncoder();
 
-/** Native memory one call writes its inputs and empty answers into, every block freed together once the call is done. */
+/**
+ * What one call holds until it has returned: the native memory it writes its inputs and empty answers into, and the
+ * handles it was handed.
+ */
 export class CallArena {
   readonly #blocks: object[] = [];
+  readonly #lettingGo: (() => void)[] = [];
 
   /** `byteSize` zeroed bytes, never fewer than one so every block is a real address. */
   allocate(byteSize: number): object {
@@ -37,9 +42,20 @@ export class CallArena {
     return block;
   }
 
+  /** Has `letGo` run once the call is done. */
+  onFree(letGo: () => void): void {
+    this.#lettingGo.push(letGo);
+  }
+
+  /**
+   * Frees every block, then lets go of all the call was handed.
+   *
+   * @throws what letting go of any of it threw, once all of it is let go.
+   */
   free(): void {
     for (const block of this.#blocks.splice(0)) {
       koffi.free(block);
     }
+    runEach(this.#lettingGo.splice(0), "What the call was handed could not be let go fully.");
   }
 }

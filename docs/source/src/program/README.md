@@ -5,6 +5,7 @@ The `program` module: the host program, which runs a library serving the standar
 - [bin.ts](../../../../src/program/bin.ts) - the `weivel-host` command, exiting with `main`'s code
 - [compatibility.ts](../../../../src/program/compatibility.ts) - what a plugin is offered compared with what it was built with, and the optional services withheld from it
 - [crossing.ts](../../../../src/program/crossing.ts) - `Crossing`: a run's calls between programs, its exports listened at, its imports connected and mirrored, and its end in order
+- [ending.ts](../../../../src/program/ending.ts) - `BoundedEnd`: the command line's process ended once its run took too long to leave, by its own thread or, when a plugin holds that, by a worker
 - [events.ts](../../../../src/program/events.ts) - `RunEvents`: the run's one event bus, each plugin's own `weivel.events` offered to it alone, and what wakes the run
 - [index.ts](../../../../src/program/index.ts) - the module's exports
 - [libraries.ts](../../../../src/program/libraries.ts) - loading the host library and every library of the plan from the `library.json` beside it

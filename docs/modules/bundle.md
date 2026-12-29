@@ -13,6 +13,7 @@ Node resolves from a `node_modules/koffi` at or above the bundle. The core's and
 the wire's addon, `weivel_addon.node`, are found at run time beside the bundle, the libraries under the file names CMake
 gives them on that platform, unless `nativeLibraries` gives three absolute paths instead, or a caller of the in-process
 `startHost` names its own. A directory holding the bundle, those three files and a `node_modules/koffi` therefore runs
-wherever it is moved; the addon is loaded only by a plan that exports or imports.
+wherever it is moved. The addon carries the calls between programs and the `@blocking` calls, and lets the command line
+end [a plugin that holds its thread](program.md#the-end-is-bounded).
 
-The package's `weivel-bundle` command runs both: `weivel-bundle program <output directory> [--core <path> --standard <path> --addon <path>]` writes the two program files and `weivel-bundle plugin <entry> <output directory>` the plugin's one, each path printed on a line of its own. `--core` and `--standard` come together or not at all, and `--addon` only beside them, left out for a program whose plans never export or import. It exits 0, 2 with the usage line on a misuse, or 1 with the error when bundling fails.
+The package's `weivel-bundle` command runs both: `weivel-bundle program <output directory> [--core <path> --standard <path> --addon <path>]` writes the two program files and `weivel-bundle plugin <entry> <output directory>` the plugin's one, each path printed on a line of its own. `--core` and `--standard` come together or not at all, and `--addon` only beside them, left out for a program whose plans never export or import, which then ends no plugin that holds its thread. It exits 0, 2 with the usage line on a misuse, or 1 with the error when bundling fails.

@@ -11,7 +11,8 @@ the suite in [test/](source/test/README.md), and the child run's helpers in
 `siblings/`. CI checks them out there; locally, link or clone each checkout into `siblings/`. `scripts/native.ts` builds
 the core and the standard as shared libraries with CMake and copies them into `native/`, which git
 ignores, and the tests' fixtures into `native/test/`: the standard's `weivel_standard_echo`,
-which the library vectors load, its `weivel_standard_described`, which the description vectors bind, the standard's `layouts` program, which the
+which the library vectors load, its `weivel_standard_described`, which the description vectors bind, its `weivel_standard_reels`,
+whose blocking operations wait at a gate with a handle in their hands, the standard's `layouts` program, which the
 hand layouts are checked against, the standard's `weivel_standard_wire_probe`, whose contracts the staged vectors and
 the engine row read, the kit's `stub-host` into `native/test/stub-host/` beside its declarations,
 which the host vectors run, and the kit's `weivel-benchmark-cross-process`, the C to C reading the engine

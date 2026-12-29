@@ -1,6 +1,7 @@
 import type { Logger } from "../context/index.js";
 import { messageOf } from "../host/activation-failure.js";
 import type { Contract } from "../core/index.js";
+import { runEach } from "../core/each.js";
 import { DescribedCallError, none, revisionOf, type BoundDefinition, type Host, type LoadedLibrary } from "../host/index.js";
 import type { StandardServiceIds } from "../standard/index.js";
 import { alive } from "./alive.js";
@@ -55,25 +56,7 @@ function stated(id: string, revision: number): number {
  * @throws the first failure, or an AggregateError of every failure when more than one failed.
  */
 function releaseFully(withdrawals: (() => void)[], answer: ScopeAnswer): void {
-  const failures: unknown[] = [];
-  for (const withdraw of withdrawals.splice(0)) {
-    try {
-      withdraw();
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  try {
-    answer.release?.();
-  } catch (error) {
-    failures.push(error);
-  }
-  if (failures.length === 1) {
-    throw failures[0];
-  }
-  if (failures.length > 1) {
-    throw new AggregateError(failures, "The scope could not be released fully.");
-  }
+  runEach([...withdrawals.splice(0), () => answer.release?.()], "The scope could not be released fully.");
 }
 
 /** The detail a refused scope carries: the provider's own, or what went wrong when it gave none. */

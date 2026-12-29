@@ -194,14 +194,11 @@ class CarriedScope implements CallTracking {
 
   /**
    * Refuses every new call at once; once every running call has returned, releases what was got through the
-   * definition, then calls `then`.
+   * definition, then calls `then` once all of that is freed.
    */
   close(then: () => void): void {
     this.live = false;
-    const finish = (): void => {
-      this.holdings.releaseAll();
-      then();
-    };
+    const finish = (): void => this.holdings.releaseAll(then);
     if (this.#running === 0) {
       finish();
     } else {
