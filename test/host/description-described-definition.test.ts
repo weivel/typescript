@@ -105,6 +105,16 @@ function copyOf(description: object, changed: Record<string, unknown> = {}): obj
   return copy;
 }
 
+/** Frees the copy at `copied`, as a lender does once the answer it lent it with is released. */
+function freeCopy(copied: object): void {
+  const address = koffi.address(copied);
+  const [copy] = blocks.splice(
+    blocks.findIndex((block) => koffi.address(block) === address),
+    1,
+  );
+  koffi.free(copy!);
+}
+
 /** A copy of `description` whose `definition` names a struct it does not hold, which the check refuses. */
 function malformedCopyOf(description: object): object {
   return copyOf(description, { definition: "described_unheld" });
@@ -132,7 +142,10 @@ function lenderOf(lending: Lending = {}, withCheck = true): Lender {
     events.push("lent");
     return 0;
   }, koffi.pointer(lendPrototype));
-  const releaseLoan = koffi.register(() => {
+  const releaseLoan = koffi.register((_context: unknown, loan: object) => {
+    if (lending.description === "copied") {
+      freeCopy(koffi.decode(loan, pointerSize, "void *") as object);
+    }
     events.push("loan released");
   }, koffi.pointer(releasePrototype));
   registered.push(lend, releaseLoan);
@@ -311,15 +324,17 @@ describe("a blocking operation of a definition described beside it, on the stand
   it("is prepared from the description of its own answer, never from an earlier answer's that may be gone", async () => {
     const { blockingCalls, prepared } = recordedPool();
     const { lender, checked } = lenderOf({ description: "copied", blockingCalls });
+    const loans: Loan[] = [];
 
     for (let read = 0; read < 3; read += 1) {
       const loan = (await lender.lend!()) as Loan;
+      loans.push(loan);
       expect(await loan.walker!.wait!({ ticks: read })).toBe(read);
-      loan.release();
     }
 
     expect(new Set(prepared.map(({ description }) => description)).size).toBe(3);
     expect(prepared.map(({ description }) => description)).toEqual(checked.map((description) => koffi.address(description)));
+    loans.forEach((loan) => loan.release());
   });
 
   it("is prepared at its first call alone, and its calls are freed once the running one returned, before the answer is", async () => {
