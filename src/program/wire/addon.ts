@@ -46,9 +46,26 @@ export interface WireAddonModule {
   writtenOut(): void;
 }
 
+/** The memory of one call, which the addon keeps while that call runs, whatever became of who made it. */
+declare const poolMemory: unique symbol;
+export type PoolMemory = object & { readonly [poolMemory]: true };
+
 export interface BlockingPool {
-  /** Runs weivel_standard_calls_invoke, as `callsInvoke` names it, on a pool thread; a promise of the operation's status. */
-  call(calls: bigint, definition: bigint, operation: number, argumentsAddress: bigint): Promise<number>;
+  /** Memory for one call, until freeMemory. */
+  openMemory(): PoolMemory;
+  /** `byteSize` zeroed bytes of `memory`, which never move. */
+  takeMemory(memory: PoolMemory, byteSize: number): object;
+  /** `bytes`, or `text` as NUL-terminated UTF-8, copied into `memory`. */
+  copyBytes(memory: PoolMemory, bytes: Uint8Array): object;
+  copyText(memory: PoolMemory, text: string): object;
+  /** Frees `memory` and all taken from it, its call having returned or never been made. */
+  freeMemory(memory: PoolMemory): void;
+  /**
+   * Runs weivel_standard_calls_invoke, as `callsInvoke` names it, on a pool thread; a promise of the operation's status.
+   * Each argument after the context lies in eight bytes of `scalars`, or is the pointer standing for it in `pointers`,
+   * undefined for none. What lies in `memory` stays there until the operation returned, though this environment ends before.
+   */
+  call(calls: bigint, definition: bigint, operation: number, scalars: DataView, pointers: readonly (object | null | undefined)[], memory: PoolMemory): Promise<number>;
   /** Rejects every call from now on, and ends the pool's threads once each running call was answered. */
   close(): void;
 }

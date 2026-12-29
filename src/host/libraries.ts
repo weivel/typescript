@@ -62,13 +62,13 @@ interface LoadState {
   binaryOpen: boolean;
   /** Whether the binary is still mapped, so a provider's release may still run after the binary closed to calls. */
   mapped: boolean;
-  /** How many blocking calls run inside the binary on koffi's worker thread, or wait for one. */
+  /** How many blocking calls run inside the binary, or wait for a thread to. */
   running: number;
   /** Called once `running` falls to 0, while the binary waits to be closed under the calls still running. */
   whenIdle: (() => void) | undefined;
 }
 
-/** Counts a load's worker calls, calling its `whenIdle` once the last of them has returned. */
+/** Counts a load's blocking calls, calling its `whenIdle` once the last of them has returned. */
 function callTrackingOf(state: LoadState): CallTracking {
   return {
     begin: () => {
@@ -400,8 +400,8 @@ export interface BoundLibrary {
  *
  * @implNote A bytes answer and a described answer are copied into JavaScript memory and released before their call
  * settles, so nothing the library answered outlives a call but a handle or an answer carrying a definition, which the
- * unload releases, each freed once no call it was handed to is left. A blocking call may still run on koffi's worker
- * thread, or wait for one, when this decides, so the binary is then closed to every new call at once and unmapped once
+ * unload releases, each freed once no call it was handed to is left. A blocking call may still run, or wait for
+ * a thread to, when this decides, so the binary is then closed to every new call at once and unmapped once
  * the last such call has returned, and everything it held is freed.
  */
 class BinaryClosing {

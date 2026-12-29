@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include "bounded_end.h"
+#include "call_memory.h"
 #include "detached.h"
 #include "weivel/wire_engine.h"
 #include "weivel/wire_pool.h"
@@ -365,6 +366,24 @@ static int version_holds(const void *table, uint32_t size) {
 static napi_value throws(napi_env env, const char *message) {
     napi_throw_error(env, NULL, message);
     return NULL;
+}
+
+typedef struct named_function {
+    const char *name;
+    napi_callback function;
+} named_function;
+
+/** An object of `functions`, each carrying `data`. */
+static napi_value object_of(napi_env env, const named_function *functions, size_t count, void *data) {
+    napi_value made;
+    size_t at;
+    napi_create_object(env, &made);
+    for (at = 0; at < count; at++) {
+        napi_value function;
+        napi_create_function(env, functions[at].name, NAPI_AUTO_LENGTH, functions[at].function, data, &function);
+        napi_set_named_property(env, made, functions[at].name, function);
+    }
+    return made;
 }
 
 static napi_value wire_object(napi_env env, addon *state);
@@ -978,6 +997,7 @@ typedef struct blocking_pool {
     calls_invoke_function invoke;
     napi_threadsafe_function settled;
     uint32_t pending;
+    call_memories memories;
     int closed;
     int emptying;
     addon_lock closing_lock;
@@ -986,6 +1006,7 @@ typedef struct blocking_pool {
     int orphaned;
 } blocking_pool;
 
+/** One call; `memory` holds all it was handed, and is freed with the job once no JavaScript is left to free it. */
 typedef struct blocking_job {
     weivel_standard_wire_pool_job pooled;
     blocking_pool *owner;
@@ -993,10 +1014,16 @@ typedef struct blocking_job {
     const void *definition;
     size_t operation;
     void **arguments;
+    call_memory *memory;
     weivel_status invoked;
     weivel_status answered;
     napi_deferred deferred;
 } blocking_job;
+
+static void frees_abandoned(blocking_job *job) {
+    frees_call_memory(job->memory);
+    free(job);
+}
 
 static void runs_blocking(weivel_standard_wire_pool_job *pooled) {
     blocking_job *job = (blocking_job *)pooled;
@@ -1010,7 +1037,7 @@ static void runs_blocking(weivel_standard_wire_pool_job *pooled) {
     }
     LOCK_GIVE(owner->closing_lock);
     if (closing) {
-        free(job);
+        frees_abandoned(job);
     }
 }
 
@@ -1079,42 +1106,150 @@ static void blocking_settled(napi_env env, napi_value callback, void *context, v
     blocking_pool *owner = context;
     napi_value value;
     (void)callback;
-    if (env != NULL) {
-        if (job->invoked == WEIVEL_STATUS_OK) {
-            napi_create_int32(env, (int32_t)job->answered, &value);
-            napi_resolve_deferred(env, job->deferred, value);
-        } else {
-            napi_value message;
-            napi_create_string_utf8(env, "the standard's calls refused the operation", NAPI_AUTO_LENGTH, &message);
-            napi_create_error(env, NULL, message, &value);
-            napi_reject_deferred(env, job->deferred, value);
-        }
-        settles_one(env, owner);
+    if (env == NULL) {
+        frees_abandoned(job);
+        return;
     }
+    takes_back_call_memory(job->memory);
+    if (job->invoked == WEIVEL_STATUS_OK) {
+        napi_create_int32(env, (int32_t)job->answered, &value);
+        napi_resolve_deferred(env, job->deferred, value);
+    } else {
+        rejected(env, job->deferred, NULL, "the standard's calls refused the operation");
+    }
+    settles_one(env, owner);
     free(job);
 }
 
-/** call(calls, definition, operation, arguments): a promise of the status, the call made on the standard's pool. */
+static napi_value external_of(napi_env env, void *pointer) {
+    napi_value made;
+    if (pointer == NULL) {
+        return throws(env, "out of memory");
+    }
+    napi_create_external(env, pointer, NULL, NULL, &made);
+    return made;
+}
+
+/** openMemory(): the memory of one call, as a pointer JavaScript hands back. */
+static napi_value open_memory(napi_env env, napi_callback_info info) {
+    void *data = NULL;
+    napi_get_cb_info(env, info, NULL, NULL, NULL, &data);
+    return external_of(env, opens_call_memory(&((blocking_pool *)data)->memories));
+}
+
+static call_memory *memory_from(napi_env env, napi_value value) {
+    void *memory = NULL;
+    napi_get_value_external(env, value, &memory);
+    return memory;
+}
+
+/** takeMemory(memory, byteSize): zeroed bytes of it, as a pointer. */
+static napi_value take_memory(napi_env env, napi_callback_info info) {
+    napi_value arguments[2];
+    size_t count = 2;
+    napi_get_cb_info(env, info, &count, arguments, NULL, NULL);
+    return external_of(env, takes_call_memory(memory_from(env, arguments[0]), (size_t)number_from(env, arguments[1])));
+}
+
+/** copyBytes(memory, bytes): a copy of the bytes in the memory. */
+static napi_value copy_bytes(napi_env env, napi_callback_info info) {
+    napi_value arguments[2];
+    size_t count = 2;
+    size_t length = 0;
+    void *bytes = NULL;
+    void *copy;
+    napi_get_cb_info(env, info, &count, arguments, NULL, NULL);
+    napi_get_typedarray_info(env, arguments[1], NULL, &length, &bytes, NULL, NULL);
+    copy = takes_call_memory(memory_from(env, arguments[0]), length);
+    if (copy != NULL && length > 0) {
+        memcpy(copy, bytes, length);
+    }
+    return external_of(env, copy);
+}
+
+/** copyText(memory, text): the text as NUL-terminated UTF-8 in the memory. */
+static napi_value copy_text(napi_env env, napi_callback_info info) {
+    napi_value arguments[2];
+    size_t count = 2;
+    size_t length = 0;
+    char *copy;
+    napi_get_cb_info(env, info, &count, arguments, NULL, NULL);
+    napi_get_value_string_utf8(env, arguments[1], NULL, 0, &length);
+    copy = takes_call_memory(memory_from(env, arguments[0]), length + 1);
+    if (copy != NULL) {
+        napi_get_value_string_utf8(env, arguments[1], copy, length + 1, NULL);
+    }
+    return external_of(env, copy);
+}
+
+/** freeMemory(memory): frees it and all taken from it. */
+static napi_value free_memory(napi_env env, napi_callback_info info) {
+    napi_value argument;
+    size_t count = 1;
+    napi_get_cb_info(env, info, &count, &argument, NULL, NULL);
+    frees_call_memory(memory_from(env, argument));
+    return undefined_of(env);
+}
+
+/**
+ * What the standard's calls take, one pointer per parameter, each at its slot in `memory`: a slot holds its eight bytes
+ * of `scalars`, or the pointer standing for it in `pointers`. NULL when there is no memory.
+ */
+static void **lays_out_arguments(napi_env env, call_memory *memory, napi_value scalars, napi_value pointers) {
+    uint32_t count = 0;
+    uint32_t at;
+    size_t length = 0;
+    void *bytes = NULL;
+    uint64_t *slots;
+    void **arguments;
+    napi_get_array_length(env, pointers, &count);
+    napi_get_dataview_info(env, scalars, &length, &bytes, NULL, NULL);
+    slots = takes_call_memory(memory, count * sizeof *slots);
+    arguments = takes_call_memory(memory, count * sizeof *arguments);
+    if (slots == NULL || arguments == NULL) {
+        return NULL;
+    }
+    if (length == count * sizeof *slots && length > 0) {
+        memcpy(slots, bytes, length);
+    }
+    for (at = 0; at < count; at++) {
+        napi_value pointer;
+        void *pointed = NULL;
+        napi_get_element(env, pointers, at, &pointer);
+        if (napi_get_value_external(env, pointer, &pointed) == napi_ok) {
+            memcpy(&slots[at], &pointed, sizeof pointed);
+        }
+        arguments[at] = &slots[at];
+    }
+    return arguments;
+}
+
+/** call(calls, definition, operation, scalars, pointers, memory): a promise of the status, the call made on the standard's pool. */
 static napi_value pool_call(napi_env env, napi_callback_info info) {
-    napi_value arguments[4];
+    napi_value arguments[6];
     napi_value promise;
     blocking_pool *owner;
     blocking_job *job;
-    size_t count = 4;
+    size_t count = 6;
     void *data = NULL;
     napi_get_cb_info(env, info, &count, arguments, NULL, &data);
     owner = data;
     job = calloc(1, sizeof *job);
-    if (count < 4 || job == NULL) {
+    if (count < 6 || job == NULL) {
         free(job);
-        return throws(env, "a pool's call takes the calls, the definition, the operation and the arguments");
+        return throws(env, "a pool's call takes the calls, the definition, the operation, its scalars, its pointers and their memory");
     }
     job->pooled.run = runs_blocking;
     job->owner = owner;
     job->calls = address_from(env, arguments[0]);
     job->definition = address_from(env, arguments[1]);
     job->operation = (size_t)number_from(env, arguments[2]);
-    job->arguments = address_from(env, arguments[3]);
+    job->memory = memory_from(env, arguments[5]);
+    job->arguments = lays_out_arguments(env, job->memory, arguments[3], arguments[4]);
+    if (job->arguments == NULL) {
+        free(job);
+        return throws(env, "out of memory");
+    }
     napi_create_promise(env, &job->deferred, &promise);
     if (owner->closed) {
         rejected(env, job->deferred, promise, "the pool was closed");
@@ -1124,7 +1259,9 @@ static napi_value pool_call(napi_env env, napi_callback_info info) {
     if (owner->pending++ == 0) {
         napi_ref_threadsafe_function(env, owner->settled);
     }
+    lends_call_memory(job->memory);
     if (!owner->pooling->submit(owner->pool, &job->pooled, 0)) {
+        takes_back_call_memory(job->memory);
         rejected(env, job->deferred, promise, "the standard's pool is at its thread ceiling");
         free(job);
         settles_one(env, owner);
@@ -1152,6 +1289,7 @@ static napi_value close_blocking_pool(napi_env env, napi_callback_info info) {
  * so a `@blocking` operation that never returns never holds the teardown (spec 10.6). When no thread can be started, it
  * is joined here if none of its calls runs, and left to the process's end otherwise.
  *
+ * @implNote The memories are abandoned before `closing` is set, since from then on a thread may free one.
  * @implNote A closed pool's state lives until here too, since its functions may still be called. Once the lock is given
  * back with `orphaned` set, the thread emptying the pool may free `owner` at any moment.
  */
@@ -1159,6 +1297,7 @@ static void stops_blocking_pool(void *context) {
     blocking_pool *owner = context;
     int emptied;
     int emptying;
+    abandons_call_memories(&owner->memories);
     LOCK_TAKE(owner->closing_lock);
     owner->closing = 1;
     owner->orphaned = 1;
@@ -1178,12 +1317,18 @@ static void stops_blocking_pool(void *context) {
     }
 }
 
-/** blockingPool(poolTable, callsInvoke): a pool for `@blocking` C operations, as its `call` and its `close`. */
+static napi_value blocking_pool_object(napi_env env, blocking_pool *owner) {
+    static const named_function functions[] = {
+        {"openMemory", open_memory}, {"takeMemory", take_memory}, {"copyBytes", copy_bytes}, {"copyText", copy_text},
+        {"freeMemory", free_memory}, {"call", pool_call}, {"close", close_blocking_pool},
+    };
+    return object_of(env, functions, sizeof functions / sizeof functions[0], owner);
+}
+
+/** blockingPool(poolTable, callsInvoke): a pool for `@blocking` C operations. */
 static napi_value blocking_pool_of(napi_env env, napi_callback_info info) {
     napi_value arguments[2];
     napi_value name;
-    napi_value pool;
-    napi_value function;
     weivel_standard_wire_pool_options options;
     blocking_pool *owner = calloc(1, sizeof *owner);
     size_t count = 2;
@@ -1207,12 +1352,7 @@ static napi_value blocking_pool_of(napi_env env, napi_callback_info info) {
     napi_create_threadsafe_function(env, NULL, NULL, name, 0, 1, NULL, NULL, owner, blocking_settled, &owner->settled);
     napi_unref_threadsafe_function(env, owner->settled);
     napi_add_env_cleanup_hook(env, stops_blocking_pool, owner);
-    napi_create_object(env, &pool);
-    napi_create_function(env, "call", NAPI_AUTO_LENGTH, pool_call, owner, &function);
-    napi_set_named_property(env, pool, "call", function);
-    napi_create_function(env, "close", NAPI_AUTO_LENGTH, close_blocking_pool, owner, &function);
-    napi_set_named_property(env, pool, "close", function);
-    return pool;
+    return blocking_pool_object(env, owner);
 }
 
 static napi_value nothing(napi_env env, napi_callback_info info) {
@@ -1223,10 +1363,7 @@ static napi_value nothing(napi_env env, napi_callback_info info) {
 
 /** The functions of one wire, each carrying its state as its data, so a call finds its wire with no lookup. */
 static napi_value wire_object(napi_env env, addon *state) {
-    static const struct {
-        const char *name;
-        napi_callback function;
-    } functions[] = {
+    static const named_function functions[] = {
         {"setStaging", set_staging}, {"setRecords", set_records}, {"drain", drain},
         {"contract", contract}, {"exportCapabilities", export_capabilities}, {"provide", provide},
         {"withdraw", withdraw}, {"listen", listen_at}, {"connect", connect_to},
@@ -1237,15 +1374,7 @@ static napi_value wire_object(napi_env env, addon *state) {
         {"standIn", stand_in}, {"close", close_wire}, {"enterServe", enter_serve},
         {"leaveServe", leave_serve},
     };
-    napi_value wire;
-    size_t at;
-    napi_create_object(env, &wire);
-    for (at = 0; at < sizeof functions / sizeof functions[0]; at++) {
-        napi_value function;
-        napi_create_function(env, functions[at].name, NAPI_AUTO_LENGTH, functions[at].function, state, &function);
-        napi_set_named_property(env, wire, functions[at].name, function);
-    }
-    return wire;
+    return object_of(env, functions, sizeof functions / sizeof functions[0], state);
 }
 
 #define EXPORTED(name, function) {name, NULL, function, NULL, NULL, NULL, napi_default, NULL}
