@@ -133,7 +133,7 @@ class Leaving {
     const ended = this.end().finally(() => (isGone = true));
     while (!isGone) {
       this.askAgain();
-      await turn();
+      await pause(1);
     }
     return ended;
   }
