@@ -1,43 +1,28 @@
-import { descriptionPointerOf, type Description } from "./reader.js";
+import { contentOf, descriptionPointerOf, type Description } from "./reader.js";
 
 /** Answers a call of a made definition: the operation's index in its description, and one value per parameter. */
 export type DefinitionHearer = (operation: number, parameters: readonly unknown[]) => number;
 
 /**
- * A C definition whose every function has JavaScript hear it, whichever thread calls it, and answers REFUSED while nobody
- * hears it and once the environment that made it has ended.
+ * A C definition whose every function has JavaScript hear it, whichever thread calls it. It answers REFUSED while nobody
+ * hears it and once the environment that made it has ended, and lives as long as the process.
  */
 export interface MadeDefinition {
-  /** The struct holding its functions, until `free`. */
+  /** The struct holding its functions. */
   readonly struct: object;
-  /** Has `hearer` hear every call made from now on, and no call made before. */
+  /** Has `hearer` hear every call made from now on, and refuses at once those that wait for the hearer before. */
   hearBy(hearer: DefinitionHearer | undefined): void;
-  /** Refuses every call still waiting to be heard and every later one, and frees it unless a thread is still inside. */
-  free(): void;
 }
 
-/**
- * The definitions made of one description, each heard by one holder after another, so whoever calls one too late still
- * reaches functions of the same shape.
- *
- * @implNote Nothing tells when a thread that called one has left its code, not even that its call was answered, so none
- * is freed before the library that may call them is closed. Reusing them bounds their number by how many were held at once.
- */
+/** The definitions of one description, each heard by one holder after another. */
 export class ReusedDefinitions {
-  readonly #made: MadeDefinition[] = [];
   readonly #free: MadeDefinition[] = [];
 
   constructor(readonly make: () => MadeDefinition) {}
 
   take(hearer: DefinitionHearer): MadeDefinition {
-    const definition = this.#free.pop() ?? this.#makeAnother();
+    const definition = this.#free.pop() ?? this.make();
     definition.hearBy(hearer);
-    return definition;
-  }
-
-  #makeAnother(): MadeDefinition {
-    const definition = this.make();
-    this.#made.push(definition);
     return definition;
   }
 
@@ -46,16 +31,17 @@ export class ReusedDefinitions {
     definition.hearBy(undefined);
     this.#free.push(definition);
   }
-
-  freeAll(): void {
-    this.#free.length = 0;
-    this.#made.splice(0).forEach((definition) => definition.free());
-  }
 }
 
-/** The made definitions of every description one library, or one answer, holds. */
+/**
+ * The definitions made for what is handed to one library, by what their descriptions say, so whoever calls one too late
+ * reaches functions of the same shape and of the same library.
+ *
+ * @implNote None is ever freed, since nothing tells when the last thread has left one, not even that its call was
+ * answered. Using them again bounds their number by how many the library was lent at once.
+ */
 export class DefinitionStock {
-  readonly #byDescription = new Map<Description, ReusedDefinitions>();
+  readonly #byContent = new Map<string, ReusedDefinitions>();
 
   constructor(readonly make: (description: object) => MadeDefinition) {}
 
@@ -65,16 +51,12 @@ export class DefinitionStock {
     if (pointer === undefined) {
       return undefined;
     }
-    let definitions = this.#byDescription.get(description);
+    const content = contentOf(description);
+    let definitions = this.#byContent.get(content);
     if (definitions === undefined) {
       definitions = new ReusedDefinitions(() => this.make(pointer));
-      this.#byDescription.set(description, definitions);
+      this.#byContent.set(content, definitions);
     }
     return definitions;
-  }
-
-  freeAll(): void {
-    this.#byDescription.forEach((definitions) => definitions.freeAll());
-    this.#byDescription.clear();
   }
 }

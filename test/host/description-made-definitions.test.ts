@@ -213,20 +213,41 @@ describe("a definition handed to a library of a host with the standard's pool", 
     expect(heard).toEqual([]);
   });
 
-  it("is made of as many C definitions as are held at once, each freed with its library", async () => {
-    const { desk, made, library } = opened();
+  it("is made of as many C definitions as are held at once", async () => {
+    const { desk, made } = opened();
     const registrations = vi.spyOn(koffi, "register");
-    const { told } = listening();
-    for (let round = 0; round < 100; round++) {
+    const { told, heard } = listening();
+    const rounds = 100;
+    for (let round = 0; round < rounds; round++) {
       const kept = await desk.keep({ told });
       await desk.tell({ told, times: 1 });
       kept.release();
     }
-    const freed = made.mock.results.map(({ value }) => vi.spyOn(value as { free(): void }, "free"));
 
+    expect(heard).toHaveLength(rounds);
     expect(made).toHaveBeenCalledTimes(2);
     expect(registrations.mock.calls.length).toBeLessThanOrEqual(1);
+  });
+
+  it("still answers REFUSED once its library was unloaded, and never reaches what another library is lent", async () => {
+    const { desk, library, pool } = opened();
+    const { told, heard } = listening();
+    await desk.overhear({ told });
     library.unload();
-    freed.forEach((free) => expect(free).toHaveBeenCalledTimes(1));
+    const other = deskOf(realStandard(), pool);
+    ending.push(() => other.library.unload());
+    const outcomes: unknown[] = [];
+    const heardByTheOther: number[] = [];
+    const hear = ({ value }: { value: number }): void => {
+      heardByTheOther.push(value);
+      void other.desk.ring_here({ times: 1 }).catch((error: unknown) => outcomes.push(error));
+    };
+
+    await other.desk.tell({ told: { hear }, times: 1 });
+    await expect(other.desk.ring({ times: 1 })).rejects.toMatchObject(refused);
+
+    expect(outcomes).toMatchObject([refused]);
+    expect(heardByTheOther).toEqual([0]);
+    expect(heard).toEqual([]);
   });
 });

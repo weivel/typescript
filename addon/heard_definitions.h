@@ -11,7 +11,7 @@
 #include <node_api.h>
 
 /**
- * hearDefinitions(relay, hear): the functions `make`, `hold`, `answer` and `free` of this environment's definitions.
+ * hearDefinitions(relay, hear): the functions `make`, `hold` and `answer` of this environment's definitions.
  * `relay` is the address of a C function taking nothing, which has JavaScript call `answer` on this thread; `hear(holder, operation, parameters)` answers the status of one call.
  */
 napi_value hear_definitions(napi_env env, napi_callback_info info);

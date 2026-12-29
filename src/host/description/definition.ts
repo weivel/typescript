@@ -10,7 +10,7 @@ import { HandedInShape } from "./handed-in.js";
 import { DefinitionStock, type MadeDefinition, type ReusedDefinitions } from "./made-definitions.js";
 import { DescribedLayouts, DescriptionLayoutError, type LaidOutType } from "./layouts.js";
 import { OperationCall, ReleaseCall, type CallTracking, type OperationInput, type OperationTarget, type PoolArguments, type PoolCall } from "./operations.js";
-import { descriptionPointerOf, readDescription, type Description } from "./reader.js";
+import { contentOf, descriptionPointerOf, readDescription, type Description } from "./reader.js";
 import type { CarriedDefinition, StructContext } from "./structs.js";
 
 /**
@@ -92,21 +92,18 @@ export interface BlockingCalls {
 
 /**
  * The prepared calls of one definition described beside it, made at its first pool call from the description its own
- * answer holds and freed with that answer, as is every definition made of what was handed to it.
+ * answer holds and freed with that answer.
  *
  * @implNote Its binding is shared by every description that says the same, and the one it was first made from may be
  * freed, or its library unloaded, long before this answer, so no prepared call is ever shared with it.
  */
 class CarriedCalls {
   #prepared: { readonly calls: bigint | undefined } | undefined;
-  readonly definitions: DefinitionStock;
 
   constructor(
     readonly description: Description,
     readonly blockingCalls: BlockingCalls,
-  ) {
-    this.definitions = new DefinitionStock((nested) => blockingCalls.makeDefinition(nested));
-  }
+  ) {}
 
   get(): bigint | undefined {
     this.#prepared ??= { calls: this.blockingCalls.prepare(descriptionPointerOf(this.description)!) };
@@ -114,7 +111,6 @@ class CarriedCalls {
   }
 
   release(): void {
-    this.definitions.freeAll();
     const calls = this.#prepared?.calls;
     this.#prepared = undefined;
     if (calls !== undefined) {
@@ -125,13 +121,14 @@ class CarriedCalls {
 
 /**
  * The prepared calls of the definitions one library serves, and of those these nest, each made at its first pool call
- * from the library's own description of it, and the definitions made of what was handed to any of them.
+ * from the library's own description of it, and the definitions made for what is handed to any of them.
  *
  * @implNote Freeing them reads that description, and none may be freed while a call through it may still start, so they
  * go once the library is closed to calls and the last has returned, just before its binary is unmapped.
  */
 export class LibraryCalls {
   readonly #prepared = new Map<Description, bigint | undefined>();
+  /** Shared by the definitions its answers carry. */
   readonly definitions: DefinitionStock;
 
   constructor(readonly blockingCalls: BlockingCalls) {
@@ -147,7 +144,6 @@ export class LibraryCalls {
   }
 
   release(): void {
-    this.definitions.freeAll();
     const prepared = [...this.#prepared.values()];
     this.#prepared.clear();
     prepared.forEach((calls) => {
@@ -386,7 +382,7 @@ class DescribedBinding {
     };
     const madeDefinitions = (name: string): ReusedDefinitions | undefined => {
       const nested = here.description.definitions.find((candidate) => candidate.definition === name)!;
-      return (here.carriedCalls ?? libraryCalls)?.definitions.of(nested);
+      return libraryCalls?.definitions.of(nested);
     };
     return new Map(
       this.#calls.map((call) => [
@@ -494,7 +490,7 @@ const describedBindings = new Map<string, DescribedBinding>();
 
 /** The binding of everything that says what `description` does, made at the first. @throws DescriptionLayoutError */
 function bindingOf(description: Description): DescribedBinding {
-  const key = JSON.stringify(description);
+  const key = contentOf(description);
   let binding = describedBindings.get(key);
   if (binding === undefined) {
     binding = new DescribedBinding(description);

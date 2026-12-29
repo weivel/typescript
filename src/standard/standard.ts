@@ -48,12 +48,6 @@ export interface WireTables {
   readonly refusalRelease: bigint;
 }
 
-/** The addresses of weivel_standard_closures_make and weivel_standard_closures_release. */
-export interface ClosureFunctions {
-  readonly make: bigint;
-  readonly release: bigint;
-}
-
 /** The service ids the standard defines, as its library answers them. */
 export interface StandardServiceIds {
   readonly config: string;
@@ -176,12 +170,9 @@ export class Standard {
     return koffi.address(this.#native.symbol("weivel_standard_calls_invoke", "uint8_t"));
   }
 
-  /** The addresses of the calls that make a C definition of a description and free it, which the addon calls. */
-  closureFunctions(): ClosureFunctions {
-    return {
-      make: koffi.address(this.#native.symbol("weivel_standard_closures_make", "uint8_t")),
-      release: koffi.address(this.#native.symbol("weivel_standard_closures_release", "uint8_t")),
-    };
+  /** The address of weivel_standard_closures_make, which the addon calls. */
+  closuresMakeAddress(): bigint {
+    return koffi.address(this.#native.symbol("weivel_standard_closures_make", "uint8_t"));
   }
 
   /** Validates a JSON manifest and, only when it is valid, reads it, as weivel_standard_load_manifest does. */

@@ -95,6 +95,14 @@ export function declarationOf(standard: Standard): LibraryDeclaration {
   return read.value;
 }
 
+/** The desk and its description as the library's text holds it, for a test that binds it by hand; both live as long as the process. */
+export function lentDeskOf(standard: Standard): { readonly definition: object; readonly description: object } {
+  const binary = koffi.load(waitsLibraryPath);
+  const text = (binary.func("const char *waits_contracts(void)") as () => string)();
+  const contracts = standard.readContracts(new TextEncoder().encode(text)).value!;
+  return { definition: (binary.func("void *waits_desk_definition(void)") as () => object)(), description: contracts.named(deskId)!.description };
+}
+
 /** The library's gate and counts, through a binary of the test's own, so both answer once the host closed its own. */
 export class Waits {
   readonly #binary = koffi.load(waitsLibraryPath);

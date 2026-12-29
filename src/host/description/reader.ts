@@ -167,3 +167,15 @@ export function readDescription(pointer: object): Description {
   pointersRead.set(read, pointer);
   return read;
 }
+
+const contents = new WeakMap<Description, string>();
+
+/** All `description` says, wherever it lies: two that say the same have the same layouts and calls. */
+export function contentOf(description: Description): string {
+  let content = contents.get(description);
+  if (content === undefined) {
+    content = JSON.stringify(description);
+    contents.set(description, content);
+  }
+  return content;
+}

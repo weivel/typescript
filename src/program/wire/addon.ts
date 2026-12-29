@@ -53,13 +53,12 @@ export interface WireAddonModule {
 
 /** The definitions of one environment, whose calls all answer REFUSED from its end on. */
 export interface HeardDefinitions {
-  /** A definition of the checked `description`, made by the standard's closures, and its struct. */
-  make(closuresMake: bigint, closuresRelease: bigint, description: object): { readonly definition: object; readonly struct: object };
-  /** Has every call made from now on heard as `holder`'s. */
+  /** A definition of the checked `description`, made by the standard's closures, and its struct, for as long as the process. */
+  make(closuresMake: bigint, description: object): { readonly definition: object; readonly struct: object };
+  /** Has every call made from now on heard as `holder`'s, or refused for 0, and refuses at once those that wait. */
   hold(definition: object, holder: number): void;
   /** Answers the call that went through the relay last. */
   answer(): void;
-  free(definition: object): void;
 }
 
 /** The memory of one call, which the addon keeps while that call runs, whatever became of who made it. */

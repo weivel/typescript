@@ -58,7 +58,7 @@ export function standardBlockingCalls(standard: Standard, addonPath: string = de
   return {
     prepare: (description) => standard.prepareCalls(description),
     release: (calls) => standard.releaseCalls(calls),
-    makeDefinition: (description) => makeHeardDefinition(addon, standard.closureFunctions(), description),
+    makeDefinition: (description) => makeHeardDefinition(addon, standard.closuresMakeAddress(), description),
     begin: () => {
       if (closed) {
         throw new Error("the pool of its host was closed");

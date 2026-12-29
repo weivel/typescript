@@ -9,7 +9,7 @@ Binding a definition from the description its library answers: the description r
 - [handles.ts](../../../../../src/host/description/handles.ts) - a handle an operation answered, and the holdings released by `release()`, the unload or the carrying answer
 - [layout.ts](../../../../../src/host/description/layout.ts) - the hand layout of `description.h`: its structs, kinds, roles and returns
 - [layouts.ts](../../../../../src/host/description/layouts.ts) - each described struct built as a koffi struct and checked member by member against the description
-- [made-definitions.ts](../../../../../src/host/description/made-definitions.ts) - the C definitions made for what is handed in, each lent again once it is free and freed with its library
+- [made-definitions.ts](../../../../../src/host/description/made-definitions.ts) - the C definitions made for what is handed in, each lent again by its library once let go, and never freed
 - [operations.ts](../../../../../src/host/description/operations.ts) - one operation and one release: inputs prepared, the call on the calling thread, the pool or the worker, answers copied out
 - [outcome.ts](../../../../../src/host/description/outcome.ts) - `none`, `DescribedCallError` and `OperationNotOfferedError`
 - [reader.ts](../../../../../src/host/description/reader.ts) - reading a description out of the struct the library answered into JavaScript values

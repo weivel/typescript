@@ -103,12 +103,13 @@ not offer. The code is in [src/host/description/](../source/src/host/description
   `weivel_standard_closures_make`, which any thread may call. A call on the event loop's own thread is answered there;
   one from another thread waits for the loop, so a loop that itself waits for that thread waits for ever. Once the
   environment ended, as a terminated worker's does, every call answers REFUSED, one that waited for the loop included,
-  so a provider may go on calling what it kept. No C definition is freed before its library is closed, or for one an
-  answer carried, before that answer is released; it is lent again instead, so there are as many as were held at once.
-  A call that still waits for the loop then is refused, and a C definition a thread is still inside stays to the end
-  of the process, as all of them do where an environment ends with its libraries open. A provider that calls one it
-  was only lent, or has let go of, breaks the contract: it is answered REFUSED, and once that C definition was lent
-  again it reaches whoever is lent it now, always one of the same description.
+  so a provider may go on calling what it kept. A C definition is let go of when its functions are, which refuses at
+  once each call that waits for the loop. It is never freed, since nothing tells when the last thread has left it: the
+  library is lent it again for the next definition of the same description, one handed to a definition its answers
+  carry included, so a library costs as many as it was lent at once, however many requests it serves. Those of an
+  unloaded library, a few kilobytes each, stay unused to the end of the process. A provider that calls one it was only
+  lent, or has let go of, breaks the contract: it is answered REFUSED, and once that C definition was lent again it
+  reaches whoever is lent it now, always of the same description and through the same library.
 
   Without `blockingCalls`, and for a definition a host bound itself with `bindDefinition`, each function is a koffi
   registered callback, of which koffi holds at most 8192 in a process, so an operation called without end that neither

@@ -11,19 +11,19 @@
 #include "weivel/closures.h"
 
 #define LARGEST_SAFE_INTEGER 9007199254740991
+#define NOBODY 0.0
 
 typedef weivel_status (*make_function)(const weivel_standard_description *description,
                                        weivel_standard_closures_call call, void *context,
                                        weivel_standard_refusal *refusal, weivel_standard_closures **made,
                                        const void **definition);
-typedef void (*release_function)(weivel_standard_closures *made);
 
 struct heard_definition;
 
 /** One call into a definition, on the stack of the thread that makes it, which waits for `answered`. */
 typedef struct heard_call {
     addon_condition answered;
-    const struct heard_definition *definition;
+    struct heard_definition *definition;
     double holder;
     size_t operation;
     void **arguments;
@@ -47,22 +47,26 @@ typedef struct hearing {
     napi_ref hear;
     void (*relay)(void);
     heard_call *relayed;
-    size_t definition_count;
+    int has_definitions;
 } hearing;
 
+/** What follows the context of one operation: the kind of each parameter. */
+typedef struct heard_operation {
+    size_t input_count;
+    uint32_t *kinds;
+} heard_operation;
+
 /**
- * `holder` is who hears it now, so a call that waited for an earlier holder reaches no later one. It, `callers`, the
- * calls inside it, and `is_let_go` are the lock's.
+ * One definition, for as long as the process: nothing tells when the last thread has left it, since a thread is in its
+ * closure before and after all this code can see of it. `holder`, who hears it now, NOBODY between two, and
+ * `waiting_count`, its calls among the hearing's waiting, are the lock's.
  */
 typedef struct heard_definition {
     hearing *owner;
-    const weivel_standard_description *description;
-    weivel_standard_closures *made;
-    const void *definition;
-    release_function release;
+    heard_operation *operations;
+    size_t operation_count;
     double holder;
-    size_t callers;
-    int is_let_go;
+    size_t waiting_count;
 } heard_definition;
 
 /** Under the lock. */
@@ -73,6 +77,7 @@ static void joins_the_waiting(hearing *owner, heard_call *call) {
         owner->waiting_last->next = call;
     }
     owner->waiting_last = call;
+    call->definition->waiting_count++;
 }
 
 /** Under the lock. */
@@ -87,6 +92,7 @@ static void leaves_the_waiting(hearing *owner, const heard_call *call) {
     if (owner->waiting_last == call) {
         owner->waiting_last = before;
     }
+    call->definition->waiting_count--;
 }
 
 /** Under the lock, with which the call, on its own thread's stack, is gone. */
@@ -137,17 +143,14 @@ static weivel_status hears(void *context, size_t operation, void **arguments) {
     call.status = WEIVEL_STATUS_REFUSED;
     LOCK_TAKE(owner->lock);
     call.holder = definition->holder;
-    is_heard = !owner->has_ended && !definition->is_let_go;
-    definition->callers++;
-    if (is_heard && is_on_the_loop) {
-        LOCK_GIVE(owner->lock);
-        goes_through_the_relay(owner, &call);
-        LOCK_TAKE(owner->lock);
-    } else if (is_heard) {
+    is_heard = !owner->has_ended && call.holder != NOBODY;
+    if (is_heard && !is_on_the_loop) {
         waits_for_the_loop(owner, &call);
     }
-    definition->callers--;
     LOCK_GIVE(owner->lock);
+    if (is_heard && is_on_the_loop) {
+        goes_through_the_relay(owner, &call);
+    }
     return call.status;
 }
 
@@ -215,13 +218,12 @@ static napi_value input_of(napi_env env, uint32_t kind, const void *argument) {
 
 /** One value per parameter of the call's operation, none for the context. */
 static napi_value parameters_of(napi_env env, const heard_call *call) {
-    const weivel_standard_described_operation *operation = &call->definition->description->operations[call->operation];
+    const heard_operation *operation = &call->definition->operations[call->operation];
     napi_value parameters = NULL;
     size_t at;
-    napi_create_array_with_length(env, operation->parameter_count, &parameters);
-    for (at = 1; at < operation->parameter_count; at++) {
-        napi_set_element(env, parameters, (uint32_t)at,
-                         input_of(env, operation->parameters[at].kind, call->arguments[at - 1]));
+    napi_create_array_with_length(env, operation->input_count + 1, &parameters);
+    for (at = 0; at < operation->input_count; at++) {
+        napi_set_element(env, parameters, (uint32_t)at + 1, input_of(env, operation->kinds[at], call->arguments[at]));
     }
     return parameters;
 }
@@ -244,6 +246,7 @@ static weivel_status asks_javascript(napi_env env, const hearing *owner, const h
     return (weivel_status)status;
 }
 
+/** The oldest call nobody answers yet; NULL for none, its holder having let go meanwhile. */
 static heard_call *takes_the_oldest(hearing *owner) {
     heard_call *call;
     LOCK_TAKE(owner->lock);
@@ -301,7 +304,7 @@ static void ends_the_hearing(void *context) {
     }
     LOCK_GIVE(owner->lock);
     napi_release_threadsafe_function(owner->wake, napi_tsfn_abort);
-    if (owner->definition_count == 0) {
+    if (!owner->has_definitions) {
         frees_hearing(owner);
     }
 }
@@ -325,34 +328,92 @@ static hearing *owner_of(napi_env env, napi_callback_info info, size_t count, na
     return owner;
 }
 
-/** make(closuresMake, closuresRelease, description): a definition nobody hears yet, and its struct. */
-static napi_value make(napi_env env, napi_callback_info info) {
-    napi_value arguments[3] = {NULL, NULL, NULL};
-    napi_value answered = NULL;
-    hearing *owner = owner_of(env, info, 3, arguments);
-    make_function make_closures = (make_function)(uintptr_t)address_in(env, arguments[0]);
+static void frees_definition(heard_definition *definition) {
+    size_t at;
+    if (definition != NULL && definition->operations != NULL) {
+        for (at = 0; at < definition->operation_count; at++) {
+            free(definition->operations[at].kinds);
+        }
+        free(definition->operations);
+    }
+    free(definition);
+}
+
+/** 0 when out of memory. */
+static int copies_kinds(heard_operation *operation, const weivel_standard_described_operation *described) {
+    size_t at;
+    operation->input_count = described->parameter_count == 0 ? 0 : described->parameter_count - 1;
+    operation->kinds = calloc(operation->input_count + 1, sizeof *operation->kinds);
+    if (operation->kinds == NULL) {
+        return 0;
+    }
+    for (at = 0; at < operation->input_count; at++) {
+        operation->kinds[at] = described->parameters[at + 1].kind;
+    }
+    return 1;
+}
+
+/** A definition nobody hears yet, which keeps nothing of `description`; NULL when out of memory. */
+static heard_definition *definition_of(hearing *owner, const weivel_standard_description *description) {
     heard_definition *definition = calloc(1, sizeof *definition);
+    int is_copied = definition != NULL;
+    size_t at;
+    if (is_copied) {
+        definition->owner = owner;
+        definition->operation_count = description->operation_count;
+        definition->operations = calloc(description->operation_count + 1, sizeof *definition->operations);
+        is_copied = definition->operations != NULL;
+    }
+    for (at = 0; is_copied && at < description->operation_count; at++) {
+        is_copied = copies_kinds(&definition->operations[at], &description->operations[at]);
+    }
+    if (!is_copied) {
+        frees_definition(definition);
+        return NULL;
+    }
+    return definition;
+}
+
+/** make(closuresMake, description): a definition nobody hears yet, and its struct. */
+static napi_value make(napi_env env, napi_callback_info info) {
+    napi_value arguments[2] = {NULL, NULL};
+    napi_value answered = NULL;
+    hearing *owner = owner_of(env, info, 2, arguments);
+    make_function make_closures = (make_function)(uintptr_t)address_in(env, arguments[0]);
+    const weivel_standard_description *description = pointer_in(env, arguments[1]);
+    heard_definition *definition = definition_of(owner, description);
+    weivel_standard_closures *made = NULL;
+    const void *laid_out = NULL;
     if (definition == NULL) {
         napi_throw_error(env, NULL, "out of memory");
         return NULL;
     }
-    definition->owner = owner;
-    definition->release = (release_function)(uintptr_t)address_in(env, arguments[1]);
-    definition->description = pointer_in(env, arguments[2]);
-    if (make_closures(definition->description, hears, definition, NULL, &definition->made, &definition->definition) !=
-        WEIVEL_STATUS_OK) {
-        free(definition);
+    if (make_closures(description, hears, definition, NULL, &made, &laid_out) != WEIVEL_STATUS_OK) {
+        frees_definition(definition);
         napi_throw_error(env, NULL, "the standard could not make a definition of the functions handed in");
         return NULL;
     }
-    owner->definition_count++;
+    owner->has_definitions = 1;
     napi_create_object(env, &answered);
     napi_set_named_property(env, answered, "definition", pointer_or_null(env, definition));
-    napi_set_named_property(env, answered, "struct", pointer_or_null(env, (void *)definition->definition));
+    napi_set_named_property(env, answered, "struct", pointer_or_null(env, (void *)laid_out));
     return answered;
 }
 
-/** hold(definition, holder): who hears every call that comes from now on. */
+/** Under the lock: refuses every call of `definition` that nobody answers yet. */
+static void refuses_the_waiting(hearing *owner, const heard_definition *definition) {
+    heard_call *call;
+    heard_call *next;
+    for (call = definition->waiting_count == 0 ? NULL : owner->waiting; call != NULL; call = next) {
+        next = call->next;
+        if (call->definition == definition && !call->is_taken) {
+            leaves_the_waiting(owner, call);
+            answers_the_call(call, WEIVEL_STATUS_REFUSED);
+        }
+    }
+}
+
+/** hold(definition, holder): who hears every call that comes from now on, NOBODY for 0; one that waits is refused. */
 static napi_value hold(napi_env env, napi_callback_info info) {
     napi_value arguments[2] = {NULL, NULL};
     hearing *owner = owner_of(env, info, 2, arguments);
@@ -361,57 +422,16 @@ static napi_value hold(napi_env env, napi_callback_info info) {
     napi_get_value_double(env, arguments[1], &holder);
     LOCK_TAKE(owner->lock);
     definition->holder = holder;
+    refuses_the_waiting(owner, definition);
     LOCK_GIVE(owner->lock);
     return NULL;
 }
 
-/**
- * answer(): answers the call that went through `relay` last.
- *
- * @implNote An exception stays pending: it is the environment's end, which would else let JavaScript run on into its
- * next call of koffi's, where that aborts the process.
- */
+/** answer(): answers the call that went through `relay` last. An exception stays pending: it is the environment's end. */
 static napi_value answer_relayed(napi_env env, napi_callback_info info) {
     const hearing *owner = owner_of(env, info, 0, NULL);
     heard_call *call = owner->relayed;
     call->status = asks_javascript(env, owner, call);
-    return NULL;
-}
-
-/** Refuses every call that waits to be heard, and every later one; whether no thread is inside `definition`. */
-static int lets_go_of(hearing *owner, heard_definition *definition) {
-    heard_call *call;
-    heard_call *next;
-    int is_left;
-    LOCK_TAKE(owner->lock);
-    definition->is_let_go = 1;
-    for (call = owner->waiting; call != NULL; call = next) {
-        next = call->next;
-        if (call->definition == definition && !call->is_taken) {
-            leaves_the_waiting(owner, call);
-            answers_the_call(call, WEIVEL_STATUS_REFUSED);
-        }
-    }
-    is_left = definition->callers == 0;
-    LOCK_GIVE(owner->lock);
-    return is_left;
-}
-
-/**
- * free(definition): once no provider may call it any more, its library being closed.
- *
- * @implNote One a thread is still inside stays for as long as the process: that thread reads the closure once more on
- * its way out, after all this code can see of it.
- */
-static napi_value free_definition(napi_env env, napi_callback_info info) {
-    napi_value argument = NULL;
-    hearing *owner = owner_of(env, info, 1, &argument);
-    heard_definition *definition = pointer_in(env, argument);
-    if (lets_go_of(owner, definition)) {
-        definition->release(definition->made);
-        free(definition);
-        owner->definition_count--;
-    }
     return NULL;
 }
 
@@ -420,7 +440,6 @@ static napi_value functions_of(napi_env env, hearing *owner) {
         {"make", NULL, make, NULL, NULL, NULL, napi_default, owner},
         {"hold", NULL, hold, NULL, NULL, NULL, napi_default, owner},
         {"answer", NULL, answer_relayed, NULL, NULL, NULL, napi_default, owner},
-        {"free", NULL, free_definition, NULL, NULL, NULL, napi_default, owner},
     };
     napi_value made = NULL;
     napi_create_object(env, &made);

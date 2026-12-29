@@ -1,16 +1,16 @@
 import koffi from "koffi";
 import { Status } from "../../core/index.js";
 import type { DefinitionHearer, MadeDefinition } from "../../host/index.js";
-import type { ClosureFunctions } from "../../standard/index.js";
 import type { HeardDefinitions, WireAddonModule } from "./addon.js";
 
 const relayPrototype = koffi.proto("void", []);
+const nobody = 0;
 
 /** The definitions this environment hears through one addon, each call finding its hearer by the holder it was made for. */
 class DefinitionHearing {
   readonly #definitions: HeardDefinitions;
   readonly #hearers = new Map<number, DefinitionHearer>();
-  #holders = 0;
+  #holders = nobody;
 
   constructor(addon: WireAddonModule) {
     const relay = koffi.register(() => this.#definitions.answer(), koffi.pointer(relayPrototype));
@@ -20,22 +20,18 @@ class DefinitionHearing {
     });
   }
 
-  make(closures: ClosureFunctions, description: object): MadeDefinition {
-    const { definition, struct } = this.#definitions.make(closures.make, closures.release, description);
-    let holder = 0;
+  make(closuresMake: bigint, description: object): MadeDefinition {
+    const { definition, struct } = this.#definitions.make(closuresMake, description);
+    let holder = nobody;
     return {
       struct,
       hearBy: (hearer) => {
         this.#hearers.delete(holder);
+        holder = hearer === undefined ? nobody : (this.#holders += 1);
         if (hearer !== undefined) {
-          holder = this.#holders += 1;
           this.#hearers.set(holder, hearer);
-          this.#definitions.hold(definition, holder);
         }
-      },
-      free: () => {
-        this.#hearers.delete(holder);
-        this.#definitions.free(definition);
+        this.#definitions.hold(definition, holder);
       },
     };
   }
@@ -48,11 +44,11 @@ const hearings = new WeakMap<WireAddonModule, DefinitionHearing>();
  *
  * @implNote One hearing serves the environment to its end, so koffi keeps one callback for it whatever is handed in.
  */
-export function makeHeardDefinition(addon: WireAddonModule, closures: ClosureFunctions, description: object): MadeDefinition {
+export function makeHeardDefinition(addon: WireAddonModule, closuresMake: bigint, description: object): MadeDefinition {
   let hearing = hearings.get(addon);
   if (hearing === undefined) {
     hearing = new DefinitionHearing(addon);
     hearings.set(addon, hearing);
   }
-  return hearing.make(closures, description);
+  return hearing.make(closuresMake, description);
 }
