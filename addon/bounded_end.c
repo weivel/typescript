@@ -33,7 +33,7 @@ static struct {
     char *words;
     int is_said;
     int is_due;
-    /** Whether standard output may still hold what nobody read, and when it last did. */
+    /** Whether standard output or standard error may still hold what nobody read, and when one last did. */
     int is_handing_over;
     int64_t handed_over_at;
     napi_threadsafe_function on_due;
@@ -79,7 +79,7 @@ static int is_held_by_no_write(void) {
     return !end.is_handing_over && awake_milliseconds() - end.handed_over_at >= ANSWER_MILLISECONDS;
 }
 
-/** What the program's thread wrote is out once it says so, or, while it cannot, once standard output is read. */
+/** What the program's thread wrote is out once it says so, or, while it cannot, once both streams are read. */
 static int is_all_told(void) {
     return end.is_said && (end.is_answered ? end.is_written_out : is_held_by_no_write());
 }

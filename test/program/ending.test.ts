@@ -461,14 +461,23 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
     expect(asked.stderr).toContain("the end of this process is bounded already");
   });
 
-  const writesMuch = `export default { activate() { setInterval(() => {}, 1000); }, deactivate() { process.stdout.write("x".repeat(${longText})); } };`;
+  /** In several writes, since what the program says itself may come between two of them. */
+  const writesMuch = (stream: "stdout" | "stderr"): string => `
+    export default {
+      activate() { setInterval(() => {}, 1000); },
+      deactivate() { for (let part = 0; part < 4; part++) process.${stream}.write("#".repeat(${longText / 4})); },
+    };
+  `;
 
-  it("loses nothing of what a plugin wrote to a pipe that is read only after the bound came", async () => {
-    const run = await new Leaving(writesMuch, { output: "pipe" }).ask();
+  it.each(["stdout", "stderr"] as const)("loses nothing of what a plugin wrote to a pipe on %s that is read only after the bound came", async (stream) => {
+    const run = new Leaving(writesMuch(stream), { output: "pipe" });
     const closed = new Promise((resolve) => run.child.on("close", resolve));
-    await pause(bound + late);
     let read = 0;
-    run.child.stdout?.on("data", (chunk: Buffer) => (read += chunk.length));
+    run.child[stream]?.on("data", (chunk: Buffer) => (read += chunk.toString().split("#").length - 1));
+    run.child[stream]?.pause();
+    await run.ask();
+    await pause(bound + late);
+    run.child[stream]?.resume();
 
     const { said } = await run.end();
     await closed;
@@ -478,7 +487,7 @@ describe("the end of the command line's process", { timeout: longerBound + 2 * a
   });
 
   it("comes all the same when nobody reads what a plugin wrote", async () => {
-    const run = await new Leaving(writesMuch, { output: "pipe" }).ask();
+    const run = await new Leaving(writesMuch("stdout"), { output: "pipe" }).ask();
 
     const ended = await run.end();
 

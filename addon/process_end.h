@@ -48,8 +48,8 @@ uint32_t heard_terminate_signals(void);
 void write_to_standard_error(const char *text, size_t length);
 
 /**
- * Where a write to standard output holds the thread that makes it until its pipe is read, waits until somebody read all
- * of it, for ever when nobody does.
+ * Where a write to standard output or standard error holds the thread that makes it until its pipe is read, waits until
+ * somebody read all of both, for ever when nobody does.
  */
 void await_the_output_read(void);
 
