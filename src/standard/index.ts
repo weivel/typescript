@@ -39,6 +39,7 @@ export {
   identifiedManifest,
   type StandardLibrary,
   type WireTables,
+  type ClosureFunctions,
   type StandardServiceIds,
 } from "./standard.js";
 export { entryOnDisk, registrationOf, type PluginRegistration } from "./entry.js";

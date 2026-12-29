@@ -19,6 +19,8 @@
 #include "bounded_end.h"
 #include "call_memory.h"
 #include "detached.h"
+#include "heard_definitions.h"
+#include "locks.h"
 #include "weivel/wire_engine.h"
 #include "weivel/wire_pool.h"
 #include "weivel/calls.h"
@@ -29,23 +31,12 @@
 typedef volatile LONG addon_flag;
 #define FLAG_RAISE(flag) InterlockedExchange(&(flag), 1)
 #define FLAG_LOWER(flag) InterlockedExchange(&(flag), 0)
-typedef SRWLOCK addon_lock;
-#define LOCK_INIT(lock) InitializeSRWLock(&(lock))
-#define LOCK_TAKE(lock) AcquireSRWLockExclusive(&(lock))
-#define LOCK_GIVE(lock) ReleaseSRWLockExclusive(&(lock))
-#define LOCK_FREE(lock) ((void)0)
 #else
-#include <pthread.h>
 #include <stdatomic.h>
 #include <time.h>
 typedef atomic_int addon_flag;
 #define FLAG_RAISE(flag) atomic_exchange(&(flag), 1)
 #define FLAG_LOWER(flag) atomic_exchange(&(flag), 0)
-typedef pthread_mutex_t addon_lock;
-#define LOCK_INIT(lock) pthread_mutex_init(&(lock), NULL)
-#define LOCK_TAKE(lock) pthread_mutex_lock(&(lock))
-#define LOCK_GIVE(lock) pthread_mutex_unlock(&(lock))
-#define LOCK_FREE(lock) pthread_mutex_destroy(&(lock))
 #endif
 
 typedef void (*refusal_release_function)(weivel_standard_refusal *refusal);
@@ -1386,6 +1377,7 @@ static napi_value init(napi_env env, napi_value exports) {
         EXPORTED("now", now),
         EXPORTED("nothing", nothing),
         EXPORTED("blockingPool", blocking_pool_of),
+        EXPORTED("hearDefinitions", hear_definitions),
         EXPORTED("hearTerminateSignals", hear_terminate_signals),
         EXPORTED("boundTheEnd", bound_the_end),
         EXPORTED("beginTheEnd", begin_the_end),

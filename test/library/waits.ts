@@ -29,12 +29,22 @@ export interface Reading {
   readonly numbers: readonly number[];
 }
 
+/** Whom the desk calls. */
+export interface Ear {
+  hear(heard: { value: number }): void;
+}
+
 /** What the desk offers, as its description binds it. */
 export interface Desk {
   read(input: Reading): Promise<{ readonly before: number; readonly after: number }>;
   open(input: { note: Note }): Promise<DescribedHandle>;
   hear(input: { line: DescribedHandle }): Promise<number>;
-  tell(input: { told: { hear(heard: { value: number }): void }; times: number }): Promise<void>;
+  tell(input: { told: Ear; times: number }): Promise<void>;
+  keep(input: { told: Ear }): Promise<DescribedHandle>;
+  overhear(input: { told: Ear }): Promise<void>;
+  ring(input: { times: number }): Promise<unknown>;
+  ring_here(input: { times: number }): Promise<unknown>;
+  ring_alone(input: { times: number }): Promise<void>;
 }
 
 /** What the library saw, as `waits_counts` in `addon/waits/waits.h` says. */
@@ -44,6 +54,8 @@ export interface WaitsCounts {
   readonly changed: number;
   readonly linesReleased: number;
   readonly releasedUnderCall: number;
+  readonly rungAlone: number;
+  readonly refusedAlone: number;
 }
 
 /** A reading with something of every kind a call can point at, no two alike. */
@@ -100,10 +112,10 @@ export class Waits {
   }
 
   get counts(): WaitsCounts {
-    const counted = new Uint32Array(5);
+    const counted = new Uint32Array(7);
     this.#count(counted);
-    const [waiting, returned, changed, linesReleased, releasedUnderCall] = counted as unknown as [number, number, number, number, number];
-    return { waiting, returned, changed, linesReleased, releasedUnderCall };
+    const [waiting, returned, changed, linesReleased, releasedUnderCall, rungAlone, refusedAlone] = [...counted] as [number, number, number, number, number, number, number];
+    return { waiting, returned, changed, linesReleased, releasedUnderCall, rungAlone, refusedAlone };
   }
 
   /** Waits until `calls` calls wait at the gate at once; throws when they do not within `milliseconds`. */
@@ -114,6 +126,11 @@ export class Waits {
   /** Waits until `calls` calls have returned. */
   async returned(calls: number, milliseconds = 10_000): Promise<void> {
     await this.#until(() => this.counts.returned === calls, () => `${this.counts.returned} of ${calls} calls returned`, milliseconds);
+  }
+
+  /** Waits until threads of the library's own rang `times` times. */
+  async rungAlone(times: number, milliseconds = 10_000): Promise<void> {
+    await this.#until(() => this.counts.rungAlone === times, () => `the library rang ${this.counts.rungAlone} of ${times} times`, milliseconds);
   }
 
   async #until(isSo: () => boolean, said: () => string, milliseconds: number): Promise<void> {

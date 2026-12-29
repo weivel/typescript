@@ -3,8 +3,9 @@
 
 /**
  * @file
- * A library for the tests of blocking calls: each of its blocking operations reads all it was handed, waits until the
- * test opens the gate, and reads it again, so an input that moved, changed or was freed meanwhile is counted.
+ * A library for the tests of blocking calls: some of its operations read all they were handed, wait until the test opens
+ * the gate, and read it again, so an input that moved, changed or was freed meanwhile is counted; the others call what
+ * they were handed, during their call and after it, from whichever thread.
  */
 
 #include <stddef.h>
@@ -63,6 +64,16 @@ typedef struct waits_desk {
     weivel_status (*hear)(void *context, waits_line *line, uint64_t *heard);
     /** Tells `told` each number below `times`. @blocking until it was told. @borrows it calls `told` during the call. */
     weivel_status (*tell)(void *context, const waits_ear *told, uint64_t times);
+    /** Opens a line on which `told` is called until the line is released. */
+    weivel_status (*keep)(void *context, const waits_ear *told, waits_line **kept);
+    /** Calls `told` later though it was only lent, as no provider may. @borrows it is lent for the call alone. */
+    weivel_status (*overhear)(void *context, const waits_ear *told);
+    /** Tells whoever was kept last each number below `times`, NONE once nobody is. @blocking until it was told. */
+    weivel_status (*ring)(void *context, uint64_t times);
+    /** Rings on the thread it is called on. */
+    weivel_status (*ring_here)(void *context, uint64_t times);
+    /** Rings once the gate is open, on a thread of the library's own. */
+    weivel_status (*ring_alone)(void *context, uint64_t times);
     void (*release_line)(void *context, waits_line *opened);
 } waits_desk;
 
@@ -75,6 +86,9 @@ typedef struct waits_counts {
     uint32_t lines_released;
     /** Lines released while a call was inside with them. */
     uint32_t released_under_call;
+    /** Rings a thread of the library's own made, and those of them that were refused. */
+    uint32_t rung_alone;
+    uint32_t refused_alone;
 } waits_counts;
 
 /** Answers the desk, one static waits_desk living until the library is unloaded. */

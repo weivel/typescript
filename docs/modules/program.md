@@ -168,7 +168,7 @@ the exports' connections ended and each one's drop's cancels awaited, then the p
 provider awaited idle, then each import ended and every mirror forgotten and released, and the wire closed while the
 libraries whose contracts it took are still loaded. What does not cross yet: a definition or a description in a value
 (a listener handed across, a definition answered). The program also hands its host the standard's pool, so
-a `@blocking` C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
+every `@blocking` C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
 
 A process may start and end one host after another, as an application's plugin entry does. A wire closed lets go of its
 callback and buffers with its engine, so nothing of the run stays reachable through it, and the pool of the `@blocking`

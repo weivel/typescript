@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { DescribedHandle } from "../../src/host/index.ts";
 import { standardBlockingCalls, type PooledCalls } from "../../src/program/wire/blocking.ts";
 import { deskOf, declarationOf, readingOf, Waits, waitsLibraryPath, type BoundDesk, type Desk } from "../library/waits.ts";
@@ -98,17 +98,6 @@ describe("blocking calls that point at structs, texts and counted numbers", () =
     worker.waits.openGate();
 
     expect(await worker.made(worker.desk.read(readingOf(3)))).toEqual(throughPool);
-  });
-
-  it("tell a definition handed in from koffi's worker, though there is a pool", async () => {
-    const { desk, made, pool } = opened();
-    const begun = vi.spyOn(pool!, "begin");
-    const heard: number[] = [];
-
-    await made(desk.tell({ told: { hear: ({ value }) => void heard.push(value) }, times: 5 }));
-
-    expect(heard).toEqual([0, 1, 2, 3, 4]);
-    expect(begun).not.toHaveBeenCalled();
   });
 });
 
