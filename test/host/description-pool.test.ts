@@ -74,6 +74,7 @@ describe("a blocking described operation given the standard's pool", () => {
     const refusing: BlockingCalls = {
       prepare: (description) => pool.prepare(description),
       release: (calls) => pool.release(calls),
+      makeDefinition: (description) => pool.makeDefinition(description),
       begin: () => {
         const call = pool.begin();
         return {

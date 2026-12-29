@@ -23,6 +23,11 @@ export interface WireAddonModule {
   /** The pool for `@blocking` C operations, one per call of this, made from the standard's pool table. */
   blockingPool(pool: bigint, callsInvoke: bigint): BlockingPool;
   /**
+   * The definitions JavaScript hands to C in this environment. `relay` is a C function of koffi's taking one pointer, by
+   * which a call on this thread reaches `answer`; `hear` answers every call with a status.
+   */
+  hearDefinitions(relay: bigint, hear: (holder: number, operation: number, parameters: readonly unknown[]) => number): HeardDefinitions;
+  /**
    * Counts the process's terminate signals from now on, beside Node, which has to listen for them before; false when it
    * cannot. In a runtime that `standsOnLibuv` it also keeps libuv from ever giving them back to the platform.
    */
@@ -44,6 +49,17 @@ export interface WireAddonModule {
   sayStillOpen(open: string): void;
   /** All this thread wrote has left the process. */
   writtenOut(): void;
+}
+
+/** The definitions of one environment, whose calls all answer REFUSED from its end on. */
+export interface HeardDefinitions {
+  /** A definition of the checked `description`, made by the standard's closures, and its struct. */
+  make(closuresMake: bigint, closuresRelease: bigint, description: object): { readonly definition: object; readonly struct: object };
+  /** Has every call made from now on heard as `holder`'s. */
+  hold(definition: object, holder: number): void;
+  /** Answers the call the relay was handed. */
+  answer(call: object): void;
+  free(definition: object): void;
 }
 
 /** The memory of one call, which the addon keeps while that call runs, whatever became of who made it. */

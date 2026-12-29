@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import type { BlockingCall, BlockingCalls, PoolArguments } from "../../host/index.js";
 import type { Standard } from "../../standard/index.js";
+import { makeHeardDefinition } from "./definitions.js";
 import { defaultWireAddonPath, loadWireAddon, type BlockingPool, type PoolMemory } from "./addon.js";
 
 /** A host's blocking calls on the standard's pool, whose threads end with whoever made it. */
@@ -57,6 +58,7 @@ export function standardBlockingCalls(standard: Standard, addonPath: string = de
   return {
     prepare: (description) => standard.prepareCalls(description),
     release: (calls) => standard.releaseCalls(calls),
+    makeDefinition: (description) => makeHeardDefinition(addon, standard.closureFunctions(), description),
     begin: () => {
       if (closed) {
         throw new Error("the pool of its host was closed");

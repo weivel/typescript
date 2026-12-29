@@ -55,8 +55,9 @@ export interface HostOptions {
    */
   readonly contractsReader?: ContractsReader;
   /**
-   * The standard's pool, on which each `@blocking` operation runs that is handed no definition; without it all share
-   * the few worker threads the runtime reads files and looks names up on.
+   * The standard's pool, on which every `@blocking` operation of a described definition runs, and what makes a
+   * definition handed to a library callable from any thread; without it such operations share the few worker threads
+   * the runtime reads files and looks names up on.
    */
   readonly blockingCalls?: BlockingCalls;
 }

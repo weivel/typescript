@@ -275,6 +275,7 @@ function recordedPool(events: string[] = []): { blockingCalls: BlockingCalls; pr
       return calls;
     },
     begin: () => pool.begin(),
+    makeDefinition: (description) => pool.makeDefinition(description),
     release: (calls) => {
       released.push(calls);
       events.push("calls released");

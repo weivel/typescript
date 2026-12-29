@@ -87,35 +87,47 @@ not offer. The code is in [src/host/description/](../source/src/host/description
   description's `definitions`) is written from a plain object holding one function per operation of that nested
   description that answers a status, by the operation's name; one left out is NULL in the struct, and a name the
   nested description gives no such operation, or a value there that is no function, is refused with a `TypeError`
-  before the call. The struct lives in the call's own memory, as `description.h` lends it for the call alone, and each
-  function is a koffi registered callback, which the provider may call later: it takes one object of its inputs by
-  parameter name, read through the nested description as an answer is, and answers the status it returns, OK when it
-  returns nothing, the one a `DescribedCallError` it throws carries, and REFUSED for any other error, which it is left
-  to catch itself to report. The callbacks are let go
-  when the standard ends the definition's life ("How long a definition handed in lives" in its
-  `docs/descriptions.md`): at the answer when the call refused or the description's `borrowing` names the operation,
-  else once every handle it answered is released, a release from inside one of the callbacks taking effect when that
-  callback returns, and with no handle answered only once what was called is released, at the latest at the unload.
-  koffi holds at most 8192 callbacks in a process, so an operation called without end that neither borrows nor
-  answers a handle fails in the end: its header names it `@borrows`, or it answers a handle. An operation of a handed-in definition that answers, refuses, or takes a handle or a definition refuses the
-  load, since nothing hands one in yet that needs it.
+  before the call. The struct lives in the call's own memory, as `description.h` lends it for the call alone. Each
+  function takes one object of its inputs by parameter name, read through the nested description as an answer is, and
+  answers the status it returns, OK when it returns nothing, the one a `DescribedCallError` it throws carries, and
+  REFUSED for any other error, which it is left to catch itself to report. An operation of a handed-in definition that
+  answers, refuses, or takes a handle or a definition refuses the load, since nothing hands one in yet that needs it.
+
+  The functions are let go when the standard ends the definition's life ("How long a definition handed in lives" in
+  its `docs/descriptions.md`): at the answer when the call refused or the description's `borrowing` names the
+  operation, else once every handle it answered is released, a release from inside one of the functions taking effect
+  when that function returns, and with no handle answered only once what was called is released, at the latest at the
+  unload.
+
+  Where the host was given `blockingCalls`, the functions are those of a C definition the addon makes with
+  `weivel_standard_closures_make`, which any thread may call. A call on the event loop's own thread is answered there;
+  one from another thread waits for the loop, so a loop that itself waits for that thread waits for ever. Once the
+  environment ended, as a terminated worker's does, every call answers REFUSED, one that waited for the loop included,
+  so a provider may go on calling what it kept. No C definition is freed before its library is closed, or for one an
+  answer carried, before that answer is released; it is lent again instead, so there are as many as were held at once,
+  and an environment that ends with its libraries open leaves them to the end of the process. A provider that calls
+  one it was only lent, or has let go of, breaks the contract: it is answered REFUSED, and once that C definition was
+  lent again it reaches whoever is lent it now, always one of the same description.
+
+  Without `blockingCalls`, and for a definition a host bound itself with `bindDefinition`, each function is a koffi
+  registered callback, of which koffi holds at most 8192 in a process, so an operation called without end that neither
+  borrows nor answers a handle fails in the end: its header names it `@borrows`, or it answers a handle. Such a
+  callback belongs to its environment: a call that comes after that ended crashes the process, and a terminated worker
+  does not end before the blocking calls that tell one have returned.
 - `bindDefinitionSynchronously` binds as `bindDefinition` does, each method answering, or throwing, as its call
   does, so an interface whose calls wait for nothing, as `weivel.events`, can be offered as synchronous; a blocking
   operation still answers a promise.
 - An operation its description does not mark blocking runs on the calling thread when the method is called; the
   promise is the method's shape, not a worker. An operation it marks blocking (its `blocking` list, as the standard's
-  `docs/descriptions.md` states) runs on the standard's pool through `weivel_standard_calls_invoke`, when the host was
-  given `blockingCalls`, which the host program gives it whenever the wire's addon lies beside it.
-  `blockingOperationsOf(bound)` names those operations. The pool runs each call on a thread of its own at once, up to
-  its ceiling (1024 threads, 256 in a 32-bit process), and a call beyond it rejects. One handed a definition runs on
-  koffi's worker even then: the definition's functions are koffi's, which would crash the process once the environment
-  they belong to ended, and a terminated worker waits for koffi's worker, so it does not end before such a call
-  returns. Without the addon every blocking call runs on koffi's worker, which shares the runtime's few threads
-  (Node's four, unless `UV_THREADPOOL_SIZE` says otherwise) with every file read and name lookup: calls beyond them
-  wait for one another, as many silent ones as there are threads stop all of it, and koffi queues 256 at once unless
-  configured otherwise and refuses the next, which then rejects. A call that waits in that queue cannot be taken back,
-  so it runs, however long after the unload, on handles and a library that are still there. The event loop stays free
-  on either.
+  `docs/descriptions.md` states) runs on the standard's pool through `weivel_standard_calls_invoke`, whatever it
+  takes, when the host was given `blockingCalls`, which the host program gives it whenever the wire's addon lies
+  beside it. `blockingOperationsOf(bound)` names those operations. The pool runs each call on a thread of its own at
+  once, up to its ceiling (1024 threads, 256 in a 32-bit process), and a call beyond it rejects. Without the addon a
+  blocking call runs on koffi's worker instead, which shares the runtime's few threads (Node's four, unless
+  `UV_THREADPOOL_SIZE` says otherwise) with every file read and name lookup: calls beyond them wait for one another,
+  as many silent ones as there are threads stop all of it, and koffi queues 256 at once unless configured otherwise
+  and refuses the next, which then rejects. A call that waits in that queue cannot be taken back, so it runs, however
+  long after the unload, on handles and a library that are still there. The event loop stays free on either.
 - What a blocking call points at (its structs, texts, bytes, arrays, answers and refusal) is copied into memory of that
   call alone, which never moves, so the caller may change what it handed in at once. The memory is freed once the
   call returned and its answers were copied out, or when the answer that lives in it is released, whoever gave up

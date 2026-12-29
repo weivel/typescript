@@ -5,6 +5,7 @@ import { resolvedAnswer } from "./absent.js";
 import { CallArena, KoffiMemory, type CallMemory } from "./arena.js";
 import { DescribedKind, DescribedRole } from "./layout.js";
 import type { HandedInDefinition, HandedInShape } from "./handed-in.js";
+import type { ReusedDefinitions } from "./made-definitions.js";
 import type { DescribedLayouts, LaidOutType, ReachPlan } from "./layouts.js";
 import { none, DescribedCallError, OperationNotOfferedError, unreadableAnswer } from "./outcome.js";
 import type { DescribedOperation, DescribedParameter } from "./reader.js";
@@ -70,6 +71,8 @@ export interface OperationTarget {
   readonly canRelease: () => boolean;
   /** Begins a call on the standard's pool; undefined where no pool was given. */
   readonly beginPoolCall: () => PoolCall | undefined;
+  /** What the definition `name` is made of when it is handed in; undefined where no pool was given, koffi then making it. */
+  readonly madeDefinitions: (name: string) => ReusedDefinitions | undefined;
 }
 
 /** How large a block an answer or a refusal is handed, and the size its leading `size` is set to, if it has one. */
@@ -260,7 +263,6 @@ export class OperationCall {
   readonly #fixed: CallBlocks<SharedAnswerBlock> | undefined;
   /** Every call's scalars on their way to the pool, which copies them as it takes the call. */
   readonly #scalarSlots: DataView;
-  readonly #isHandedDefinitions: boolean;
   readonly #workers = new Map<bigint, WorkerFunction>();
   readonly #handedIn: (definition: string | null) => HandedInShape;
   readonly #operationIndex: number;
@@ -310,7 +312,6 @@ export class OperationCall {
       this.#fixed = this.#allocateBlocks((shape) => new SharedAnswerBlock(shape, memory));
       fixedMemory.register(this, memory);
     }
-    this.#isHandedDefinitions = this.#steps.some((step) => step.role === "handedIn");
     this.#scalarSlots = new DataView(new ArrayBuffer((this.#steps.length - 1) * slotSize));
     this.#proto = koffi.proto(
       "int",
@@ -400,7 +401,7 @@ export class OperationCall {
     try {
       const blocks = this.#blocksForCall(arena, nested);
       const writer = new StructWriter(target.structs, arena);
-      const parameters = this.#prepare(writer, input, blocks, target.context, handedIn);
+      const parameters = this.#prepare(writer, input, blocks, target, handedIn);
       const status = synchronously(() => koffi.call(functionPointer, this.#proto, ...parameters)) as number;
       return this.#outcome(writer, status, blocks, target, false, handedIn);
     } finally {
@@ -410,19 +411,16 @@ export class OperationCall {
   }
 
   /**
-   * Calls a blocking operation on the standard's pool, or on koffi's worker where no pool was given or it is handed a
-   * definition.
+   * Calls a blocking operation on the standard's pool, or on koffi's worker where no pool was given.
    *
    * @implNote The call counts as running before its input is read: reading it runs the caller's code, which may release
    * the very answer that holds the definition and the calls prepared for it.
-   * @implNote A definition handed in is called through koffi, which crashes the process when the environment it was
-   * registered in has ended. The end of an environment waits for koffi's worker, but for no thread of the pool.
    */
   async #invokeBlocking(input: OperationInput, target: OperationTarget, functionPointer: object): Promise<unknown> {
     target.calls.begin();
     try {
       refuseUnknownNames(input, this.inputNames, `${this.name}'s input`);
-      const pooled = this.#isHandedDefinitions ? undefined : target.beginPoolCall();
+      const pooled = target.beginPoolCall();
       return await this.#callThrough(pooled === undefined ? this.#workerRoute(functionPointer) : this.#poolRoute(pooled), input, target);
     } finally {
       target.calls.end();
@@ -439,7 +437,7 @@ export class OperationCall {
     try {
       const blocks = this.#blocksForCall(arena);
       const writer = new StructWriter(target.structs, arena);
-      const parameters = this.#prepare(writer, input, blocks, target.context, handedIn);
+      const parameters = this.#prepare(writer, input, blocks, target, handedIn);
       const status = await route.call(parameters);
       return this.#outcome(writer, status, blocks, target, !target.isOpen(), handedIn);
     } finally {
@@ -484,12 +482,12 @@ export class OperationCall {
    * its arena, since the pool is handed addresses alone, and since koffi would hand its worker a caller's own bytes,
    * which the caller may change, and the garbage collector free, while the call runs.
    */
-  #prepare(writer: StructWriter, input: OperationInput, blocks: CallBlocks, context: object | null, handedIn: HandedInDefinition[]): unknown[] {
+  #prepare(writer: StructWriter, input: OperationInput, blocks: CallBlocks, target: OperationTarget, handedIn: HandedInDefinition[]): unknown[] {
     const parameters = new Array<unknown>(this.#steps.length);
     this.#steps.forEach((step, index) => {
       switch (step.role) {
         case "context":
-          parameters[index] = context;
+          parameters[index] = target.context;
           return;
         case "answer":
           parameters[index] = blocks.answers[step.answerIndex]!.block;
@@ -504,7 +502,7 @@ export class OperationCall {
           parameters[index] = scalarForC(step.parameter.kind, input[step.parameter.name], `${this.name}'s ${step.parameter.name}`);
           return;
         case "handedIn": {
-          const definition = step.shape.build(input[step.parameter.name], `${this.name}'s ${step.parameter.name}`, writer.arena);
+          const definition = step.shape.build(input[step.parameter.name], `${this.name}'s ${step.parameter.name}`, writer.arena, target.madeDefinitions(step.shape.definition));
           handedIn.push(definition);
           parameters[index] = definition.pointer;
           return;
