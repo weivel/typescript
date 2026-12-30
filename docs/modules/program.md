@@ -94,7 +94,7 @@ option and the same default in every language's host program (`src/program/endin
   the program's own thread, a loop without an end included, holds it up. It counts from a terminate signal sent while
   that thread is held too, which Node would not hear, as the addon hears the signals beside Node.
 - When the time is over, that thread says on standard error what has not ended: the plugin being activated or released
-  by its manifest, the action by its name, the imports that have not been connected or have not settled, the calls
+  by its manifest, the action by its name, the imports that have not settled, those still connecting included, the calls
   other programs made into this one, or the closing of the calls between programs. Where the program's own thread is
   free it adds the kinds of what is still open (`Timeout`, `TCPServerWrap`), which Node tells and Bun does not. The
   process then ends where it stands, with the code `stop` answered, or with 1 when `stop` had not answered: no exit
@@ -141,13 +141,17 @@ option and the same default in every language's host program (`src/program/endin
 A plan that exports or imports (`weivel/host.h`'s `exports` and `imports`) carries calls between host programs over the
 standard's wire engine (`weivel/wire_engine.h`), which this package drives through its Node-API addon,
 `weivel_addon.node` beside the core and the standard, and never through a codec of its own; a plan that does neither
-opens no wire. Once the plan's libraries are loaded the program opens one wire: it hands the engine each
-contract a loaded library publishes, registers and listens at each export, and connects each import, logging an export,
-an import or a contract the engine refuses and going on. It activates the plan's plugins only once each import's list
-was read whole and every mirror it named settled, the import ended, or a stop was requested. An import that ended, also
-by the five seconds of its handshake on a loaded computer, is not connected again in that run: what it provided stays
-missing until the importing program is started again. The log names a deadline that passed, and says nothing when the
-other program closed the connection or died.
+opens no wire before a join asks for one (below). The addon takes an engine of the very version it was built for and no
+other, and the package takes only an addon of the version whose records it reads. Once the plan's libraries are loaded
+the program opens one wire: it hands the engine each contract a loaded library publishes, registers and listens at each
+export, and connects the imports beside one another, logging an export, an import or a contract the engine refuses and
+going on. Imports that cannot connect are logged in the plan's order, so a failure is said only once every import before
+it answered, up to five seconds later behind a busy endpoint. A connect waits on a thread of the wire's pool, so one at a
+busy endpoint never holds the event loop. The program activates the plan's plugins only once each import's list was read
+whole and every mirror it named settled, the import ended, or a stop was requested. An import that ended, also by the
+five seconds of its handshake on a loaded computer, is not connected again in that run: what it provided stays missing
+until the importing program is started again or its host library answers a join for it. The log names a deadline that
+passed, and says nothing when the other program closed the connection or died.
 
 Each provider another program lists is stood as one mirror plugin of its import name and identity, providing each
 capability the list names for it: an object holding one method per status operation of the contract, each a call that
@@ -168,12 +172,38 @@ release, a transport's end) runs on the standard's pool, so a C caller on the lo
 spec, section 10.7): a call a provider's handler makes, after any await within that handler, names the SERVE it
 answers, and a C call it makes on the loop through a bound definition is bracketed with the engine's `enter_serve` and
 `leave_serve`, so it carries that call's cause, and a call nested in a C caller's wait on the loop is refused at once
-rather than waiting for the loop it holds. The run's end keeps rev 48's and rev 59's order: every provider withdrawn,
+rather than waiting for the loop it holds. The run's end keeps rev 48's and rev 59's order: every connect that waits
+given up and awaited, every provider withdrawn,
 the exports' connections ended and each one's drop's cancels awaited, then the plugins released, then every withdrawn
 provider awaited idle, then each import ended and every mirror forgotten and released, and the wire closed while the
 libraries whose contracts it took are still loaded. What does not cross yet: a definition or a description in a value
 (a listener handed across, a definition answered). The program also hands its host the standard's pool, so
 every `@blocking` C operation runs there rather than on libuv's thread pool ([descriptions.md](descriptions.md)).
+
+### Joins
+
+A serving run's `tick` may answer `joins` beside its next time: each an id, an endpoint and a secret, which the program
+connects to while it serves. The rules are `weivel/host.h`'s; what this program adds to them:
+
+- The provider is told of each state through `joined`: CONNECTING once the connect was handed to a thread, or NOT_OPENED;
+  LISTED once the other program's list was read and every mirror it named settled; ENDED once the join's mirrors were
+  released, so the next join gets their names. `joined` is never called during another call of the provider, nor once a
+  stop was requested, and a round of states told is followed by a tick at once.
+- States are told after every wake of the run, once the events were delivered, so events that never pause hold none up.
+- An answer with a malformed join connects none of its joins and ends the run, the log naming the join. A `joined` that
+  refuses ends the run too.
+- A wire that cannot be opened, as without the addon, is told as NOT_OPENED, its detail being what the log says as well.
+- A contract the engine had no memory for is handed in again at the next join. One it refuses is logged once and holds
+  up no join: a capability of it is not mirrored.
+- A join's end is the provider's to judge, so the log tells it as information, and says nothing of one whose other
+  program closed or died.
+- Each secret the program is handed, a join's, an import's and an export's, is overwritten with zeros once the wire has
+  its own copy, however the taking ends, also when the run ends before it reached the plan's or the answer carrying them
+  cannot be read to its end, and so is the addon's copy once the connect returned.
+- What a caller's log throws surfaces as an uncaught exception of the process, and neither ends the run nor loses a
+  state, nor does it reach a plugin that logs. Once the run leaves, it surfaces only when `stop` answered, since the
+  exception may end the process, so a plugin whose release never ends keeps it unsaid. A log is called without waiting,
+  so what one answers as a promise, and its rejection, is the caller's own.
 
 A process may start and end one host after another, as an application's plugin entry does. A wire closed lets go of its
 callback and buffers with its engine, so nothing of the run stays reachable through it, and the pool of the `@blocking`

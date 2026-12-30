@@ -8,6 +8,7 @@ import { Status } from "../core/constants.js";
 import { readDescription, type Description } from "../host/description/reader.js";
 import { loadStandard } from "../standard/index.js";
 import { loadWireAddon } from "../program/wire/addon.js";
+import { EngineOutcome } from "../program/wire/records.js";
 import { Wire, type WireMirror } from "../program/wire/wire.js";
 
 /** The kit's probe contract (`test/wire/probe.h` of the standard), read from its test library and checked. */
@@ -161,13 +162,13 @@ async function typescriptReading(options: EngineCallOptions): Promise<number> {
   try {
     await waitFor(provider, "ready");
     wire.contract(capability, contract.description, contract.pointer);
-    const connection = wire.connect(endpoint, secret);
-    if (typeof connection === "string") {
-      throw new Error(`The consumer could not connect: ${connection}`);
+    const answer = await wire.connect(endpoint, secret);
+    if (answer?.outcome !== EngineOutcome.Done) {
+      throw new Error(`The consumer could not connect: ${answer?.detail ?? "there was no thread for it"}`);
     }
     const probe = (await mirror).capabilities[0]!.implementation as { scalars(inputs: object): Promise<unknown> };
     const reading = await timeScalars(probe);
-    wire.end(connection);
+    wire.end(answer.connection);
     await connectionEnded;
     return reading;
   } finally {

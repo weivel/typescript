@@ -41,6 +41,8 @@ typedef atomic_int addon_flag;
 
 typedef void (*refusal_release_function)(weivel_standard_refusal *refusal);
 
+typedef struct connect_job connect_job;
+
 typedef struct addon {
     const weivel_standard_wire_engine_functions *api;
     const weivel_standard_wire_pump_functions *pumping;
@@ -53,6 +55,8 @@ typedef struct addon {
     addon_flag woken;
     addon_lock closing_lock;
     int closing;
+    /** The connects that answered and were not told to JavaScript yet, under the lock. */
+    connect_job *answered;
     int stopped;
     /** Synchronous C calls entered with a SERVE and not yet left, so a close made inside one waits to destroy. */
     uint32_t entered;
@@ -77,6 +81,20 @@ typedef struct ended_job {
     addon *owner;
     uint64_t connection;
 } ended_job;
+
+/** One connect: its own copies of what it was given, and what came of it. */
+struct connect_job {
+    weivel_standard_wire_pool_job pooled;
+    addon *owner;
+    char *endpoint;
+    uint8_t *secret;
+    size_t secret_length;
+    weivel_standard_wire_engine_outcome outcome;
+    uint64_t connection;
+    weivel_standard_refusal refusal;
+    napi_deferred deferred;
+    connect_job *next;
+};
 
 /** The pump's clock, read as the standard's transport reads it, so `advance` and a connection's opening agree. */
 static int64_t now_milliseconds(void) {
@@ -124,6 +142,45 @@ static int submit(void *context, uint64_t run, uint32_t flags) {
         return 0;
     }
     return 1;
+}
+
+/** @implNote The writes are volatile, since no compiler has to keep a write to memory that is freed next. */
+static void wipes(uint8_t *secret, size_t length) {
+    volatile uint8_t *byte = secret;
+    size_t at;
+    for (at = 0; secret != NULL && at < length; at++) {
+        byte[at] = 0;
+    }
+}
+
+static void frees_connect(connect_job *job) {
+    wipes(job->secret, job->secret_length);
+    free(job->secret);
+    free(job->endpoint);
+    job->owner->release_refusal(&job->refusal);
+    free(job);
+}
+
+static void runs_connect(weivel_standard_wire_pool_job *pooled) {
+    connect_job *job = (connect_job *)pooled;
+    addon *state = job->owner;
+    job->outcome = state->pumping->connect(state->pump, job->endpoint, job->secret, job->secret_length, &job->connection,
+                                           &job->refusal);
+    wipes(job->secret, job->secret_length);
+    LOCK_TAKE(state->closing_lock);
+    job->next = state->answered;
+    state->answered = job;
+    LOCK_GIVE(state->closing_lock);
+    wake(state);
+}
+
+static connect_job *takes_answered(addon *state) {
+    connect_job *answered;
+    LOCK_TAKE(state->closing_lock);
+    answered = state->answered;
+    state->answered = NULL;
+    LOCK_GIVE(state->closing_lock);
+    return answered;
 }
 
 static napi_value number_of(napi_env env, double value) {
@@ -278,6 +335,28 @@ static int hands_next(napi_env env, addon *state, uint32_t *pending) {
     return handed;
 }
 
+static void settles_connect(napi_env env, connect_job *job) {
+    napi_value answer;
+    napi_value detail;
+    napi_create_object(env, &answer);
+    napi_create_string_utf8(env, job->refusal.detail == NULL ? "" : job->refusal.detail, NAPI_AUTO_LENGTH, &detail);
+    napi_set_named_property(env, answer, "outcome", number_of(env, job->outcome));
+    napi_set_named_property(env, answer, "connection", number_of(env, (double)job->connection));
+    napi_set_named_property(env, answer, "detail", detail);
+    napi_resolve_deferred(env, job->deferred, answer);
+    frees_connect(job);
+}
+
+/** Settles the promise of each connect that answered. */
+static void settles_connects(napi_env env, addon *state) {
+    connect_job *job = takes_answered(state);
+    while (job != NULL) {
+        connect_job *next = job->next;
+        settles_connect(env, job);
+        job = next;
+    }
+}
+
 /**
  * Drains every record to JavaScript, the wake flag lowered first so a record queued meanwhile wakes the loop again.
  *
@@ -287,6 +366,7 @@ static int hands_next(napi_env env, addon *state, uint32_t *pending) {
 static void drains(napi_env env, addon *state) {
     uint32_t pending = 1;
     FLAG_LOWER(state->woken);
+    settles_connects(env, state);
     while (state->engine != NULL && pending != 0 && hands_next(env, state, &pending)) {
     }
 }
@@ -313,6 +393,12 @@ static void stops_waking(addon *state) {
 }
 
 static void frees_wire(addon *state) {
+    connect_job *job = takes_answered(state);
+    while (job != NULL) {
+        connect_job *next = job->next;
+        frees_connect(job);
+        job = next;
+    }
     LOCK_FREE(state->closing_lock);
     free(state);
 }
@@ -411,7 +497,7 @@ static napi_value open_wire(napi_env env, napi_callback_info info) {
     state->pumping = address_from(env, arguments[1]);
     state->pooling = address_from(env, arguments[2]);
     state->release_refusal = (refusal_release_function)(uintptr_t)address_from(env, arguments[3]);
-    if (!version_holds(state->api, (uint32_t)sizeof *state->api) || state->api->version < WEIVEL_STANDARD_WIRE_ENGINE_VERSION ||
+    if (!version_holds(state->api, (uint32_t)sizeof *state->api) || state->api->version != WEIVEL_STANDARD_WIRE_ENGINE_VERSION ||
         !version_holds(state->pumping, (uint32_t)sizeof *state->pumping) ||
         !version_holds(state->pooling, (uint32_t)sizeof *state->pooling) || state->release_refusal == NULL) {
         return throws(env, "the standard answered no engine, pump or pool of this addon's version");
@@ -639,28 +725,66 @@ static napi_value listen_at(napi_env env, napi_callback_info info) {
     return outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE ? undefined_of(env) : detail_of(env, state, &refusal);
 }
 
-/** connect(endpoint, secret): the connection's id, or the refusal's detail. */
+/** Copies what a connect is given; 0 when there was no memory. */
+static int copies_into(connect_job *job, napi_env env, napi_value endpoint, const uint8_t *secret, size_t secret_length) {
+    job->endpoint = text_from(env, endpoint);
+    job->secret = malloc(secret_length + 1);
+    if (job->endpoint == NULL || job->secret == NULL) {
+        return 0;
+    }
+    if (secret_length > 0) {
+        memcpy(job->secret, secret, secret_length);
+    }
+    job->secret_length = secret_length;
+    return 1;
+}
+
+/**
+ * connect(endpoint, secret): a promise of {outcome, connection, detail}, or undefined when there was no memory or thread.
+ *
+ * @implNote A connect waits for as long as a busy endpoint lets it, so it runs on the pool and the loop never does.
+ */
 static napi_value connect_to(napi_env env, napi_callback_info info) {
     napi_value arguments[2];
+    napi_value promise;
     addon *state;
-    weivel_standard_refusal refusal;
+    connect_job *job;
     const uint8_t *secret = NULL;
     size_t secret_length = 0;
-    uint64_t connection = 0;
-    char *endpoint;
-    weivel_standard_wire_engine_outcome outcome = WEIVEL_STANDARD_WIRE_ENGINE_MALFORMED;
     if (arguments_of(env, info, arguments, 2, &state) < 2 || !is_running(env, state)) {
         return NULL;
     }
-    memset(&refusal, 0, sizeof refusal);
-    refusal.size = (uint32_t)sizeof refusal;
-    endpoint = text_from(env, arguments[0]);
-    if (endpoint != NULL && bytes_from(env, arguments[1], &secret, &secret_length)) {
-        outcome = state->pumping->connect(state->pump, endpoint, secret, secret_length, &connection, &refusal);
+    if (!bytes_from(env, arguments[1], &secret, &secret_length)) {
+        return throws(env, "connect takes an endpoint and a secret");
     }
-    free(endpoint);
-    return outcome == WEIVEL_STANDARD_WIRE_ENGINE_DONE ? number_of(env, (double)connection)
-                                                       : detail_of(env, state, &refusal);
+    job = calloc(1, sizeof *job);
+    if (job == NULL) {
+        return undefined_of(env);
+    }
+    job->pooled.run = runs_connect;
+    job->owner = state;
+    job->refusal.size = (uint32_t)sizeof job->refusal;
+    if (!copies_into(job, env, arguments[0], secret, secret_length) ||
+        napi_create_promise(env, &job->deferred, &promise) != napi_ok) {
+        frees_connect(job);
+        return undefined_of(env);
+    }
+    if (!state->pooling->submit(state->pool, &job->pooled, 0)) {
+        napi_resolve_deferred(env, job->deferred, undefined_of(env));
+        frees_connect(job);
+        return undefined_of(env);
+    }
+    return promise;
+}
+
+/** stopConnecting(): every connect that waits or is made later answers that it was given up. */
+static napi_value stop_connecting(napi_env env, napi_callback_info info) {
+    addon *state;
+    arguments_of(env, info, NULL, 0, &state);
+    if (is_running(env, state)) {
+        state->pumping->stop_connecting(state->pump);
+    }
+    return undefined_of(env);
 }
 
 /** connected(connection): the export it serves, 0 for an import, or -1 for one the pump no longer holds. */
@@ -958,6 +1082,7 @@ static napi_value close_wire(napi_env env, napi_callback_info info) {
     }
     drains_the_last(env, state);
     state->pooling->stop(state->pool);
+    settles_connects(env, state);
     drains_the_last(env, state);
     state->api->mark_thread(state->engine, 0);
     stops_waking(state);
@@ -1357,7 +1482,7 @@ static napi_value wire_object(napi_env env, addon *state) {
     static const named_function functions[] = {
         {"setStaging", set_staging}, {"setRecords", set_records}, {"drain", drain},
         {"contract", contract}, {"exportCapabilities", export_capabilities}, {"provide", provide},
-        {"withdraw", withdraw}, {"listen", listen_at}, {"connect", connect_to},
+        {"withdraw", withdraw}, {"listen", listen_at}, {"connect", connect_to}, {"stopConnecting", stop_connecting},
         {"connected", connected}, {"ended", ended}, {"end", end_connection},
         {"accepted", accepted}, {"call", call}, {"invoke", invoke},
         {"answer", answer}, {"release", release}, {"adoptHandle", adopt_handle},

@@ -196,7 +196,18 @@ const weivel_standard_host_plan = structOf({
   import_count: count,
 });
 const weivel_standard_host_outcome = structOf({ manifest: text, state: "uint32_t", detail: text });
-const weivel_standard_host_next = structOf({ ...sizeField, has_next: "uint32_t", next: "int64_t", storage: pointer });
+const weivel_standard_host_join = structOf({ id: "uint64_t", endpoint: text, secret: pointer, secret_length: count });
+const weivel_standard_host_joined = structOf({
+  ...sizeField,
+  state: "uint32_t",
+  id: "uint64_t",
+  why: "uint32_t",
+  was_listed: "uint32_t",
+  detail: text,
+  capabilities: pointer,
+  capability_count: count,
+});
+const weivel_standard_host_next = structOf({ ...sizeField, has_next: "uint32_t", next: "int64_t", storage: pointer, joins: pointer, join_count: count });
 const weivel_standard_host = structOf({
   ...sizeField,
   context: pointer,
@@ -208,6 +219,7 @@ const weivel_standard_host = structOf({
   release_plan: pointer,
   release_next: pointer,
   release_refusal: pointer,
+  joined: pointer,
 });
 const weivel_standard_event = structOf({
   ...sizeField,
@@ -461,6 +473,7 @@ const weivel_standard_wire_pump_functions = structOf({
   ended: pointer,
   stop: pointer,
   destroy: pointer,
+  stop_connecting: pointer,
 });
 
 export const standardStructs = {
@@ -496,6 +509,8 @@ export const standardStructs = {
   weivel_standard_host_plugin,
   weivel_standard_host_plan,
   weivel_standard_host_outcome,
+  weivel_standard_host_join,
+  weivel_standard_host_joined,
   weivel_standard_host_next,
   weivel_standard_host,
   weivel_standard_value,
@@ -681,6 +696,7 @@ export const unboundStandardFunctionNames = [
   "weivel_standard_wire_driver_end",
   "weivel_standard_wire_driver_engine",
   "weivel_standard_wire_driver_listen",
+  "weivel_standard_wire_driver_stop_connecting",
   "weivel_standard_wire_encode",
   "weivel_standard_wire_fingerprint",
   "weivel_standard_wire_frame_begin",

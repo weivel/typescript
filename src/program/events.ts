@@ -13,34 +13,7 @@ import {
 } from "../host/index.js";
 import { ServiceRefusal, type EventBus, type EventListener, type Events, type EventSubscription, type HeardEvent, type Standard } from "../standard/index.js";
 import { alive } from "./alive.js";
-import type { Waking } from "./stop-request.js";
-
-/** The bus's wake as the serving run reads it: a flag the wake sets, and a promise settling when it does. */
-class Wake implements Waking {
-  #woken = false;
-  #arrived: (() => void) | undefined;
-
-  signal(): void {
-    this.#woken = true;
-    this.#arrived?.();
-    this.#arrived = undefined;
-  }
-
-  take(): boolean {
-    const woken = this.#woken;
-    this.#woken = false;
-    return woken;
-  }
-
-  arrived(): Promise<void> {
-    if (this.#woken) {
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      this.#arrived = resolve;
-    });
-  }
-}
+import type { Wake } from "./wake.js";
 
 /** An event as the description reads it, its payload left out when nothing was published. */
 interface DescribedEvent {
@@ -144,16 +117,18 @@ export class RunEvents {
   readonly #host: Host;
   readonly #log: Logger;
   readonly #bus: EventBus;
-  readonly #wake = new Wake();
   readonly #eventsId: string;
 
-  /** @throws EventBusError for a capacity the bus refuses, which ends the run as a malformed plan does. */
-  constructor(standard: Standard, host: Host, queueCapacity: number, log: Logger) {
+  /**
+   * @param wake told when a queue goes from empty to holding an event or a delivery leaves events.
+   * @throws EventBusError for a capacity the bus refuses, which ends the run as a malformed plan does.
+   */
+  constructor(standard: Standard, host: Host, queueCapacity: number, log: Logger, wake: Wake) {
     this.#standard = standard;
     this.#host = host;
     this.#log = log;
     this.#eventsId = standard.serviceIds.events;
-    this.#bus = standard.createEventBus({ queueCapacity, wake: () => this.#wake.signal() });
+    this.#bus = standard.createEventBus({ queueCapacity, wake: () => wake.signal() });
   }
 
   /**
@@ -213,11 +188,6 @@ export class RunEvents {
     } catch (error) {
       this.#log.error(`The events could not be delivered: ${messageOf(error)}`, error);
     }
-  }
-
-  /** What wakes a serving run: the bus, when a queue goes from empty to holding an event or a delivery leaves events. */
-  get waking(): Waking {
-    return this.#wake;
   }
 
   /** Frees the bus, once every plugin's events were forgotten, logging rather than throwing what goes wrong. */

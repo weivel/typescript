@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { PluginContext } from "../../src/context/index.ts";
 import { RunEvents } from "../../src/program/events.ts";
 import { StopRequest } from "../../src/program/stop-request.ts";
+import { Wake } from "../../src/program/wake.ts";
 import { ServiceRefusal, type Events, type HeardEvent } from "../../src/standard/index.ts";
 import { realStandard } from "../real-standard.ts";
 import { recordingLogger, type RecordingLogger } from "../context/world.ts";
@@ -17,6 +18,7 @@ afterEach(() => {
 interface Opened {
   readonly world: HostWorld;
   readonly run: RunEvents;
+  readonly wake: Wake;
   readonly log: RecordingLogger;
   readonly handles: Map<string, bigint>;
   context(name: string): PluginContext;
@@ -26,11 +28,12 @@ interface Opened {
 function opened(events: Record<string, string[]> | undefined, capacity = 0): Opened {
   const world = createHostWorld();
   const log = recordingLogger();
-  const run = new RunEvents(realStandard(), world.host, capacity, log.logger);
+  const wake = new Wake();
+  const run = new RunEvents(realStandard(), world.host, capacity, log.logger, wake);
   runs.push(run);
   const manifest = { importName: "alpha", services: { consumes: [eventsId] }, ...(events === undefined ? {} : { events }) };
   const handles = registerDirectory(world, pluginDirectory([plugin(manifest)])).registered;
-  return { world, run, log, handles, context: (name) => alive(world.host.open(handles.get(name)!)) };
+  return { world, run, wake, log, handles, context: (name) => alive(world.host.open(handles.get(name)!)) };
 }
 
 function eventsOf(context: PluginContext): Events | undefined {
@@ -112,33 +115,33 @@ describe("the run's events", () => {
   });
 
   it("wake a waiting run once a publish fills an empty queue, and once a delivery leaves events queued", async () => {
-    const { run, handles, context } = opened({ publishes: ["alpha.ping", "alpha.pong"], subscribes: ["alpha.ping"] });
+    const { run, wake, handles, context } = opened({ publishes: ["alpha.ping", "alpha.pong"], subscribes: ["alpha.ping"] });
     run.open(handles.get("alpha")!);
     const events = eventsOf(context("alpha"))!;
     events.subscribe("alpha.ping", () => events.publish("alpha.ping"));
-    const waiting = new StopRequest().until(undefined, run.waking);
+    const waiting = new StopRequest().until(undefined, wake);
 
     events.publish("alpha.ping");
 
     expect(await waiting).toBe("woken");
     run.deliver();
-    expect(await new StopRequest().until(undefined, run.waking)).toBe("woken");
+    expect(await new StopRequest().until(undefined, wake)).toBe("woken");
   });
 
   it("let a tick that is due go before a wake, which waits for the next wait", async () => {
-    const { run, handles, context } = opened({ publishes: ["alpha.said"], subscribes: ["alpha.said"] });
+    const { run, wake, handles, context } = opened({ publishes: ["alpha.said"], subscribes: ["alpha.said"] });
     run.open(handles.get("alpha")!);
     const events = eventsOf(context("alpha"))!;
     events.subscribe("alpha.said", () => {});
     events.publish("alpha.said");
 
-    expect(await new StopRequest().until(Date.now() - 1, run.waking)).toBe("due");
-    expect(await new StopRequest().until(undefined, run.waking)).toBe("woken");
+    expect(await new StopRequest().until(Date.now() - 1, wake)).toBe("due");
+    expect(await new StopRequest().until(undefined, wake)).toBe("woken");
   });
 
   it("refuse a queue capacity above the standard's limit", () => {
     const world = createHostWorld();
 
-    expect(() => new RunEvents(realStandard(), world.host, 65_537, recordingLogger().logger)).toThrow(/weivel_standard_event_bus_create/);
+    expect(() => new RunEvents(realStandard(), world.host, 65_537, recordingLogger().logger, new Wake())).toThrow(/weivel_standard_event_bus_create/);
   });
 });

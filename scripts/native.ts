@@ -20,7 +20,7 @@ interface NativeLibrary {
   configureDefinitions: string[];
   /** Programs a project above it built, each handed to CMake as the definition it is named by. */
   builtTools?: Record<string, { buildName: string; fileName: string }>;
-  /** Files of the project copied beside what it built, each from its path in the project to a destination. */
+  /** Files the build wrote beside its binaries, each from its path in the build directory to a destination. */
   companions: { source: string; destination: string }[];
 }
 
@@ -83,7 +83,7 @@ const nativeLibraries: NativeLibrary[] = [
       `-DWEIVEL_CORE_SOURCE_DIR=${join(siblingsDirectory, "core")}`,
       `-DLIBFFI_SOURCE_DIR=${join(siblingsDirectory, "libffi")}`,
     ],
-    companions: ["library.json", "library-serves-no-scope.json", "library-serves-the-scope.json", "library-declares-log.json", "library-declares-events.json", "library-declares-a-host-only-service.json", "library-declares-a-contract.json", "library-publishes-the-relay.json", "library-publishes-two-relays.json"].map((name) => ({ source: name, destination: join(stubHostDirectory, name) })),
+    companions: ["library.json", "library-serves-no-scope.json", "library-serves-the-scope.json", "library-declares-log.json", "library-declares-events.json", "library-declares-a-host-only-service.json", "library-declares-a-contract.json", "library-publishes-the-relay.json", "library-publishes-two-relays.json"].map((name) => ({ source: join("declarations", name), destination: join(stubHostDirectory, name) })),
   },
   {
     sibling: join("conformance", "benchmarks"),
@@ -193,7 +193,7 @@ function buildNativeLibrary(library: NativeLibrary): void {
     copyFileSync(findBuiltFile(libraryBuildDirectory, built.fileName), join(built.destination, built.fileName));
   }
   for (const companion of library.companions) {
-    copyFileSync(join(sourceDirectory, companion.source), companion.destination);
+    copyFileSync(join(libraryBuildDirectory, companion.source), companion.destination);
   }
 }
 

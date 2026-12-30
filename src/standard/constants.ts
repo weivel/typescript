@@ -53,6 +53,28 @@ export const HostPluginState = {
 } as const;
 export type HostPluginState = ValueOf<typeof HostPluginState>;
 
+/** A weivel_standard_host_join_state: how far a join a host's `tick` answered is. */
+export const HostJoinState = {
+  Connecting: 1,
+  Listed: 2,
+  NotOpened: 3,
+  Ended: 4,
+} as const;
+export type HostJoinState = ValueOf<typeof HostJoinState>;
+
+/** A weivel_standard_host_join_why: why a join was not opened or ended. */
+export const HostJoinWhy = {
+  NoEndpoint: 1,
+  OtherUser: 2,
+  NotTrusted: 3,
+  TooLate: 4,
+  Closed: 5,
+  Broken: 6,
+  NoResources: 7,
+  OtherVersion: 8,
+} as const;
+export type HostJoinWhy = ValueOf<typeof HostJoinWhy>;
+
 /** WEIVEL_STANDARD_SHA256_BYTES and WEIVEL_STANDARD_SHA256_HEX_LENGTH. */
 export const SHA256_BYTES = 32;
 export const SHA256_HEX_LENGTH = 64;

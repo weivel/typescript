@@ -198,6 +198,8 @@ function reverseFrom(tasks: unknown[], from: number): void {
 export class StructWriter {
   readonly #writes: WriteTask[] = [];
   readonly #reads: StructRead[] = [];
+  /** The bytes the call's readings copied, overwritten if one fails: they may be a secret, and nobody else could wipe it then. */
+  readonly #copied: Uint8Array[] = [];
 
   constructor(
     readonly context: StructContext,
@@ -438,6 +440,9 @@ export class StructWriter {
         this.#readMembers(read);
       }
       return result;
+    } catch (error) {
+      this.#copied.forEach((bytes) => bytes.fill(0));
+      throw error;
     } finally {
       this.#reads.length = 0;
     }
@@ -542,7 +547,7 @@ export class StructWriter {
       case DescribedKind.Texts:
         return readTexts(pointerAt(holder, at), count);
       case DescribedKind.Bytes:
-        return (koffi.decode(pointerAt(holder, at), 0, "uint8_t", count) as Uint8Array).slice();
+        return this.#copyOf(pointerAt(holder, at), count);
       case DescribedKind.Pointer:
         return this.#readElements(plan, pointerAt(holder, at), 1, depth, carried)[0];
       case DescribedKind.Array:
@@ -554,6 +559,12 @@ export class StructWriter {
       default:
         return undefined;
     }
+  }
+
+  #copyOf(pointer: object, count: number): Uint8Array {
+    const bytes = koffi.decode(pointer, 0, "uint8_t", count) as Uint8Array;
+    this.#copied.push(bytes);
+    return bytes;
   }
 
   #readElements(plan: ReachPlan, pointer: object, count: number, depth: number, carried: Carried): unknown[] {

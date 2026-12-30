@@ -1,3 +1,6 @@
+/** The version of the engine's surface whose records this module reads, and no other. */
+export const engineVersionRead = 15;
+
 /** The records a binding drains (`weivel/wire_engine.h`); kinds are never reused, and 4 is none. */
 export const RecordKind = {
   Answered: 1,
@@ -18,13 +21,21 @@ export const RecordKind = {
 } as const;
 
 /** weivel_standard_wire_engine_outcome. */
-export const EngineOutcome = { Done: 0, None: 1, Space: 2, Ended: 3, Refused: 4, Malformed: 5, OutOfMemory: 6, Pause: 7 } as const;
+export const EngineOutcome = { Done: 0, None: 1, Space: 2, Ended: 3, Refused: 4, Malformed: 5, OutOfMemory: 6, Pause: 7, NoEndpoint: 8, NotTrusted: 9 } as const;
 
 /** weivel_standard_wire_engine_mirror_outcome. */
 export const MirrorOutcome = { Active: 1, Refused: 2 } as const;
 
 /** weivel_standard_wire_engine_why. */
-export const EndedWhy = { Host: 1, Handshake: 2, Protocol: 3, Deadline: 4, Bound: 5, Memory: 6 } as const;
+export const EndedWhy = { Host: 1, Handshake: 2, Protocol: 3, Deadline: 4, Bound: 5, Memory: 6, Closed: 7, Version: 8 } as const;
+export type EndedWhy = (typeof EndedWhy)[keyof typeof EndedWhy];
+
+const knownWhys: ReadonlySet<number> = new Set(Object.values(EndedWhy));
+
+/** The reason an ENDED record gives, one this binding does not know being a fault of the protocol, as the header asks. */
+export function endedWhyOf(given: number): EndedWhy {
+  return knownWhys.has(given) ? (given as EndedWhy) : EndedWhy.Protocol;
+}
 
 /** weivel_standard_wire_engine_level. */
 export const LogLevel = { Info: 1, Warning: 2 } as const;

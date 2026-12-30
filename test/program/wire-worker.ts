@@ -8,7 +8,7 @@ import { loadWireAddon } from "../../src/program/wire/addon.ts";
 import { Wire, type WireMirror } from "../../src/program/wire/wire.ts";
 import { loadStandard } from "../../src/standard/index.ts";
 
-const { standardPath, addonPath, probePath } = workerData as { standardPath: string; addonPath: string; probePath: string };
+const { standardPath, addonPath, probePath, waitingAt, connects = 1 } = workerData as { standardPath: string; addonPath: string; probePath: string; waitingAt?: string; connects?: number };
 const pointer = (koffi.load(probePath).func("wire_probe_description", "void *", []) as () => object)();
 const description = readDescription(pointer);
 const addon = loadWireAddon(addonPath);
@@ -32,5 +32,10 @@ importer.connect(at, secret);
 const probe = (await mirror).capabilities[0]!.implementation as { scalars(inputs: object): Promise<unknown> };
 for (let call = 0; call < 20; call++) {
   await probe.scalars({ flags: call, big: 1, delta: 1, ratio: 1, amount: 1 });
+}
+if (waitingAt !== undefined) {
+  for (let connect = 0; connect < connects; connect++) {
+    void importer.connect(waitingAt, secret);
+  }
 }
 parentPort!.postMessage("ready");
