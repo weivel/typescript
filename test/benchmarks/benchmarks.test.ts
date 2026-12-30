@@ -137,9 +137,9 @@ function boundHere(gate: RatioGate): number {
   return bound;
 }
 
-/** Spins long enough to push the weivel call past `bound` times the bare call `measured` saw. */
+/** Spins long enough to push the weivel call past `bound` times the slowest bare call `measured` saw. */
 function slowdownPast(bound: number, measured: FfiCallSummaries): number {
-  return measured.bareCall.median * bound * 2;
+  return measured.bareCall.percentile99 * bound * 2;
 }
 
 describe("a same-language service call through weivel", () => {
@@ -325,10 +325,18 @@ describe("a described operation through the generic binding", () => {
 });
 
 describe("a blocking described operation through the generic binding", () => {
-  it("costs at most its budgeted multiple of the same operation called directly on the calling thread", { timeout }, async () => {
+  it("costs at most its budgeted multiple of the same operation run on the same worker through a bare binding", { timeout }, async () => {
     const ratio = reportFfiPair("blocking-call", await benchmarkBlockingCall(describedOptions));
 
     expect(ratio).toBeLessThanOrEqual(boundHere("blockingCall"));
+  });
+
+  it("is over its budget once it is slowed past it", { timeout }, async () => {
+    const options = { ...describedOptions, sampling: briefSampling };
+    const added = slowdownPast(boundHere("blockingCall"), await benchmarkBlockingCall(options));
+    const slowed = await benchmarkBlockingCall({ ...options, decorate: slowing("weivelCall", added) });
+
+    expect(slowed.roundRatio.median).toBeGreaterThan(boundHere("blockingCall"));
   });
 });
 
