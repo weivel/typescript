@@ -1,6 +1,7 @@
 import koffi from "koffi";
 import { Status } from "../../core/constants.js";
 import { runEach } from "../../core/each.js";
+import { pointerTo } from "../../core/memory.js";
 import { resolvedAnswer } from "./absent.js";
 import { CallArena, KoffiMemory, type CallMemory } from "./arena.js";
 import { DescribedKind, DescribedRole } from "./layout.js";
@@ -130,22 +131,21 @@ interface AnswerBlock {
   readonly view: DataView;
 }
 
-/**
- * A block the calls of an operation share, one after another, in JavaScript's own memory: koffi hands C the address of
- * its bytes, which never move.
- */
+/** A block the calls of an operation share, one after another, in JavaScript's own memory, which its view keeps. */
 class SharedAnswerBlock implements AnswerBlock {
-  readonly block: Uint8Array;
+  readonly block: object;
   readonly view: DataView;
+  readonly #bytes: Uint8Array;
 
   constructor(readonly shape: BlockShape) {
-    const bytes = new ArrayBuffer(shape.byteSize);
-    this.block = new Uint8Array(bytes);
-    this.view = new DataView(bytes);
+    const memory = new ArrayBuffer(shape.byteSize);
+    this.block = pointerTo(memory);
+    this.view = new DataView(memory);
+    this.#bytes = new Uint8Array(memory);
   }
 
   empty(): void {
-    this.block.fill(0);
+    this.#bytes.fill(0);
     if (this.shape.leadingSize !== undefined) {
       this.view.setUint32(0, this.shape.leadingSize, littleEndian);
     }
