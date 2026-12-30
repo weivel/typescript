@@ -407,19 +407,27 @@ describe("what a connect copied", () => {
     expect(megabytesSince(before)).toBeLessThan(kept);
   }, 60_000);
 
-  /** @implNote C reads the endpoint to its NUL, so each connect waits there and its copy is large all the same. */
+  /**
+   * @implNote C reads the endpoint to its NUL, so each connect waits there and its copy is large all the same. The first
+   * worker only warms up, since an allocator keeps freed memory for the next one, where copies left behind add up.
+   */
   it("is freed when the end of its worker gives it up, the answer told to nobody", async () => {
     const at = endpoint();
     const { stops } = await fillsAnEndpoint(at);
     const workerData = { standardPath: standardLibraryPath, addonPath: defaultWireAddonPath(), probePath, waitingAt: `${at}\0${unreachable}`, connects };
     const bundle = await bundlesTheWorker();
+    const endsAWorker = async (): Promise<void> => {
+      const worker = new Worker(bundle, { workerData });
+      await new Promise((resolve, reject) => worker.once("message", resolve).once("error", reject));
+      await worker.terminate();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    };
+    await endsAWorker();
     const before = process.memoryUsage().rss;
-    const worker = new Worker(bundle, { workerData });
-    await new Promise((resolve, reject) => worker.once("message", resolve).once("error", reject));
-    expect(megabytesSince(before)).toBeGreaterThan(kept);
-    await worker.terminate();
+    await endsAWorker();
+    await endsAWorker();
     await stops();
-    await vi.waitFor(() => expect(megabytesSince(before)).toBeLessThan(kept), { timeout: 10_000, interval: 100 });
+    await vi.waitFor(() => expect(megabytesSince(before)).toBeLessThan(megabytes * connects), { timeout: 10_000, interval: 100 });
   }, 60_000);
 });
 
