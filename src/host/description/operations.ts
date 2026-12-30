@@ -1,6 +1,7 @@
 import koffi from "koffi";
 import { Status } from "../../core/constants.js";
 import { runEach } from "../../core/each.js";
+import { pointerTo } from "../../core/memory.js";
 import { resolvedAnswer } from "./absent.js";
 import { CallArena, KoffiMemory, type CallMemory } from "./arena.js";
 import { DescribedKind, DescribedRole } from "./layout.js";
@@ -10,7 +11,7 @@ import type { DescribedLayouts, LaidOutType, ReachPlan } from "./layouts.js";
 import { none, DescribedCallError, OperationNotOfferedError, unreadableAnswer } from "./outcome.js";
 import type { DescribedOperation, DescribedParameter } from "./reader.js";
 import { isScalarKind, scalarForC, scalarTypes } from "./scalars.js";
-import { Carried, littleEndian, refuseUnknownNames, scalarAt, StructWriter, type StructContext } from "./structs.js";
+import { Carried, copiedViewOf, littleEndian, refuseUnknownNames, scalarAt, StructWriter, type StructContext } from "./structs.js";
 import { readValue, valueTreeRootOffset, valueTreeSize } from "./values.js";
 
 type KoffiType = ReturnType<typeof koffi.opaque>;
@@ -130,20 +131,17 @@ interface AnswerBlock {
   readonly view: DataView;
 }
 
-/** A block the calls of an operation share, one after another. */
+/** A block the calls of an operation share, one after another, in JavaScript's own memory, which its view keeps. */
 class SharedAnswerBlock implements AnswerBlock {
   readonly block: object;
   readonly view: DataView;
   readonly #bytes: Uint8Array;
 
-  constructor(
-    readonly shape: BlockShape,
-    memory: CallMemory,
-  ) {
-    this.block = memory.allocate(shape.byteSize);
-    const bytes = koffi.view(this.block, shape.byteSize);
-    this.view = new DataView(bytes);
-    this.#bytes = new Uint8Array(bytes);
+  constructor(readonly shape: BlockShape) {
+    const memory = new ArrayBuffer(shape.byteSize);
+    this.block = pointerTo(memory);
+    this.view = new DataView(memory);
+    this.#bytes = new Uint8Array(memory);
   }
 
   empty(): void {
@@ -169,11 +167,9 @@ class OwnAnswerBlock implements AnswerBlock {
   }
 
   get view(): DataView {
-    return new DataView(koffi.view(this.block, this.shape.byteSize));
+    return copiedViewOf(this.block, this.shape.byteSize);
   }
 }
-
-const fixedMemory = new FinalizationRegistry<CallMemory>((memory) => memory.free());
 
 /** An answer slot of an operation: what the provider writes into, and how it is read and freed. */
 interface AnswerSlot {
@@ -318,9 +314,7 @@ export class OperationCall {
     this.answerParameters = answers.map((slot) => slot.parameter);
     this.keepsAnswers = answers.some((slot) => this.layouts.carriesDefinition(slot.parameter));
     if (!this.blocking && !this.keepsAnswers) {
-      const memory = new KoffiMemory();
-      this.#fixed = this.#allocateBlocks((shape) => new SharedAnswerBlock(shape, memory));
-      fixedMemory.register(this, memory);
+      this.#fixed = this.#allocateBlocks((shape) => new SharedAnswerBlock(shape));
     }
     this.#scalarSlots = new DataView(new ArrayBuffer((this.#steps.length - 1) * slotSize));
     this.#proto = koffi.proto(

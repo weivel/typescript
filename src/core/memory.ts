@@ -36,6 +36,25 @@ export function allocateSized(type: ReturnType<typeof koffi.opaque>): object {
   return pointer;
 }
 
+/**
+ * The `length` bytes at `pointer`, copied.
+ *
+ * @implNote Never `koffi.view`: V8 frees an ArrayBuffer over C's memory on a thread of its own, and Node on Windows
+ * aborts when that falls into the end of its environment (nodejs/node#67417).
+ */
+export function copyBytesAt(pointer: object, length: number, offset = 0): Uint8Array<ArrayBuffer> {
+  return koffi.decode(pointer, offset, "uint8_t", length) as Uint8Array<ArrayBuffer>;
+}
+
+/** A pointer to the bytes of `memory`, which never move, good for as long as `memory` is reachable. */
+export function pointerTo(memory: ArrayBuffer): object {
+  const slot = koffi.alloc("void *", 1) as object;
+  koffi.encode(slot, "void *", new Uint8Array(memory));
+  const pointer = koffi.decode(slot, "void *") as object;
+  koffi.free(slot);
+  return pointer;
+}
+
 export function decodeStruct(pointer: object, offset: number, name: CoreStructName): DecodedFields {
   return koffi.decode(pointer, offset, coreStructs[name]) as DecodedFields;
 }

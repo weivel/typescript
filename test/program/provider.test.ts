@@ -22,13 +22,14 @@ afterEach(() => {
   freeWrittenHosts();
 });
 
-/** Every copy of native bytes the bindings make from now on. */
-function copiesMade(): Uint8Array[] {
+/** Every copy of native bytes the bindings make from now on that holds one of `secrets`, as a struct's copy does not. */
+function copiesMadeOf(secrets: readonly Uint8Array[]): Uint8Array[] {
+  const sought = secrets.map((secret) => Buffer.from(secret));
   const copies: Uint8Array[] = [];
   const { decode } = koffi;
   vi.spyOn(koffi, "decode").mockImplementation(((...given: Parameters<typeof decode>) => {
     const decoded: unknown = decode(...given);
-    if (decoded instanceof Uint8Array) {
+    if (decoded instanceof Uint8Array && sought.some((secret) => Buffer.from(decoded).includes(secret))) {
       copies.push(decoded);
     }
     return decoded;
@@ -53,11 +54,11 @@ describe("the host provider's tick", () => {
   });
 
   it("answers the joins a C provider wrote, the only copy of each secret in the program's hands", async () => {
-    const copies = copiesMade();
     const joins = [
       { id: 1n, endpoint: "first", secret: new Uint8Array(32).fill(3) },
       { id: 2n ** 63n + 1n, endpoint: "second", secret: new Uint8Array(40).fill(4) },
     ];
+    const copies = copiesMadeOf(joins.map(({ secret }) => secret));
 
     const answered = await HostProvider.of(libraryAnswering({ joins }), hostId).tick(0);
 
@@ -68,8 +69,9 @@ describe("the host provider's tick", () => {
   });
 
   it("leaves no secret behind of an answer that cannot be read to its end", async () => {
-    const copies = copiesMade();
-    const joins = [{ id: 1n, endpoint: "first", secret: new Uint8Array(32).fill(3) }, { id: 2n, endpoint: "second", secret: null }];
+    const secret = new Uint8Array(32).fill(3);
+    const copies = copiesMadeOf([secret]);
+    const joins = [{ id: 1n, endpoint: "first", secret }, { id: 2n, endpoint: "second", secret: null }];
 
     await expect(HostProvider.of(libraryAnswering({ joins }), hostId).tick(0)).rejects.toThrow("secret as NULL beside a count of 32");
 

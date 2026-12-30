@@ -38,7 +38,7 @@ wire.provide(
           await Promise.resolve();
           if (mode === "synchronous") {
             const slot = koffi.alloc("uint64_t", 1) as object;
-            new DataView(koffi.view(slot, 8)).setBigUint64(0, wire.standIn(mirror!.capabilities[0]!.entry)!, true);
+            koffi.encode(slot, "uint64_t", wire.standIn(mirror!.capabilities[0]!.entry)!);
             const standIn = bindDefinitionSynchronously(koffi.decode(slot, "void *") as object, pointer);
             koffi.free(slot);
             return { ...(standIn.scalars!({ flags, big: 1, delta: 1, ratio: 1, amount: 1 }) as object) };

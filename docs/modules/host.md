@@ -17,6 +17,14 @@ answering one, or nothing, at once or as a promise: what a host program's ACTION
 An activate settles at once when it returns something other than a promise, or throws. A promise is read when it
 settles, since its state cannot be read sooner, so an `async` activate is verified after the plan has started.
 
+## In a worker
+
+- On Windows, a `koffi.view` a caller makes over C's memory in a worker can end the whole process as the worker ends,
+  until Node mends it (nodejs/node#67417); copy the bytes with
+  `koffi.decode` instead, as this package does.
+- A worker must not be terminated while it calls or reads through koffi, as every use of this package does: koffi then
+  aborts the process. Let it finish and end by itself, or terminate it once it waits.
+
 ## Registration, activation, release and destroy
 
 - `host.activate` starts the plan as one step of a dispatch: as the dispatcher when no dispatch runs, so what the

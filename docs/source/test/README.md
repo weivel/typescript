@@ -16,4 +16,5 @@ The suite vitest runs, one folder per module, plus the conformance kit's vectors
 - [standard/](standard/) - the standard module: declarations against its layouts, defaults, entries, manifests and services
 - [testing/](testing/) - `scratchHome`, `setVariables`, `describedLibrary` and `freePort`
 - [timer/](timer/) - the core timer: arming, re-arming and the scheduler
+- [without-views.ts](../../../test/without-views.ts) - loaded before every test file: fails a test whose code makes an `ArrayBuffer` over C's memory
 <!-- end generated -->
