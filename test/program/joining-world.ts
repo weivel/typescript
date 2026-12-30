@@ -1,24 +1,24 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import koffi from "koffi";
-import { afterEach, expect } from "vitest";
-import { DescribedCallError, Host } from "../../src/host/index.ts";
+import { afterEach, expect, vi } from "vitest";
+import { DescribedCallError, Host, type BoundDefinition } from "../../src/host/index.ts";
 import type { PublishedContract } from "../../src/context/index.ts";
 import { EdgeSource, Status } from "../../src/core/index.ts";
 import { startHost, type RunningHost } from "../../src/program/index.ts";
 import { loadDeclaredLibrary } from "../../src/program/libraries.ts";
 import type { HostOutcome, PlannedImport } from "../../src/program/model.ts";
-import { defaultWireAddonPath, loadWireAddon } from "../../src/program/wire/addon.ts";
+import { loadWireAddon, type WireAddon, type WireAddonModule } from "../../src/program/wire/addon.ts";
+import { HostProvider } from "../../src/program/provider.ts";
 import { Wire } from "../../src/program/wire/wire.ts";
 import { HostMode } from "../../src/standard/index.ts";
 import { recordingLogger, type RecordingLogger } from "../context/world.ts";
 import { coreLibraryPath } from "../real-core.ts";
 import { realStandard, standardLibraryPath } from "../real-standard.ts";
 import { fillsAnEndpoint } from "./busy-endpoint.ts";
-import { asTheJoiningRunSpells, seam } from "./joining-seam.ts";
-import { stubHostDirectory, stubHostLibraryPath, temporaryDirectory } from "./world.ts";
+import { stubHostCopy, stubHostDirectory, stubHostLibraryPath, temporaryDirectory } from "./world.ts";
 
 export const JoinState = { Connecting: 1, Listed: 2, NotOpened: 3, Ended: 4 } as const;
 export const JoinWhy = { NoEndpoint: 1, OtherUser: 2, NotTrusted: 3, TooLate: 4, Closed: 5, Broken: 6, NoResources: 7, OtherVersion: 8 } as const;
@@ -239,7 +239,8 @@ export interface StartOptions {
 
 export async function starts(host: JoiningHost, { signal, asALineIsLogged = () => {} }: StartOptions = {}): Promise<JoiningRun> {
   const log = recordingLogger();
-  seam.bound = () => host.bound();
+  const { of } = HostProvider;
+  vi.spyOn(HostProvider, "of").mockImplementationOnce((library, id) => of({ ...library, described: new Map([[id, host.bound() as BoundDefinition]]) }, id));
   host.plansThePlugin(laysOutTheWatcher());
   const heard =
     (level: "debug" | "info" | "warn" | "error") =>
@@ -248,10 +249,10 @@ export async function starts(host: JoiningHost, { signal, asALineIsLogged = () =
       asALineIsLogged(message);
     };
   const running = await startHost({
-    hostLibraryPath: stubHostLibraryPath,
+    hostLibraryPath: stubHostCopy(JSON.parse(readFileSync(join(stubHostDirectory, "library-serves-no-scope.json"), "utf8"))),
     coreLibraryPath,
     standardLibraryPath,
-    wireAddonPath: asTheJoiningRunSpells(defaultWireAddonPath()),
+    wireAddonPath: joiningAddonPath(),
     log: { debug: heard("debug"), info: heard("info"), warn: heard("warn"), error: heard("error") },
     ...(signal === undefined ? {} : { signal }),
   });
@@ -287,8 +288,7 @@ afterEach(async () => {
   for (const close of closings.splice(0)) {
     await close();
   }
-  seam.bound = undefined;
-  seam.opens = (opened) => opened;
+  servesTheRun(addon);
   planned.declaration = "library-publishes-the-relay.json";
   Object.assign(watching, { watched: "", relays: [], publishesWithoutEnd: false });
 });
@@ -326,6 +326,27 @@ function relayOf(plugin: string): object {
   };
 }
 
+const addon = loadWireAddon();
+const joiningAddon = Symbol.for("weivel.joining-test.addon");
+servesTheRun(addon);
+
+/** Has the joining run's wire be what `change` makes of the one the addon opens. */
+export function opensTheRunsWireAs(change: (opened: WireAddon) => WireAddon): void {
+  const open: WireAddonModule["open"] = (...given) => change(addon.open(...given));
+  servesTheRun(Object.create(addon, { open: { value: open } }) as WireAddonModule);
+}
+
+function servesTheRun(served: WireAddonModule): void {
+  (globalThis as Record<symbol, unknown>)[joiningAddon] = served;
+}
+
+/** The path the joining run loads its addon from: a module that answers what the test serves it. */
+function joiningAddonPath(): string {
+  const path = join(temporaryDirectory(), "addon.cjs");
+  writeFileSync(path, `module.exports = globalThis[Symbol.for(${JSON.stringify(joiningAddon.description)})];`);
+  return path;
+}
+
 /** Another program's export of the relay, here a wire of its own on this loop, each plugin providing it once. */
 export class Exporter {
   readonly endpoint = endpoint();
@@ -335,7 +356,7 @@ export class Exporter {
 
   constructor(...plugins: string[]) {
     const { description, pointer } = relayContract();
-    this.#wire = new Wire(loadWireAddon(), realStandard(), {});
+    this.#wire = new Wire(addon, realStandard(), {});
     this.#wire.contract(relay, description!, koffi.address(pointer!));
     this.#export = this.#wire.listen([relay], this.endpoint, new Uint8Array(Buffer.from(secretText))) as number;
     expect(this.#export).toBeTypeOf("number");

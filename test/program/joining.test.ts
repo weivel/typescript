@@ -1,11 +1,8 @@
 import { existsSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Host, isHostDestroyed } from "../../src/host/index.ts";
-import type * as libraries from "../../src/program/libraries.ts";
-import type * as addons from "../../src/program/wire/addon.ts";
 import type { ConnectAnswer, WireAddon } from "../../src/program/wire/addon.ts";
 import { EngineOutcome } from "../../src/program/wire/records.ts";
-import { seam } from "./joining-seam.ts";
 import {
   anotherSecret,
   busyEndpoint,
@@ -16,6 +13,7 @@ import {
   JoiningHost,
   JoinState,
   JoinWhy,
+  opensTheRunsWireAs,
   planned as declared,
   quietMilliseconds,
   reachableEndpoint,
@@ -29,18 +27,6 @@ import {
 } from "./joining-world.ts";
 import { hostTestTimeout } from "./world.ts";
 
-vi.mock("../../src/program/libraries.ts", async (importOriginal) => {
-  const real = await importOriginal<typeof libraries>();
-  const { servedByTheTest } = await import("./joining-seam.ts");
-  return { ...real, loadHostLibrary: (...given: Parameters<typeof real.loadHostLibrary>) => servedByTheTest(real.loadHostLibrary(...given)) };
-});
-
-vi.mock("../../src/program/wire/addon.ts", async (importOriginal) => {
-  const real = await importOriginal<typeof addons>();
-  const { openedThroughTheSeam } = await import("./joining-seam.ts");
-  return { ...real, loadWireAddon: (path?: string) => openedThroughTheSeam(real.loadWireAddon(path), path) };
-});
-
 const { Connecting, Listed, NotOpened, Ended } = JoinState;
 
 vi.setConfig({ testTimeout: hostTestTimeout });
@@ -51,18 +37,18 @@ afterEach(() => {
 
 /** Has the joining run's connects answer only once `held` settled. */
 function holdsEachConnect(held: () => Promise<void>): void {
-  seam.opens = (opened) => {
+  opensTheRunsWireAs((opened) => {
     const connect = opened.connect;
     return Object.assign(opened, { connect: (...given: Parameters<WireAddon["connect"]>) => connect(...given)?.then((answer) => held().then(() => answer)) });
-  };
+  });
 }
 
 /** Has the connects of the joining run find no thread, as many as `refused` says. */
 function refusesThreads(refused: number): void {
-  seam.opens = (opened) => {
+  opensTheRunsWireAs((opened) => {
     const connect = opened.connect;
     return Object.assign(opened, { connect: (...given: Parameters<WireAddon["connect"]>) => (refused-- > 0 ? undefined : connect(...given)) });
-  };
+  });
 }
 
 /** A gate a test opens; what waits at it goes on then. */
@@ -275,9 +261,9 @@ describe("a join the program cannot or may not take", () => {
   });
 
   it("is told as not opened when the wire cannot be made, which the log says", async () => {
-    seam.opens = () => {
+    opensTheRunsWireAs(() => {
       throw new Error("the invented wire is broken");
-    };
+    });
     const run = await starts(new JoiningHost());
     run.host.joins(1, endpoint());
     expect((await run.host.hears(1, NotOpened)).detail).toContain("the invented wire is broken");
@@ -433,7 +419,7 @@ describe("what goes on beside a join", () => {
 describe("a contract the engine did not take", () => {
   function losesContracts(answers: (capability: string) => number | undefined): string[] {
     const handedIn: string[] = [];
-    seam.opens = (opened) => {
+    opensTheRunsWireAs((opened) => {
       const contract = opened.contract;
       return Object.assign(opened, {
         contract: (capability: string, description: bigint) => {
@@ -441,7 +427,7 @@ describe("a contract the engine did not take", () => {
           return answers(capability) ?? contract(capability, description);
         },
       });
-    };
+    });
     return handedIn;
   }
 
@@ -628,10 +614,10 @@ describe("a stop between what is told", () => {
   it("leaves the joins of an answer after the first untaken", async () => {
     const stop = new AbortController();
     const connects: string[] = [];
-    seam.opens = (opened) => {
+    opensTheRunsWireAs((opened) => {
       const connect = opened.connect;
       return Object.assign(opened, { connect: (...given: Parameters<WireAddon["connect"]>): Promise<ConnectAnswer> | undefined => (connects.push(given[0]), connect(...given)) });
-    };
+    });
     const host = new JoiningHost();
     host.asAStateIsTold = (told) => void (told.id === 1 && told.state === Connecting && stop.abort());
     const first = endpoint();

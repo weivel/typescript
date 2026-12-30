@@ -16,7 +16,6 @@ Tests of the host program, in process and as a child process, and the helpers th
 - [held-reels.ts](../../../../test/program/held-reels.ts) - the program of that test, which destroys its host under the calls and prints what the library counted
 - [imports.test.ts](../../../../test/program/imports.test.ts) - each reason of the wire told as the join's own
 - [in-process.test.ts](../../../../test/program/in-process.test.ts) - `startHost`: the running host, its services and its stop
-- [joining-seam.ts](../../../../test/program/joining-seam.ts) - what the joining tests put in place of the host library's `weivel.host` and of the run's wire
 - [joining-world.ts](../../../../test/program/joining-world.ts) - the joining tests' provider, watching plugin, exporting programs and endpoints
 - [joining.test.ts](../../../../test/program/joining.test.ts) - joins of a serving run: taken, told, refused and ended, beside events, ticks, a throwing log and a stop at each point
 - [process-tree.ts](../../../../test/program/process-tree.ts) - a process and every process descended from it
