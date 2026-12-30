@@ -30,10 +30,13 @@ const probeContract = {
 const mirrorContract = { capability: "described.mirroring", describe: () => describedDescription("described.mirroring") };
 type Contract = typeof probeContract;
 const opened: Wire[] = [];
+/** Engine tables a test copied, freed once the wires over them are closed. */
+const engineTables: object[] = [];
 const directories: string[] = [];
 
 afterEach(() => {
   opened.splice(0).forEach((wire) => wire.close());
+  engineTables.splice(0).forEach((table) => koffi.free(table));
   directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true, force: true }));
   freeListers();
   vi.restoreAllMocks();
@@ -336,18 +339,13 @@ describe("the wire between two JavaScript programs", () => {
 });
 
 describe("the engine's version", () => {
-  const blocks: object[] = [];
-  afterEach(() => {
-    blocks.splice(0).forEach((block) => koffi.free(block));
-  });
-
   /** The standard serving the very engine table it has, its version said to be `version`. */
   function standardServing(version: number): Standard {
     const real = realStandard();
     const tables = real.wireTables(engineVersionRead)!;
     const size = koffi.decode(pointerAt(tables.engine), "uint32_t") as number;
     const table = koffi.alloc("uint8_t", size) as object;
-    blocks.push(table);
+    engineTables.push(table);
     new Uint8Array(koffi.view(table, size)).set(new Uint8Array(koffi.view(pointerAt(tables.engine), size)));
     koffi.encode(table, koffi.sizeof("uint32_t"), "uint32_t", version);
     return Object.create(real, { wireTables: { value: () => ({ ...tables, engine: koffi.address(table) }) } }) as Standard;
