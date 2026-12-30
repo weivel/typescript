@@ -1,4 +1,5 @@
 import koffi from "koffi";
+import { copyBytesAt } from "../../core/memory.js";
 import { EmbeddedNulError } from "../../core/text.js";
 import { absentValue, isCounted, setMember } from "./absent.js";
 import type { CallArena } from "./arena.js";
@@ -138,9 +139,9 @@ export function scalarAt(view: DataView, at: number, kind: number): unknown {
   }
 }
 
-/** A DataView over `length` bytes of native memory at `pointer`, which it aliases rather than copies. */
-export function viewOf(pointer: object, length: number): DataView {
-  return new DataView(koffi.view(pointer, length));
+/** A DataView over a copy of the `length` bytes of native memory at `pointer`. */
+export function copiedViewOf(pointer: object, length: number): DataView {
+  return new DataView(copyBytesAt(pointer, length).buffer);
 }
 
 /** Where an arena struct's image is encoded once it is whole. */
@@ -542,7 +543,7 @@ export class StructWriter {
       case DescribedKind.Texts:
         return readTexts(pointerAt(holder, at), count);
       case DescribedKind.Bytes:
-        return koffi.decode(pointerAt(holder, at), 0, "uint8_t", count) as Uint8Array;
+        return copyBytesAt(pointerAt(holder, at), count);
       case DescribedKind.Pointer:
         return this.#readElements(plan, pointerAt(holder, at), 1, depth, carried)[0];
       case DescribedKind.Array:
@@ -559,7 +560,7 @@ export class StructWriter {
   #readElements(plan: ReachPlan, pointer: object, count: number, depth: number, carried: Carried): unknown[] {
     const { element } = plan.reached;
     if (element === DescribedKind.Struct) {
-      const view = viewOf(pointer, count * plan.stride);
+      const view = copiedViewOf(pointer, count * plan.stride);
       return Array.from({ length: count }, (_, index) => this.#startStruct(pointer, view, index * plan.stride, plan.target!, depth, carried));
     }
     if (element === DescribedKind.Value) {

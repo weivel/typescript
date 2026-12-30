@@ -1,4 +1,5 @@
 import koffi from "koffi";
+import { copyBytesAt } from "../../src/core/memory.ts";
 import { bindDefinitionSynchronously, type BoundDefinition, type LoadedLibrary } from "../../src/host/index.ts";
 import { readDescription, type Description } from "../../src/host/description/reader.ts";
 import { realStandard } from "../real-standard.ts";
@@ -22,7 +23,7 @@ export interface WrittenJoin {
 function blockOf(byteSize: number): object {
   const block = koffi.alloc("uint8_t", byteSize) as object;
   letGo.push(() => koffi.free(block));
-  new Uint8Array(koffi.view(block, byteSize)).fill(0);
+  koffi.encode(block, 0, "uint8_t", new Uint8Array(byteSize), byteSize);
   return block;
 }
 
@@ -38,9 +39,9 @@ function writtenJoins(description: Description, joins: readonly WrittenJoin[]): 
   joins.forEach(({ id, endpoint, secret }, index) => {
     const start = size * index;
     const endpointBlock = blockOf(endpoint.length + 1);
-    new Uint8Array(koffi.view(endpointBlock, endpoint.length)).set(Buffer.from(endpoint));
+    koffi.encode(endpointBlock, 0, "uint8_t", Buffer.from(endpoint), endpoint.length);
     const secretBlock = blockOf(secret.length);
-    new Uint8Array(koffi.view(secretBlock, secret.length)).set(secret);
+    koffi.encode(secretBlock, 0, "uint8_t", secret, secret.length);
     koffi.encode(block, start + at("id"), "uint64_t", id);
     koffi.encode(block, start + at("endpoint"), "void *", endpointBlock);
     koffi.encode(block, start + at("secret"), "void *", secretBlock);
@@ -75,7 +76,7 @@ export function libraryAnswering({ joins = [], count = joins.length, endsBefore 
 
   const served = (library.func(contract.answeredBy!, "void *", []) as () => object)();
   const struct = blockOf(host.size);
-  new Uint8Array(koffi.view(struct, host.size)).set(new Uint8Array(koffi.view(served, host.size)));
+  koffi.encode(struct, 0, "uint8_t", copyBytesAt(served, host.size), host.size);
   koffi.encode(struct, 0, "uint32_t", endsBefore === undefined ? host.size : offsetOf(endsBefore));
   koffi.encode(struct, offsetOf("tick"), "void *", tick);
   koffi.encode(struct, offsetOf("release_next"), "void *", release);

@@ -8,6 +8,7 @@ import koffi from "koffi";
 import { build } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { executableFileName, sharedLibraryFileName, Status } from "../../src/core/index.ts";
+import { copyBytesAt } from "../../src/core/memory.ts";
 import { bindDefinitionSynchronously, DescribedCallError, none } from "../../src/host/index.ts";
 import { scalarTypes } from "../../src/host/description/scalars.ts";
 import { DescribedRole } from "../../src/host/description/layout.ts";
@@ -347,7 +348,7 @@ function standardWithTable(name: "engine" | "pool", change: (table: object) => v
   const size = koffi.decode(pointerAt(tables[name]), "uint32_t") as number;
   const table = koffi.alloc("uint8_t", size) as object;
   copiedTables.push(table);
-  new Uint8Array(koffi.view(table, size)).set(new Uint8Array(koffi.view(pointerAt(tables[name]), size)));
+  koffi.encode(table, 0, "uint8_t", copyBytesAt(pointerAt(tables[name]), size), size);
   change(table);
   return Object.create(real, { wireTables: { value: () => ({ ...tables, [name]: koffi.address(table) }) } }) as Standard;
 }
@@ -568,7 +569,7 @@ describe("a mirror's surface", () => {
 /** A pointer object for `address`, as koffi reads one back from memory. */
 function pointerAt(address: bigint): object {
   const slot = koffi.alloc("uint64_t", 1) as object;
-  new DataView(koffi.view(slot, 8)).setBigUint64(0, address, true);
+  koffi.encode(slot, "uint64_t", address);
   const pointer = koffi.decode(slot, "void *") as object;
   koffi.free(slot);
   return pointer;
