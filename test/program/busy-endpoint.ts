@@ -1,3 +1,4 @@
+import { closeSync, openSync } from "node:fs";
 import { connect } from "node:net";
 import { Worker } from "node:worker_threads";
 import koffi from "koffi";
@@ -28,8 +29,27 @@ function getsThrough(at: string, closings: (() => unknown)[]): Promise<boolean> 
   });
 }
 
+const exclusively = 2;
+
+/**
+ * Holds the lock a living listener of the wire holds beside its socket.
+ *
+ * @implNote macOS refuses a connect to a full queue as it does one to a dead socket, and the wire tells them apart by it.
+ */
+function holdsTheLock(at: string): () => void {
+  const lock = openSync(`${at}.lock`, "w", 0o600);
+  const library = koffi.load(process.platform === "darwin" ? "libc.dylib" : "libc.so.6");
+  const status = library.func("int flock(int descriptor, int operation)")(lock, exclusively) as number;
+  library.unload();
+  if (status !== 0) {
+    closeSync(lock);
+    throw new Error(`The lock beside ${at} could not be taken`);
+  }
+  return () => closeSync(lock);
+}
+
 async function fillsASocket(at: string): Promise<FilledEndpoint> {
-  const closings: (() => unknown)[] = [];
+  const closings: (() => unknown)[] = [holdsTheLock(at)];
   const worker = new Worker(deafListener, { eval: true, workerData: at });
   closings.push(() => worker.terminate());
   await new Promise((resolve) => worker.once("message", resolve));
