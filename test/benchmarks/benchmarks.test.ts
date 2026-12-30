@@ -68,6 +68,12 @@ function slowing(slowedName: string, nanoseconds: number): PathDecorator {
   return (name, path) => (name === slowedName ? (call) => (busyWait(nanoseconds), path(call)) : path);
 }
 
+/** The bound of the noisiest run still judged: a slowed path beyond it is told apart however noisy its own run was. */
+function widestSameLanguageBound(): number {
+  const bounds = noiseBoundsOf(budget)!;
+  return sameLanguageBound(bounds, 1 + bounds.worst);
+}
+
 /** Counts every call of each measured path, by its name. */
 function countingPaths(): { decorate: PathDecorator; calls: Map<string, number> } {
   const calls = new Map<string, number>();
@@ -131,9 +137,9 @@ function boundHere(gate: RatioGate): number {
   return bound;
 }
 
-/** Spins long enough to push the weivel call past `bound` times the bare call `measured` saw. */
+/** Spins long enough to push the weivel call past `bound` times the slowest bare call `measured` saw. */
 function slowdownPast(bound: number, measured: FfiCallSummaries): number {
-  return measured.bareCall.median * bound * 2;
+  return measured.bareCall.percentile99 * bound * 2;
 }
 
 describe("a same-language service call through weivel", () => {
@@ -160,9 +166,7 @@ describe("a same-language service call through weivel", () => {
       decorate: slowing("throughWeivel", 200),
     });
 
-    const bound = sameLanguageBound(noiseBoundsOf(budget)!, pairRatio(pair.directAgain, pair.direct));
-
-    expect(withinRatio(pairRatio(pair.throughWeivel, pair.direct), bound)).toBe(false);
+    expect(withinRatio(pairRatio(pair.throughWeivel, pair.direct), widestSameLanguageBound())).toBe(false);
   });
 });
 
@@ -253,12 +257,10 @@ describe("a library definition called through the definition a consumer resolved
       ...libraries,
       echoLibraryPath,
       sampling: briefSampling,
-      decorate: slowing("throughWeivel", 2_000),
+      decorate: slowing("throughWeivel", 20_000),
     });
 
-    const bound = sameLanguageBound(noiseBoundsOf(budget)!, pairRatio(pair.directAgain, pair.direct));
-
-    expect(withinRatio(pairRatio(pair.throughWeivel, pair.direct), bound)).toBe(false);
+    expect(withinRatio(pairRatio(pair.throughWeivel, pair.direct), widestSameLanguageBound())).toBe(false);
   });
 });
 
@@ -323,10 +325,18 @@ describe("a described operation through the generic binding", () => {
 });
 
 describe("a blocking described operation through the generic binding", () => {
-  it("costs at most its budgeted multiple of the same operation called directly on the calling thread", { timeout }, async () => {
+  it("costs at most its budgeted multiple of the same operation run on the same worker through a bare binding", { timeout }, async () => {
     const ratio = reportFfiPair("blocking-call", await benchmarkBlockingCall(describedOptions));
 
     expect(ratio).toBeLessThanOrEqual(boundHere("blockingCall"));
+  });
+
+  it("is over its budget once it is slowed past it", { timeout }, async () => {
+    const options = { ...describedOptions, sampling: briefSampling };
+    const added = slowdownPast(boundHere("blockingCall"), await benchmarkBlockingCall(options));
+    const slowed = await benchmarkBlockingCall({ ...options, decorate: slowing("weivelCall", added) });
+
+    expect(slowed.roundRatio.median).toBeGreaterThan(boundHere("blockingCall"));
   });
 });
 

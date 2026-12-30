@@ -13,6 +13,7 @@ import { standardBlockingCalls } from "../program/wire/blocking.js";
 import { CoreTimer } from "../timer/index.js";
 import {
   measureInterleaved,
+  roundOrder,
   sampleInterleaved,
   summarise,
   summariseRoundRatios,
@@ -594,7 +595,7 @@ const handWaitOperation = koffi.proto("int32_t", ["void *", "uint64_t", "void *"
 /** A path whose every call is awaited before the next starts, as a caller awaiting a blocking call does. */
 export type AwaitedPath = (call: number) => Promise<unknown>;
 
-async function timeAwaitedBatch(path: AwaitedPath, calls: number): Promise<number> {
+async function timeAwaitedBatch(path: MeasuredPath, calls: number): Promise<number> {
   const start = process.hrtime.bigint();
   for (let call = 0; call < calls; call++) {
     await path(call);
@@ -602,42 +603,60 @@ async function timeAwaitedBatch(path: AwaitedPath, calls: number): Promise<numbe
   return Number(process.hrtime.bigint() - start) / calls;
 }
 
-function timeDirectBatch(path: MeasuredPath, calls: number): number {
-  const start = process.hrtime.bigint();
-  for (let call = 0; call < calls; call++) {
-    path(call);
-  }
-  return Number(process.hrtime.bigint() - start) / calls;
-}
-
 /**
- * Samples the direct path and the awaited path one batch each per round, which goes first alternating by round, so
- * a change in the machine's speed during the run falls on both alike.
+ * Samples two awaited paths one batch each per round, which goes first alternating by round, so a change in the
+ * machine's speed during the run falls on both alike.
  */
-async function sampleBlockingPair(direct: MeasuredPath, awaited: AwaitedPath, sampling: Sampling): Promise<FfiCallSummaries> {
-  timeDirectBatch(direct, sampling.warmupCalls);
-  await timeAwaitedBatch(awaited, sampling.warmupCalls);
-  const bare: number[] = [];
-  const weivel: number[] = [];
+async function awaitedPair(
+  paths: Readonly<Record<"bareCall" | "weivelCall", AwaitedPath>>,
+  sampling: Sampling,
+  decorate: PathDecorator = (_name, path) => path,
+): Promise<FfiCallSummaries> {
+  const bareCall = { path: decorate("bareCall", paths.bareCall), samples: [] as number[] };
+  const weivelCall = { path: decorate("weivelCall", paths.weivelCall), samples: [] as number[] };
+  const pair = [bareCall, weivelCall];
+  for (const { path } of pair) {
+    await timeAwaitedBatch(path, sampling.warmupCalls);
+  }
   for (let round = 0; round < sampling.batches; round++) {
-    if (round % 2 === 0) {
-      bare.push(timeDirectBatch(direct, sampling.callsPerBatch));
-      weivel.push(await timeAwaitedBatch(awaited, sampling.callsPerBatch));
-    } else {
-      weivel.push(await timeAwaitedBatch(awaited, sampling.callsPerBatch));
-      bare.push(timeDirectBatch(direct, sampling.callsPerBatch));
+    for (const { path, samples } of roundOrder(pair, round)) {
+      samples.push(await timeAwaitedBatch(path, sampling.callsPerBatch));
     }
   }
-  return { bareCall: summarise(bare), weivelCall: summarise(weivel), roundRatio: summariseRoundRatios(weivel, bare) };
+  return {
+    bareCall: summarise(bareCall.samples),
+    weivelCall: summarise(weivelCall.samples),
+    roundRatio: summariseRoundRatios(weivelCall.samples, bareCall.samples),
+  };
+}
+
+type WorkerWait = { async(context: unknown, ticks: number, waited: object, settle: (error: unknown, status: number) => void): void };
+
+/** The walker's `wait` run on koffi's worker thread through a bare binding, its answer read back once it returned. */
+function bareWorkerWait(definition: object, waited: object): AwaitedPath {
+  const head = koffi.decode(definition, handWalkerHead) as { context: unknown; wait: object };
+  const wait = koffi.decode(head.wait, handWaitOperation) as WorkerWait;
+  return (call) =>
+    new Promise((resolve, reject) => {
+      wait.async(head.context, call, waited, (error, status) => {
+        if (error) {
+          reject(error);
+        } else if (status !== Status.Ok) {
+          reject(new Error(`The bare wait answered status ${status}.`));
+        } else {
+          resolve(koffi.decode(waited, "uint64_t"));
+        }
+      });
+    });
 }
 
 /**
  * Times the described walker's `wait`, which its description marks blocking, called and awaited on the bound object a
- * consumer resolved, so it runs on koffi's worker thread, against the same `wait` called directly through a bare koffi
- * binding on the calling thread, with the same input and its answer read back.
+ * consumer resolved, so it runs on koffi's worker thread, against the same `wait` run on the same worker through a bare
+ * koffi binding, with the same input and its answer read back.
  *
- * @remarks The ratio is the worker round trip's price, not the binding's: a blocking call buys a free event loop for
- * it, which a direct call cannot.
+ * @remarks Both paths make the way to another thread and back, whose time the machine sets, so the ratio is what the
+ * generic binding adds to it. A call made on the calling thread says nothing of how long that way is.
  */
 export async function benchmarkBlockingCall(options: DescribedBenchmarkOptions): Promise<FfiCallSummaries> {
   const standard = loadStandard(options.standardLibraryPath);
@@ -655,19 +674,12 @@ export async function benchmarkBlockingCall(options: DescribedBenchmarkOptions):
       throw new Error("The consumer could not reach the described walker's wait.");
     }
     const wait = walker.wait;
-    const head = koffi.decode((bareLibrary.func("described_walker_definition", "void *", []) as () => object)(), handWalkerHead) as { context: unknown; wait: unknown };
-    const direct: MeasuredPath = (call) => {
-      const status = koffi.call(head.wait, handWaitOperation, head.context, call, waited) as number;
-      if (status !== Status.Ok) {
-        throw new Error(`The bare wait answered status ${status}.`);
-      }
-      return koffi.decode(waited, "uint64_t");
-    };
-    const awaited: AwaitedPath = (call) => wait({ ticks: call });
-    if ((await awaited(7)) !== 7 || Number(direct(7)) !== 7) {
+    const bareCall = bareWorkerWait((bareLibrary.func("described_walker_definition", "void *", []) as () => object)(), waited);
+    const weivelCall: AwaitedPath = (call) => wait({ ticks: call });
+    if ((await weivelCall(7)) !== 7 || Number(await bareCall(7)) !== 7) {
       throw new Error("A wait did not answer the ticks it was handed.");
     }
-    return await sampleBlockingPair(direct, awaited, samplingOf(defaultSamplings.blockingCall, options));
+    return await awaitedPair({ bareCall, weivelCall }, samplingOf(defaultSamplings.blockingCall, options), options.decorate);
   } finally {
     koffi.free(waited);
     bareLibrary.unload();
@@ -712,18 +724,7 @@ export async function benchmarkEngineInvoke(options: EngineInvokeOptions): Promi
     if ((await pooled.wait(7)) !== 7 || (await worker.wait(7)) !== 7) {
       throw new Error("A wait did not answer the ticks it was handed.");
     }
-    const sampling = samplingOf(defaultSamplings.blockingCall, options);
-    await timeAwaitedBatch(worker.wait, sampling.warmupCalls);
-    await timeAwaitedBatch(pooled.wait, sampling.warmupCalls);
-    const koffiWorker: number[] = [];
-    const pool: number[] = [];
-    for (let round = 0; round < sampling.batches; round++) {
-      const order = round % 2 === 0 ? [worker, pooled] : [pooled, worker];
-      for (const path of order) {
-        (path === worker ? koffiWorker : pool).push(await timeAwaitedBatch(path.wait, sampling.callsPerBatch));
-      }
-    }
-    return { bareCall: summarise(koffiWorker), weivelCall: summarise(pool), roundRatio: summariseRoundRatios(pool, koffiWorker) };
+    return await awaitedPair({ bareCall: worker.wait, weivelCall: pooled.wait }, samplingOf(defaultSamplings.blockingCall, options), options.decorate);
   } finally {
     await pooled.host.destroy();
     await worker.host.destroy();
