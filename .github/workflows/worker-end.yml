@@ -1,0 +1,39 @@
+name: Worker end
+on:
+  push:
+    branches: [ci/worker-end]
+permissions:
+  contents: read
+jobs:
+  count:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 26.3.1 }
+      - run: bash ci/tree.sh . .
+      - run: bash ci/tree.sh f5bc82bddda9a3a65c128726d1549b03b5d012de ../before
+      - run: bash ci/tree.sh 1ca2c3154b8ba59803ca78b98a093a54f36e7118 ../start
+      - run: for tree in . ../before ../start; do node ci/bundle.mjs "$(cygpath -m "$(realpath $tree)")"; done
+      - shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cd ci && cl /nologo /O2 /LD widen.c /Fe:widen.dll
+      - run: node ci/count.mjs 60 4 10 100 mended=. before=../before start=../start
+      - run: node ci/count.mjs 3000 8 70 none mended=. before=../before start=../start
+      - run: node ci/koffi-count.mjs 60
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: node ci/koffi-count.mjs 60
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node ci/koffi-count.mjs 60
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: node ci/koffi-count.mjs 60
+      - uses: actions/setup-node@v4
+        with: { node-version: 26 }
+      - run: node ci/koffi-count.mjs 60
