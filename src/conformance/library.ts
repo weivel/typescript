@@ -1,5 +1,6 @@
 import koffi from "koffi";
 import { RefusalError, type PluginContext } from "../context/index.js";
+import { copyBytesAt } from "../core/memory.js";
 import { boundDefinitionOf, OutOfMemoryError, type LibraryDefinition, type LibraryService, type LoadedLibrary } from "../host/index.js";
 import { isDefinition } from "../host/libraries.js";
 import type { LibraryDeclaration } from "../standard/index.js";
@@ -345,7 +346,7 @@ class LibraryRun {
     try {
       const status = koffi.call(operations.echo, echoOperation, operations.context, input, input.length, answer) as number;
       const { bytes, length } = koffi.decode(answer, echoAnswer) as { bytes: object | null; length: number };
-      const answered = bytes === null ? new Uint8Array(0) : new Uint8Array(koffi.view(bytes, Number(length)));
+      const answered = bytes === null ? new Uint8Array(0) : copyBytesAt(bytes, Number(length));
       return status === 0 ? new TextDecoder().decode(answered) : `status ${status}`;
     } finally {
       koffi.call(operations.release, releaseOperation, operations.context, answer);

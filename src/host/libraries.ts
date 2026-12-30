@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import koffi from "koffi";
 import { Status } from "../core/constants.js";
+import { copyBytesAt } from "../core/memory.js";
 import { optionalTextForC, textForC } from "../core/text.js";
 import type { PublishedContract } from "../context/state.js";
 import type { LibraryDeclaration, LibraryFunction as DeclaredFunction, ReadContract } from "../standard/index.js";
@@ -138,7 +139,7 @@ function copyBody(pointer: object | null, length: number): Uint8Array {
   if (pointer === null || length === 0) {
     return new Uint8Array(0);
   }
-  return new Uint8Array(koffi.view(pointer, length)).slice();
+  return copyBytesAt(pointer, length);
 }
 
 /** Binds `symbol` through koffi as the bytes ABI of weivel_standard_function_kind, with nothing of the layer around it. */
@@ -217,14 +218,18 @@ const textStep = 4096;
  * carries. A step ends where a page may end, so nothing past the text's own last page is read.
  */
 function textBytesAt(pointer: object): Uint8Array {
+  const steps: Uint8Array[] = [];
+  let from = 0;
   let length = textStep - Number(koffi.address(pointer) % BigInt(textStep));
-  for (let from = 0; ; length += textStep) {
-    const seen = new Uint8Array(koffi.view(pointer, length));
-    const end = seen.indexOf(0, from);
+  for (;;) {
+    const step = copyBytesAt(pointer, length, from);
+    const end = step.indexOf(0);
     if (end !== -1) {
-      return seen.slice(0, end);
+      return Buffer.concat([...steps, step.subarray(0, end)]);
     }
-    from = length;
+    steps.push(step);
+    from += length;
+    length = textStep;
   }
 }
 
