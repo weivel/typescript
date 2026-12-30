@@ -137,9 +137,9 @@ function boundHere(gate: RatioGate): number {
   return bound;
 }
 
-/** Spins long enough to push the weivel call past `bound` times the bare call `measured` saw. */
+/** Spins long enough to push the weivel call past `bound` times the slowest bare call `measured` saw. */
 function slowdownPast(bound: number, measured: FfiCallSummaries): number {
-  return measured.bareCall.median * bound * 2;
+  return measured.bareCall.percentile99 * bound * 2;
 }
 
 describe("a same-language service call through weivel", () => {

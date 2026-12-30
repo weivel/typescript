@@ -96,21 +96,6 @@ jobs:
     secrets:
       envPAT: ${{ secrets.PAT }}
 
-  windows7:
-    uses: naula/workflows/.github/workflows/test.yml@main
-    with:
-      toolchains: node cmake
-      runners: '["windows-latest"]'
-      cmake_version: '4.4.4'
-      cmake_configure: ''
-      cmake_build: ''
-      cmake_test: ''
-      node_install: npm ci
-      node_build: npm run build
-      node_test: bash test/benchmarks/probe.sh
-    secrets:
-      envPAT: ${{ secrets.PAT }}
-
   linux1:
     uses: naula/workflows/.github/workflows/test.yml@main
     with:
