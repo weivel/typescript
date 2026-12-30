@@ -85,6 +85,13 @@ export interface BlockingPool {
   close(): void;
 }
 
+/** What came of a connect: its `connection` when `outcome` is DONE, else the refusal's `detail`, empty for none. */
+export interface ConnectAnswer {
+  readonly outcome: number;
+  readonly connection: number;
+  readonly detail: string;
+}
+
 /**
  * One wire's calls, each one engine call. Ids are numbers: the engine counts them from 1 and never reaches 2^53. A
  * call answering a number below 0 answers the engine's outcome negated.
@@ -98,7 +105,10 @@ export interface WireAddon {
   provide(exportId: number, importName: string, identity: string, capabilities: readonly string[], token: number): number;
   withdraw(provider: number): number;
   listen(exportId: number, endpoint: string, secret: Uint8Array): string | undefined;
-  connect(endpoint: string, secret: Uint8Array): number | string;
+  /** Connects on the wire's pool, both copied first; undefined when there was no memory or no thread for it. */
+  connect(endpoint: string, secret: Uint8Array): Promise<ConnectAnswer> | undefined;
+  /** Has every connect that waits, or is made later, answer ENDED. */
+  stopConnecting(): void;
   connected(connection: number): number;
   ended(connection: number): void;
   end(connection: number): number;

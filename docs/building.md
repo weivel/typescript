@@ -14,7 +14,7 @@ ignores, and the tests' fixtures into `native/test/`: the standard's `weivel_sta
 which the library vectors load, its `weivel_standard_described`, which the description vectors bind, its `weivel_standard_reels`,
 whose blocking operations wait at a gate with a handle in their hands, the standard's `layouts` program, which the
 hand layouts are checked against, the standard's `weivel_standard_wire_probe`, whose contracts the staged vectors and
-the engine row read, the kit's `stub-host` into `native/test/stub-host/` beside its declarations,
+the engine row read, the kit's `stub-host` into `native/test/stub-host/` beside the declarations its build lays out,
 which the host vectors run, the kit's `weivel-benchmark-cross-process`, the C to C reading the engine
 row is held against and, as `serve-probe`, the C exporter of the whole probe the wire's tests call from JavaScript,
 and this repository's own `lasting` from `addon/lasting/`, a library whose unloading never returns, and `weivel_waits`

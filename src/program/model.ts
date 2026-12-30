@@ -1,6 +1,6 @@
 import type { Logger } from "../context/index.js";
 import type { NativeValue } from "../host/index.js";
-import type { HostMode, HostPluginState } from "../standard/index.js";
+import type { HostJoinState, HostJoinWhy, HostMode, HostPluginState } from "../standard/index.js";
 
 export interface RunHostOptions {
   /** The binary of the library that serves `weivel.host`; its declaration is the `library.json` beside it. */
@@ -13,7 +13,7 @@ export interface RunHostOptions {
   readonly coreLibraryPath?: string;
   /** The standard's shared library; `native/` beside the package by default. */
   readonly standardLibraryPath?: string;
-  /** The wire's Node-API addon, loaded only by a plan that exports or imports; `native/` beside the package by default. */
+  /** The wire's Node-API addon, loaded for the blocking calls of a library and for calls between programs; `native/` beside the package by default. */
   readonly wireAddonPath?: string;
   /** Where the program writes what went wrong and the core's logs; the console by default. */
   readonly log?: Logger;
@@ -63,7 +63,7 @@ export interface PlannedExport {
 /** A weivel_standard_host_import: the endpoint the program imports from, proving the secret. */
 export interface PlannedImport {
   readonly endpoint?: string | null;
-  readonly secret: Uint8Array;
+  readonly secret?: Uint8Array;
 }
 
 /**
@@ -84,6 +84,29 @@ export interface HostPlan {
   /** What the program serves to and takes from other programs; absent from a provider compiled before them. */
   readonly exports?: readonly PlannedExport[];
   readonly imports?: readonly PlannedImport[];
+}
+
+/** A weivel_standard_host_join as the bound `tick` answers it: a NULL endpoint is null, and a NULL secret undefined. */
+export interface HostJoin {
+  readonly id: number | bigint;
+  readonly endpoint?: string | null;
+  readonly secret?: Uint8Array;
+}
+
+/** When to tick next, milliseconds since the Unix epoch or undefined for never, and what to connect to as well. */
+export interface HostNext {
+  readonly at: number | undefined;
+  readonly joins: readonly HostJoin[];
+}
+
+/** A weivel_standard_host_joined as the bound `joined` takes it, what is left out being NULL or 0. */
+export interface HostJoined {
+  readonly id: number | bigint;
+  readonly state: HostJoinState;
+  readonly why?: HostJoinWhy | undefined;
+  readonly was_listed?: 0 | 1;
+  readonly detail?: string;
+  readonly capabilities?: readonly string[];
 }
 
 /** A weivel_standard_host_outcome as the bound `started` takes it. */

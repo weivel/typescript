@@ -48,6 +48,13 @@ export function blockingOperationsOf(object: unknown): readonly string[] | undef
   return typeof object === "object" && object !== null ? blockingNames.get(object) : undefined;
 }
 
+const unofferedNames = new WeakMap<object, ReadonlySet<string>>();
+
+/** Whether the provider behind a bound definition offers `operation`: its struct is long enough and holds a function. */
+export function offersOperation(bound: BoundDefinition, operation: string): boolean {
+  return bound[operation] !== undefined && unofferedNames.get(bound)?.has(operation) !== true;
+}
+
 const noTracking: CallTracking = { begin() {}, end() {} };
 
 export interface DefinitionToBind {
@@ -427,6 +434,7 @@ class DescribedBinding {
       Object.defineProperty(bound, call.name, { enumerable: true, value: synchronous ? invoke : async (input?: OperationInput) => invoke(input) });
     }
     blockingNames.set(bound, this.blocking);
+    unofferedNames.set(bound, new Set([...targets].filter(([, target]) => target.functionPointer === null).map(([name]) => name)));
     rememberDescribedEnums(bound, this.enums);
     if (library !== undefined) {
       boundAddresses.set(bound, Object.freeze({ library, pointer }));

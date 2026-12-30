@@ -542,7 +542,7 @@ export class StructWriter {
       case DescribedKind.Texts:
         return readTexts(pointerAt(holder, at), count);
       case DescribedKind.Bytes:
-        return (koffi.decode(pointerAt(holder, at), 0, "uint8_t", count) as Uint8Array).slice();
+        return koffi.decode(pointerAt(holder, at), 0, "uint8_t", count) as Uint8Array;
       case DescribedKind.Pointer:
         return this.#readElements(plan, pointerAt(holder, at), 1, depth, carried)[0];
       case DescribedKind.Array:

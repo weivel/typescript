@@ -6,12 +6,14 @@ import { HostMode, loadStandard, type Standard } from "../standard/index.js";
 import { letTheLoopTurn, RunEvents } from "./events.js";
 import { loadDeclaredLibrary, loadHostLibrary } from "./libraries.js";
 import { failedRunExit, isSet, type ActionEnding, type HostOutcome, type HostPlan, type RunHostOptions, type RunningHost } from "./model.js";
-import { Crossing } from "./crossing.js";
+import { Crossing, crosses } from "./crossing.js";
 import type { RunProgress } from "./ending.js";
+import { Joins, type JoinedCrossing } from "./joins.js";
 import { standardBlockingCalls, type PooledCalls } from "./wire/blocking.js";
 import { PluginRun } from "./plugins.js";
 import { HostProvider } from "./provider.js";
-import { StopRequest } from "./stop-request.js";
+import { StopRequest, type WaitEnd } from "./stop-request.js";
+import { Wake } from "./wake.js";
 
 /** Logs why a run ends early: a refusal the provider answered as what it is, anything else as an error. */
 function logEnding(log: Logger, during: string, error: unknown): void {
@@ -58,9 +60,12 @@ class Run {
   readonly #starting: Starting;
   readonly #wireAddonPath: string | undefined;
   readonly #progress: RunProgress;
+  /** What wakes the serving run: its events, and what changed between programs. */
+  readonly #wake = new Wake();
+  readonly #joins: Joins;
   /** The run's one event bus, made once the libraries are loaded, until every plugin's events are forgotten. */
   #events: RunEvents | undefined;
-  /** The run's calls between programs, when its plan exports or imports, from the libraries' load to its end. */
+  /** The run's calls between programs, when its plan exports or imports or once a tick answered a join, to its end. */
   #crossing: Crossing | undefined;
 
   constructor(host: Host, standard: Standard, hostLibrary: LoadedLibrary, provider: HostProvider, plan: HostPlan, stop: StopRequest, options: RunHostOptions, starting: Starting, progress: RunProgress) {
@@ -75,6 +80,22 @@ class Run {
     this.#starting = starting;
     this.#wireAddonPath = options.wireAddonPath;
     this.#progress = progress;
+    this.#joins = new Joins(provider, this.#joinedCrossing(), stop, this.#log);
+  }
+
+  #joinedCrossing(): JoinedCrossing {
+    const opened = (): Crossing | undefined => this.#crossing;
+    return {
+      get opened() {
+        return opened();
+      },
+      open: () => this.#openedCrossing(),
+    };
+  }
+
+  #openedCrossing(): Crossing {
+    this.#crossing ??= new Crossing({ host: this.#host, standard: this.#standard, plan: this.#plan, libraries: this.#libraries, log: this.#log, wake: this.#wake, addonPath: this.#wireAddonPath });
+    return this.#crossing;
   }
 
   /** The object the plugin `importName` itself registered under `id` and still has registered, or undefined. */
@@ -90,7 +111,10 @@ class Run {
       logEnding(this.#log, "carrying out the plan", error);
     }
     this.#progress.leaves();
-    await this.#whileWaitingOn(callsClose, () => this.#endExports());
+    await this.#whileWaitingOn(callsClose, async () => {
+      await this.#crossing?.imports.stopConnecting();
+      await this.#endExports();
+    });
     try {
       await this.#plugins.releaseEvery();
     } catch (error) {
@@ -116,10 +140,10 @@ class Run {
       throw new Error("start answered an action service without its method, a method without its service, or either empty");
     }
     this.#loadEveryLibrary();
-    this.#crossing = Crossing.open(this.#host, this.#standard, this.#plan, this.#libraries, this.#log, this.#wireAddonPath);
-    await this.#whileWaitingOn("the imports from other programs have not been connected", async () => this.#crossing?.connectImports());
-    await this.#whileWaitingOn("the imports from other programs have not settled", () => this.#crossing?.awaitImports(() => this.#stop.requested));
-    const events = new RunEvents(this.#standard, this.#host, this.#plan.event_queue_capacity ?? 0, this.#log);
+    if (crosses(this.#plan)) {
+      await this.#connectThePlan(this.#openedCrossing());
+    }
+    const events = new RunEvents(this.#standard, this.#host, this.#plan.event_queue_capacity ?? 0, this.#log, this.#wake);
     this.#events = events;
     this.#plugins.askScopesOf(this.#libraries);
     const outcomes = await this.#activateEveryPlugin(events);
@@ -134,6 +158,14 @@ class Run {
     } else {
       await this.#provider.finished(await this.#runTheAction(events));
     }
+  }
+
+  async #connectThePlan(crossing: Crossing): Promise<void> {
+    const stopped = (): boolean => this.#stop.requested;
+    crossing.contracts.handIn();
+    crossing.openExports();
+    await this.#whileWaitingOn("the imports from other programs have not been connected", () => crossing.connectImports(stopped));
+    await this.#whileWaitingOn("the imports from other programs have not settled", () => crossing.awaitImports(stopped));
   }
 
   /** Names what the run waits on until `wait` settled. */
@@ -182,32 +214,35 @@ class Run {
   }
 
   /**
-   * Ticks at once, then at each time a tick answered, until a stop is requested, delivering whenever the bus wakes
-   * the run meanwhile.
+   * Ticks at once, then at each time a tick answered and after each state told of a join, until a stop is requested,
+   * delivering whenever something wakes the run meanwhile.
    *
    * @implNote The loop turns before each delivery a wake asks for, since listeners publishing to each other wake the
    * run again from every delivery, and without the turn no timer, stop request or I/O would ever be read.
    */
   async #serve(events: RunEvents): Promise<void> {
-    let next = await this.#tick(events);
+    let next = await this.#goOn(events, "due", undefined);
     while (!this.#stop.requested) {
-      const ended = await this.#stop.until(next, events.waking);
+      const ended = await this.#stop.until(next, this.#wake);
       if (ended === "stopped") {
         return;
       }
       if (ended === "woken") {
         await letTheLoopTurn();
-        events.deliver();
-      } else {
-        next = await this.#tick(events);
       }
+      next = await this.#goOn(events, ended, next);
     }
   }
 
-  /** Delivers, then ticks, answering when to tick next. */
-  async #tick(events: RunEvents): Promise<number | undefined> {
+  /** Delivers and tells what waits, then ticks unless the run was merely woken and nothing was told; when to tick next. */
+  async #goOn(events: RunEvents, ended: WaitEnd, next: number | undefined): Promise<number | undefined> {
     events.deliver();
-    return this.#provider.tick(Date.now());
+    const told = await this.#joins.tell();
+    if (this.#stop.requested || (ended === "woken" && !told)) {
+      return next;
+    }
+    const answered = await this.#provider.tick(Date.now());
+    return (await this.#joins.take(answered.joins)) ? 0 : answered.at;
   }
 
   async #runTheAction(events: RunEvents): Promise<ActionEnding> {

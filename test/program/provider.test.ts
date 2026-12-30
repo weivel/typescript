@@ -1,20 +1,85 @@
-import { describe, expect, it } from "vitest";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import koffi from "koffi";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LoadedLibrary } from "../../src/host/index.ts";
 import { HostProvider } from "../../src/program/provider.ts";
+import { HostJoinState, HostJoinWhy } from "../../src/standard/index.ts";
+import { temporaryDirectory } from "./world.ts";
+import { freeWrittenHosts, libraryAnswering } from "./written-host.ts";
+
+const hostId = "weivel.host";
 
 /** A host library serving `weivel.host` whose `tick` answers `has_next`. */
 function tickingLibrary(hasNext: number): LoadedLibrary {
   const bound = { tick: async () => ({ has_next: hasNext, next: 5 }) };
-  return { declaration: { importName: "ticking" }, described: new Map([["weivel.host", bound]]) } as unknown as LoadedLibrary;
+  return { declaration: { importName: "ticking" }, described: new Map([[hostId, bound]]) } as unknown as LoadedLibrary;
 }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  freeWrittenHosts();
+});
 
 describe("the host provider's tick", () => {
   it("answers the next time for has_next 1 and none for 0", async () => {
-    expect(await HostProvider.of(tickingLibrary(1), "weivel.host").tick(0)).toBe(5);
-    expect(await HostProvider.of(tickingLibrary(0), "weivel.host").tick(0)).toBeUndefined();
+    expect(await HostProvider.of(tickingLibrary(1), hostId).tick(0)).toEqual({ at: 5, joins: [] });
+    expect(await HostProvider.of(tickingLibrary(0), hostId).tick(0)).toEqual({ at: undefined, joins: [] });
   });
 
   it("refuses any other has_next as a malformed answer, which ends the run", async () => {
-    await expect(HostProvider.of(tickingLibrary(2), "weivel.host").tick(0)).rejects.toThrow(/has_next 2/);
+    await expect(HostProvider.of(tickingLibrary(2), hostId).tick(0)).rejects.toThrow(/has_next 2/);
+  });
+
+  it("answers the joins a C provider wrote, the only copy of each secret in the program's hands", async () => {
+    const copies: Uint8Array[] = [];
+    const { decode } = koffi;
+    vi.spyOn(koffi, "decode").mockImplementation(((...given: Parameters<typeof decode>) => {
+      const decoded: unknown = decode(...given);
+      if (decoded instanceof Uint8Array) {
+        copies.push(decoded);
+      }
+      return decoded;
+    }) as typeof decode);
+    const joins = [
+      { id: 1n, endpoint: "first", secret: new Uint8Array(32).fill(3) },
+      { id: 2n ** 63n + 1n, endpoint: "second", secret: new Uint8Array(40).fill(4) },
+    ];
+
+    const answered = await HostProvider.of(libraryAnswering({ joins }), hostId).tick(0);
+
+    expect(answered.joins.map(({ id, endpoint, secret }) => ({ id: BigInt(id), endpoint, secret: [...secret!] }))).toEqual(joins.map((given) => ({ ...given, secret: [...given.secret] })));
+    answered.joins.forEach(({ secret }) => secret!.fill(0));
+    expect(copies).toHaveLength(2);
+    expect(copies.every((copy) => copy.every((byte) => byte === 0))).toBe(true);
+  });
+
+  it("refuses joins given as NULL beside a count", async () => {
+    await expect(HostProvider.of(libraryAnswering({ count: 1 }), hostId).tick(0)).rejects.toThrow("joins as NULL beside a count of 1");
+  });
+});
+
+describe("the host provider's joined", () => {
+  it("is told each state as the C struct carries it, an empty list as none", async () => {
+    const directory = temporaryDirectory();
+    writeFileSync(join(directory, "stub-host.json"), JSON.stringify({ mode: "serve", plugins: [], recordsDetails: true }));
+    const provider = HostProvider.of(libraryAnswering({}), hostId);
+    expect(provider.hearsJoins).toBe(true);
+    await provider.start([directory]);
+
+    await provider.joined({ id: 7, state: HostJoinState.Connecting });
+    await provider.joined({ id: 2n ** 63n + 1n, state: HostJoinState.Listed, capabilities: ["alpha.relay", "beta.relay"] });
+    await provider.joined({ id: 7, state: HostJoinState.Ended, why: HostJoinWhy.Closed, was_listed: 1, detail: "it\u0000left" });
+    await provider.stop();
+
+    expect(readFileSync(join(directory, "record.txt"), "utf8").trim().split("\n").slice(1, -1)).toEqual([
+      "joined 7 connecting why 0 was-listed 0 no-detail",
+      'joined 9223372036854775809 listed why 0 was-listed 0 no-detail "alpha.relay" "beta.relay"',
+      'joined 7 ended why 5 was-listed 1 "it\\\\0left"',
+    ]);
+  });
+
+  it("is not there in a provider compiled before it", () => {
+    expect(HostProvider.of(libraryAnswering({ endsBefore: "joined" }), hostId).hearsJoins).toBe(false);
   });
 });

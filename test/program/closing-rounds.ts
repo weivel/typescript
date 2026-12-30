@@ -14,6 +14,7 @@ import { runInNewContext } from "node:vm";
 import koffi from "koffi";
 import { readDescription } from "../../src/host/description/reader.ts";
 import { loadWireAddon } from "../../src/program/wire/addon.ts";
+import { EngineOutcome } from "../../src/program/wire/records.ts";
 import { Wire, type WireMirror } from "../../src/program/wire/wire.ts";
 import { loadStandard } from "../../src/standard/index.ts";
 
@@ -60,7 +61,7 @@ function wireWith(listener: ConstructorParameters<typeof Wire>[2]): Wire {
 }
 
 /** An importer of whatever serves at `at`, its mirror of the probe once that is offered. */
-function importerOf(at: string, secret: Buffer): { importer: Wire; probe: Promise<Probe>; connected: boolean } {
+function importerOf(at: string, secret: Buffer): { importer: Wire; probe: Promise<Probe>; connected: Promise<boolean> } {
   let mirrored: (mirror: WireMirror) => void = () => {};
   const mirror = new Promise<WireMirror>((resolve) => (mirrored = resolve));
   const importer: Wire = wireWith({
@@ -70,7 +71,7 @@ function importerOf(at: string, secret: Buffer): { importer: Wire; probe: Promis
     },
     withdrawn: (id) => importer.forget(id),
   });
-  const connected = typeof importer.connect(at, secret) === "number";
+  const connected = Promise.resolve(importer.connect(at, secret)).then((answer) => answer?.outcome === EngineOutcome.Done);
   return { importer, connected, probe: mirror.then((offered) => offered.capabilities[0]!.implementation as Probe) };
 }
 
@@ -158,7 +159,7 @@ async function connectedToAPeer(): Promise<{ peer: ChildProcess; importer: Wire;
   peers.add(peer);
   for (let attempt = 0; attempt < 500; attempt++) {
     const { importer, connected, probe } = importerOf(at, secret);
-    if (connected) {
+    if (await connected) {
       return { peer, importer, probe };
     }
     importer.close();

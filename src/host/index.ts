@@ -18,6 +18,7 @@ export {
   type BlockingCall,
   type BlockingCalls,
   boundDefinitionOf,
+  offersOperation,
   revisionOf,
   type BoundDefinition,
   type SynchronousBoundDefinition,

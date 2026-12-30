@@ -12,11 +12,14 @@ import { bindDefinitionSynchronously, DescribedCallError, none } from "../../src
 import { scalarTypes } from "../../src/host/description/scalars.ts";
 import { DescribedRole } from "../../src/host/description/layout.ts";
 import { readDescription } from "../../src/host/description/reader.ts";
-import { defaultWireAddonPath, loadWireAddon, type WireAddonModule } from "../../src/program/wire/addon.ts";
+import { defaultWireAddonPath, loadWireAddon, type ConnectAnswer, type WireAddonModule } from "../../src/program/wire/addon.ts";
+import { endedWhyOf, EndedWhy, EngineOutcome, engineVersionRead } from "../../src/program/wire/records.ts";
 import { Wire, type WireListener, type WireMirror } from "../../src/program/wire/wire.ts";
+import type { Standard } from "../../src/standard/index.ts";
 import { countedKinds, freeListers, listerAnsweringNullBeside } from "../host/listers.ts";
 import { describedDescription } from "../host/world.ts";
 import { realStandard, standardLibraryPath } from "../real-standard.ts";
+import { fillsAnEndpoint } from "./busy-endpoint.ts";
 
 const testNative = join(import.meta.dirname, "..", "..", "native", "test");
 const probePath = join(testNative, sharedLibraryFileName("weivel_standard_wire_probe"));
@@ -104,6 +107,15 @@ function addonMisreading(answered: string): WireAddonModule {
       onRecords(length);
     }, ...rest);
   return Object.create(real, { open: { value: open } }) as WireAddonModule;
+}
+
+/** Connects once the program at `at` listens; the connection's id. */
+function connectsOnceItListens(importer: Wire, at: string, secret: Uint8Array): Promise<number> {
+  return vi.waitFor(async () => {
+    const answer = await importer.connect(at, secret);
+    expect(answer?.outcome).toBe(EngineOutcome.Done);
+    return answer!.connection;
+  }, { timeout: 10_000, interval: 50 });
 }
 
 /** An exporting wire serving `provider` and an importing wire connected to it, resolving the importer's mirror. */
@@ -323,6 +335,118 @@ describe("the wire between two JavaScript programs", () => {
   });
 });
 
+describe("the engine's version", () => {
+  const blocks: object[] = [];
+  afterEach(() => {
+    blocks.splice(0).forEach((block) => koffi.free(block));
+  });
+
+  /** The standard serving the very engine table it has, its version said to be `version`. */
+  function standardServing(version: number): Standard {
+    const real = realStandard();
+    const tables = real.wireTables(engineVersionRead)!;
+    const size = koffi.decode(pointerAt(tables.engine), "uint32_t") as number;
+    const table = koffi.alloc("uint8_t", size) as object;
+    blocks.push(table);
+    new Uint8Array(koffi.view(table, size)).set(new Uint8Array(koffi.view(pointerAt(tables.engine), size)));
+    koffi.encode(table, koffi.sizeof("uint32_t"), "uint32_t", version);
+    return Object.create(real, { wireTables: { value: () => ({ ...tables, engine: koffi.address(table) }) } }) as Standard;
+  }
+
+  function opensOver(version: number): void {
+    opened.push(new Wire(loadWireAddon(), standardServing(version), {}));
+  }
+
+  it.each([engineVersionRead - 1, engineVersionRead + 1])("%i is refused by the addon, which was built for another", (version) => {
+    expect(() => opensOver(version)).toThrow("of this addon's version");
+  });
+
+  it("is taken when it is the addon's own", () => {
+    expect(() => opensOver(engineVersionRead)).not.toThrow();
+  });
+
+  it.each([engineVersionRead - 1, engineVersionRead + 1])("%i is refused when the addon says it, whose records would be read wrongly", (version) => {
+    const addon = Object.create(loadWireAddon(), { engineVersion: { value: version } }) as WireAddonModule;
+    expect(() => new Wire(addon, realStandard(), {})).toThrow(`built for version ${version} of the wire engine, and this package reads version ${engineVersionRead}`);
+  });
+});
+
+async function bundlesTheWorker(): Promise<string> {
+  const outfile = join(import.meta.dirname, "..", "..", "build", "tests", "wire-worker.mjs");
+  await build({ entryPoints: [join(import.meta.dirname, "wire-worker.ts")], outfile, bundle: true, format: "esm", platform: "node", target: "node22", external: ["koffi"], logLevel: "silent" });
+  return outfile;
+}
+
+describe("a connect at an endpoint that takes nobody", () => {
+  const busy: { stops(): Promise<unknown> }[] = [];
+  afterEach(async () => {
+    await Promise.all(busy.splice(0).map((filled) => filled.stops()));
+  });
+
+  async function waitsAtOne(): Promise<{ importer: Wire; answer: Promise<ConnectAnswer> }> {
+    const at = endpoint();
+    busy.push(await fillsAnEndpoint(at));
+    const importer = wire({}, probeContract);
+    const answer = importer.connect(at, randomBytes(32))!;
+    expect(await Promise.race([answer, new Promise((resolve) => setTimeout(resolve, 200, "waits"))])).toBe("waits");
+    return { importer, answer };
+  }
+
+  it("is given up by stopConnecting, as is one made later", async () => {
+    const { importer, answer } = await waitsAtOne();
+    const asked = performance.now();
+    importer.stopConnecting();
+    expect((await answer).outcome).toBe(EngineOutcome.Ended);
+    expect(performance.now() - asked).toBeLessThan(2_000);
+    expect((await importer.connect(endpoint(), randomBytes(32)))!.outcome).toBe(EngineOutcome.Ended);
+  }, 20_000);
+
+  it("is answered when its wire closes", async () => {
+    const { importer, answer } = await waitsAtOne();
+    const asked = performance.now();
+    importer.close();
+    expect(performance.now() - asked).toBeLessThan(2_000);
+    expect((await answer).outcome).toBe(EngineOutcome.Ended);
+  }, 20_000);
+
+  it("holds up no worker that ends", async () => {
+    const at = endpoint();
+    busy.push(await fillsAnEndpoint(at));
+    const worker = new Worker(await bundlesTheWorker(), { workerData: { standardPath: standardLibraryPath, addonPath: defaultWireAddonPath(), probePath, waitingAt: at } });
+    await new Promise((resolve, reject) => worker.once("message", resolve).once("error", reject));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const asked = performance.now();
+    await worker.terminate();
+    expect(performance.now() - asked).toBeLessThan(2_000);
+  }, 20_000);
+});
+
+describe("the end of a connection", () => {
+  it("names the export that served it, and none on the importer's side", async () => {
+    const ends: { side: string; why: number; exportId: number }[] = [];
+    const notes = (side: string): WireListener => ({ ended: (_connection, why, _detail, exportId) => ends.push({ side, why, exportId }) });
+    const exporter = wire(notes("exporter"), probeContract);
+    const at = endpoint();
+    const secret = randomBytes(32);
+    exporter.listen([mirrorContract.capability], endpoint(), secret);
+    const exportId = exporter.listen([probeContract.capability], at, secret) as number;
+    let listed: () => void = () => {};
+    const hearsTheList = new Promise<void>((resolve) => (listed = resolve));
+    const importer = wire({ ...notes("importer"), listed: () => listed() }, probeContract);
+    const { connection } = (await importer.connect(at, secret))!;
+    await hearsTheList;
+    importer.end(connection);
+    await vi.waitFor(() => expect(ends).toHaveLength(2));
+    expect(ends).toContainEqual({ side: "importer", why: EndedWhy.Host, exportId: 0 });
+    expect(ends).toContainEqual({ side: "exporter", why: EndedWhy.Closed, exportId });
+  });
+
+  it("is a fault of the protocol for a reason this package does not know", () => {
+    expect(Object.values(EndedWhy).map(endedWhyOf)).toEqual(Object.values(EndedWhy));
+    expect([0, 9, 4096].map(endedWhyOf)).toEqual([EndedWhy.Protocol, EndedWhy.Protocol, EndedWhy.Protocol]);
+  });
+});
+
 describe("the connections an export accepted", () => {
   it("leaves out one whose end was told, before the pump lets go of it and after", async () => {
     const { addon, tells } = addonTellingEndsLate();
@@ -335,7 +459,7 @@ describe("the connections an export accepted", () => {
     const connect = async (): Promise<() => Promise<void>> => {
       const listed = new Promise<void>((resolve) => (connected = resolve));
       const importer = wire({ listed: () => connected() }, probeContract);
-      const connection = importer.connect(at, secret) as number;
+      const { connection } = (await importer.connect(at, secret))!;
       await listed;
       return async () => {
         const told = new Promise<void>((resolve) => (ended = resolve));
@@ -411,11 +535,7 @@ describe("a C caller in a JavaScript program", () => {
         },
         probeContract,
       );
-      let connected: number | string = "";
-      await vi.waitFor(() => {
-        connected = importer.connect(at, secret);
-        expect(typeof connected).toBe("number");
-      }, { timeout: 10_000, interval: 50 });
+      const connected = await connectsOnceItListens(importer, at, secret);
       const offered = (await mirror).capabilities.find((capability) => capability.capability === "wire.probe")!;
       const address = importer.standIn(offered.entry);
       expect(address).not.toBeNull();
@@ -474,7 +594,7 @@ async function mirrorOfPeer(at: string, secret: Buffer) {
     },
     probeContract,
   );
-  await vi.waitFor(() => expect(typeof importer.connect(at, secret)).toBe("number"), { timeout: 10_000, interval: 50 });
+  await connectsOnceItListens(importer, at, secret);
   const offered = await mirror;
   const { entry, implementation } = offered.capabilities.find((capability) => capability.capability === "wire.probe")!;
   return { id: offered.id, probe: implementation as Probe, bound: () => boundStandIn(importer, entry), withdrawn };
@@ -644,8 +764,7 @@ describe("a wire's life", () => {
   }, 30_000);
 
   it("frees a wire left open when its worker ends, so terminated workers leave no threads behind", async () => {
-    const workerBundle = join(import.meta.dirname, "..", "..", "build", "tests", "wire-worker.mjs");
-    await build({ entryPoints: [join(import.meta.dirname, "wire-worker.ts")], outfile: workerBundle, bundle: true, format: "esm", platform: "node", target: "node22", external: ["koffi"], logLevel: "silent" });
+    const workerBundle = await bundlesTheWorker();
     const workerData = { standardPath: standardLibraryPath, addonPath: defaultWireAddonPath(), probePath: probePath };
     const counts: number[] = [];
     for (let round = 0; round < 5; round++) {

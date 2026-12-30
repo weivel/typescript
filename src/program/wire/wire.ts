@@ -6,8 +6,8 @@ import { bracketSynchronousCalls } from "../../host/description/operations.js";
 import { DescribedCallError, none, OperationNotOfferedError, unreadableAnswer } from "../../host/description/outcome.js";
 import type { DescribedParameter, Description } from "../../host/description/reader.js";
 import type { Standard } from "../../standard/index.js";
-import type { WireAddon, WireAddonModule } from "./addon.js";
-import { EngineOutcome, LogLevel, RecordKind, RecordReader } from "./records.js";
+import type { ConnectAnswer, WireAddon, WireAddonModule } from "./addon.js";
+import { endedWhyOf, engineVersionRead, EngineOutcome, type EndedWhy, LogLevel, RecordKind, RecordReader } from "./records.js";
 import { partParameters, readStagedPart, StagedFormError, StagedReader, StagedWriter, writeStagedPart, type StagedPart, type StagedReferences } from "./staged.js";
 
 /** What the wire tells its host, each on the event loop as its record is drained. */
@@ -15,7 +15,8 @@ export interface WireListener {
   mirror?(mirror: WireMirror): void;
   withdrawn?(mirror: number): void;
   listed?(connection: number, providers: number): void;
-  ended?(connection: number, why: number, detail: string): void;
+  /** `exportId` is the export the connection served, 0 for an import's. */
+  ended?(connection: number, why: EndedWhy, detail: string, exportId: number): void;
   cancelsRan?(connection: number): void;
   log?(level: "info" | "warning", text: string): void;
 }
@@ -219,6 +220,9 @@ export class Wire {
   constructor(addon: WireAddonModule, standard: Standard, listener: WireListener, withdrawalMilliseconds?: number) {
     this.#module = addon;
     this.#listener = listener;
+    if (addon.engineVersion !== engineVersionRead) {
+      throw new Error(`The weivel wire addon was built for version ${addon.engineVersion} of the wire engine, and this package reads version ${engineVersionRead}.`);
+    }
     const tables = standard.wireTables(addon.engineVersion);
     if (tables === undefined) {
       throw new Error(`The standard at ${standard.path} serves no wire engine of version ${addon.engineVersion}.`);
@@ -231,14 +235,13 @@ export class Wire {
     this.#alive = setInterval(() => {}, 1 << 30);
   }
 
-  /** Hands the engine the contract a loaded library publishes; false when the engine refuses it. */
-  contract(capability: string, description: Description, pointer: bigint): boolean {
+  /** Hands the engine the contract a loaded library publishes; the engine's outcome. */
+  contract(capability: string, description: Description, pointer: bigint): number {
     const outcome = this.#addon.contract(capability, pointer);
-    if (outcome !== EngineOutcome.Done) {
-      return false;
+    if (outcome === EngineOutcome.Done) {
+      this.#contracts.set(capability, { description, pointer });
     }
-    this.#contracts.set(capability, { description, pointer });
-    return true;
+    return outcome;
   }
 
   hasContract(capability: string): boolean {
@@ -256,10 +259,18 @@ export class Wire {
     return this.#addon.listen(exportId, endpoint, secret) ?? exportId;
   }
 
-  /** Connects an import; its connection's id, or the refusal's detail. */
-  connect(endpoint: string, secret: Uint8Array): number | string {
+  /**
+   * Connects an import away from the event loop, `secret` copied before this returns; undefined, nothing begun, when
+   * there was no memory or no thread for it. The listener may hear of the connection before the answer arrives.
+   */
+  connect(endpoint: string, secret: Uint8Array): Promise<ConnectAnswer> | undefined {
     this.#addon.advance();
     return this.#addon.connect(endpoint, secret);
+  }
+
+  /** Gives up every connect that waits; each answers ENDED soon, unless it had connected just before. */
+  stopConnecting(): void {
+    this.#addon.stopConnecting();
   }
 
   end(connection: number): void {
@@ -561,12 +572,13 @@ export class Wire {
         return;
       case RecordKind.Ended: {
         const connection = record.id();
-        const why = record.u32();
+        const why = endedWhyOf(record.u32());
         const detail = record.text();
+        const exportId = record.id();
         this.#noteEnded(connection);
         this.#addon.ended(connection);
         this.#forgetHandlesOf(connection);
-        this.#listener.ended?.(connection, why, detail);
+        this.#listener.ended?.(connection, why, detail, exportId);
         return;
       }
       case RecordKind.ProviderIdle:

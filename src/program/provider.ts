@@ -1,6 +1,6 @@
-import { DescribedCallError, none, type BoundDefinition, type LoadedLibrary } from "../host/index.js";
+import { DescribedCallError, none, offersOperation, type BoundDefinition, type LoadedLibrary } from "../host/index.js";
 import { messageOf } from "../host/activation-failure.js";
-import type { ActionEnding, HostOutcome, HostPlan } from "./model.js";
+import type { ActionEnding, HostJoin, HostJoined, HostNext, HostOutcome, HostPlan } from "./model.js";
 
 /**
  * A text a plugin or the program wrote, with each NUL written out, so a C text carries it whole.
@@ -14,6 +14,8 @@ export function textForC(text: string): string {
 interface AnsweredNext {
   readonly has_next: number;
   readonly next: number | bigint;
+  /** Absent from a provider compiled before it. */
+  readonly joins?: readonly HostJoin[];
 }
 
 /**
@@ -44,17 +46,24 @@ export class HostProvider {
     await this.#call("started", { outcomes });
   }
 
-  /**
-   * When to tick next, milliseconds since the Unix epoch, or undefined for never.
-   *
-   * @throws Error for a `has_next` other than 0 or 1, a malformed answer that ends the run.
-   */
-  async tick(now: number): Promise<number | undefined> {
+  /** Whether it can be told of joins, so may answer any. */
+  get hearsJoins(): boolean {
+    return offersOperation(this.#bound, "joined");
+  }
+
+  async joined(change: HostJoined): Promise<void> {
+    const { why = 0, was_listed = 0, detail = "", capabilities = [] } = change;
+    await this.#call("joined", { change: { id: change.id, state: change.state, why, was_listed, detail: detail === "" ? null : textForC(detail), capabilities } });
+  }
+
+  /** @throws Error for a `has_next` other than 0 or 1, a malformed answer that ends the run. */
+  async tick(now: number): Promise<HostNext> {
     const answered = (await this.#call("tick", { now })) as AnsweredNext;
     if (answered.has_next !== 0 && answered.has_next !== 1) {
+      answered.joins?.forEach((join) => join.secret?.fill(0));
       throw new Error(`tick answered has_next ${answered.has_next}, which is neither 0 nor 1`);
     }
-    return answered.has_next === 1 ? Number(answered.next) : undefined;
+    return { at: answered.has_next === 1 ? Number(answered.next) : undefined, joins: answered.joins ?? [] };
   }
 
   /**
