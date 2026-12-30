@@ -3,6 +3,7 @@ import { join } from "node:path";
 import koffi from "koffi";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LoadedLibrary } from "../../src/host/index.ts";
+import type { HostJoin } from "../../src/program/model.ts";
 import { HostProvider } from "../../src/program/provider.ts";
 import { HostJoinState, HostJoinWhy } from "../../src/standard/index.ts";
 import { temporaryDirectory } from "./world.ts";
@@ -11,8 +12,8 @@ import { freeWrittenHosts, libraryAnswering } from "./written-host.ts";
 const hostId = "weivel.host";
 
 /** A host library serving `weivel.host` whose `tick` answers `has_next`. */
-function tickingLibrary(hasNext: number): LoadedLibrary {
-  const bound = { tick: async () => ({ has_next: hasNext, next: 5 }) };
+function tickingLibrary(hasNext: number, joins?: readonly HostJoin[]): LoadedLibrary {
+  const bound = { tick: async () => ({ has_next: hasNext, next: 5, ...(joins === undefined ? {} : { joins }) }) };
   return { declaration: { importName: "ticking" }, described: new Map([[hostId, bound]]) } as unknown as LoadedLibrary;
 }
 
@@ -29,6 +30,12 @@ describe("the host provider's tick", () => {
 
   it("refuses any other has_next as a malformed answer, which ends the run", async () => {
     await expect(HostProvider.of(tickingLibrary(2), hostId).tick(0)).rejects.toThrow(/has_next 2/);
+  });
+
+  it("wipes the secrets of the joins such an answer carries", async () => {
+    const secret = new Uint8Array(32).fill(3);
+    await expect(HostProvider.of(tickingLibrary(2, [{ id: 1, endpoint: "somewhere", secret }, { id: 2 }]), hostId).tick(0)).rejects.toThrow(/has_next 2/);
+    expect(secret.every((byte) => byte === 0)).toBe(true);
   });
 
   it("answers the joins a C provider wrote, the only copy of each secret in the program's hands", async () => {

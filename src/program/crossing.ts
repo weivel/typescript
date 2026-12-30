@@ -5,7 +5,7 @@ import { Changes } from "./changes.js";
 import { Contracts } from "./contracts.js";
 import { endsInSilence, Imports, saidDetail } from "./imports.js";
 import { Mirrors } from "./mirrors.js";
-import type { HostPlan, PlannedExport, PlannedImport } from "./model.js";
+import type { HostPlan, PlannedExport } from "./model.js";
 import type { Wake } from "./wake.js";
 import { loadWireAddon } from "./wire/addon.js";
 import { Wire } from "./wire/wire.js";
@@ -93,6 +93,7 @@ export class Crossing {
   openExports(): void {
     for (const planned of this.#plan.exports ?? []) {
       this.#exportIds.push(this.#listen(planned));
+      planned.secret.fill(0);
     }
   }
 
@@ -102,7 +103,6 @@ export class Crossing {
       return undefined;
     }
     const listened = this.#wire.listen(planned.capabilities, planned.endpoint, planned.secret);
-    planned.secret.fill(0);
     if (typeof listened === "string") {
       this.#log.error(`The export at ${planned.endpoint} could not listen: ${listened}`);
       return undefined;
@@ -115,25 +115,12 @@ export class Crossing {
     return listened;
   }
 
-  /**
-   * Connects to each import of the plan before the plan's plugins are activated, and waits until each connect answered
-   * or a stop is requested. What fails is logged and left out.
-   */
-  async connectImports(stopped: () => boolean): Promise<void> {
-    (this.#plan.imports ?? []).forEach((planned) => this.#connect(planned));
-    await this.#changes.until(() => this.imports.connecting === 0, stopped);
+  /** Begins to connect to each import of the plan, beside one another. What fails is logged and left out. */
+  connectImports(): void {
+    this.#plan.imports?.forEach((planned) => this.imports.connectPlanned(planned));
   }
 
-  #connect({ endpoint, secret }: PlannedImport): void {
-    if (endpoint === null || endpoint === undefined) {
-      this.#log.error("The import from (no endpoint) could not connect: no endpoint was given");
-    } else if (!this.imports.connect(endpoint, secret ?? new Uint8Array(0))) {
-      this.#log.error(`The import from ${endpoint} could not connect: this program had no memory or no thread for it`);
-    }
-    secret?.fill(0);
-  }
-
-  /** Waits until every import listed and settled its mirrors, or ended, or a stop is requested. */
+  /** Waits until every import listed and settled its mirrors, ended or could not connect, or a stop is requested. */
   awaitImports(stopped: () => boolean): Promise<void> {
     return this.#changes.until(() => this.imports.haveSettled, stopped);
   }

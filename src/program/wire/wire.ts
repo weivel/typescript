@@ -8,6 +8,7 @@ import type { DescribedParameter, Description } from "../../host/description/rea
 import type { Standard } from "../../standard/index.js";
 import type { ConnectAnswer, WireAddon, WireAddonModule } from "./addon.js";
 import { endedWhyOf, engineVersionRead, EngineOutcome, type EndedWhy, LogLevel, RecordKind, RecordReader } from "./records.js";
+import { surface } from "../surface.js";
 import { partParameters, readStagedPart, StagedFormError, StagedReader, StagedWriter, writeStagedPart, type StagedPart, type StagedReferences } from "./staged.js";
 
 /** What the wire tells its host, each on the event loop as its record is drained. */
@@ -264,7 +265,6 @@ export class Wire {
    * there was no memory or no thread for it. The listener may hear of the connection before the answer arrives.
    */
   connect(endpoint: string, secret: Uint8Array): Promise<ConnectAnswer> | undefined {
-    this.#addon.advance();
     return this.#addon.connect(endpoint, secret);
   }
 
@@ -536,10 +536,7 @@ export class Wire {
       }
     }
     if (thrown !== undefined) {
-      const { error } = thrown;
-      setImmediate(() => {
-        throw error;
-      });
+      surface(thrown.error);
     }
   }
 

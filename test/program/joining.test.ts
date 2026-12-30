@@ -6,6 +6,7 @@ import { EngineOutcome } from "../../src/program/wire/records.ts";
 import {
   anotherSecret,
   busyEndpoint,
+  connectsTo,
   endpoint,
   endpointOfAnotherVersion,
   Exporter,
@@ -18,9 +19,11 @@ import {
   quietMilliseconds,
   reachableEndpoint,
   relay,
+  secretText,
   sleep,
   starts,
   stillMilliseconds,
+  uncaughtDuring,
   watches,
   watching,
   within,
@@ -77,6 +80,40 @@ function holdsTheRelease(importName: string, held: Promise<void>): void {
     }
     return release.call(this, plugin);
   });
+}
+
+/** Has each mirror of `importName` come out of its activation as one that failed. */
+function failsTheActivation(importName: string): void {
+  const activate = Host.prototype.activate;
+  vi.spyOn(Host.prototype, "activate").mockImplementation(function (this: Host, plugins, ...rest) {
+    const started = activate.call(this, plugins, ...rest);
+    const fails = plugins.some((plugin) => this.plugin(plugin)?.manifest.importName === importName);
+    return fails && !isHostDestroyed(started) && started.outcomes !== undefined
+      ? { ...started, outcomes: started.outcomes.then((outcomes) => outcomes.map((outcome) => ({ ...outcome, state: "failed" as const }))) }
+      : started;
+  });
+}
+
+/** Has each release of a plugin named `importName` reject once it is released. */
+function failsTheRelease(importName: string): void {
+  const release = Host.prototype.release;
+  vi.spyOn(Host.prototype, "release").mockImplementation(async function (this: Host, plugin) {
+    const fails = this.plugin(plugin)?.manifest.importName === importName;
+    const released = await release.call(this, plugin);
+    if (fails) {
+      throw new Error("the invented release failed");
+    }
+    return released;
+  });
+}
+
+/** A log that has no room for a line holding `text`. */
+function isFullAt(text: string): (message: string) => void {
+  return (message) => {
+    if (message.includes(text)) {
+      throw new Error(`the log is full: ${message}`);
+    }
+  };
 }
 
 describe("a join of a running program", () => {
@@ -202,6 +239,24 @@ describe("a connect that waits", () => {
     expect(run.says("could not connect")).toBe(false);
   });
 
+  it("is given up before the connections of the run's exports are ended", async () => {
+    const asked: string[] = [];
+    opensTheRunsWireAs((opened) => {
+      const { stopConnecting, end } = opened;
+      return Object.assign(opened, { stopConnecting: () => (asked.push("stopConnecting"), stopConnecting()), end: (connection: number) => (asked.push("end"), end(connection)) });
+    });
+    const at = endpoint();
+    const host = new JoiningHost();
+    host.exports.push({ capabilities: [relay], endpoint: at, secret: new Uint8Array(Buffer.from(secretText)) });
+    const run = await starts(host);
+    await connectsTo(at);
+    host.joins(1, await busyEndpoint());
+    await host.hears(1, Connecting);
+    await sleep(quietMilliseconds);
+    await run.stops();
+    expect(asked).toEqual(["stopConnecting", "end"]);
+  });
+
   it("for an import of the plan is given up at the run's stop as well", async () => {
     const host = new JoiningHost();
     host.imports.push({ endpoint: await busyEndpoint(), secret: new Uint8Array(32).fill(7) });
@@ -231,6 +286,42 @@ describe("a connect that waits", () => {
     held.opens();
     await stopped;
     expect(run.host.told).toHaveLength(1);
+  });
+});
+
+describe("what a plan names and the program cannot use", () => {
+  it("is logged in the plan's order, whichever connect answers first", async () => {
+    let connects = 0;
+    opensTheRunsWireAs((opened) => {
+      const connect = opened.connect;
+      return Object.assign(opened, {
+        connect: (...given: Parameters<WireAddon["connect"]>) => {
+          const at = connects++;
+          return at === 2 ? undefined : connect(...given)?.then((answer) => sleep(100 * (4 - at)).then(() => answer));
+        },
+      });
+    });
+    const host = new JoiningHost();
+    const endpoints = [endpoint(), endpoint(), endpoint(), endpoint()];
+    [endpoints[0], undefined, ...endpoints.slice(1)].forEach((at) => host.imports.push({ ...(at === undefined ? {} : { endpoint: at }), secret: new Uint8Array(32).fill(7) }));
+    const run = await starts(host);
+    const said = run.entries.filter((entry) => entry.message.includes("could not connect"));
+    expect(said.map((entry) => /The import from (.*?) could not connect/.exec(entry.message)?.[1])).toEqual([endpoints[0], "(no endpoint)", ...endpoints.slice(1)]);
+    expect(said.map((entry) => entry.level)).toEqual(Array(5).fill("error"));
+    expect(said[3]!.message).toContain("no memory or no thread");
+    expect(connects).toBe(4);
+    expect(host.imports.every(({ secret }) => secret!.every((byte) => byte === 0))).toBe(true);
+    await run.stops();
+  });
+
+  it("is an export without an endpoint, whose secret is wiped all the same", async () => {
+    const host = new JoiningHost();
+    const secret = new Uint8Array(32).fill(7);
+    host.exports.push({ capabilities: [relay], secret });
+    const run = await starts(host);
+    expect(run.says("The export at (no endpoint) could not be registered")).toBe(true);
+    expect(secret.every((byte) => byte === 0)).toBe(true);
+    await run.stops();
   });
 });
 
@@ -380,33 +471,6 @@ describe("what goes on beside a join", () => {
     await run.stops();
   });
 
-  it("loses no state when the log throws, which is the caller's own", async () => {
-    const from = new Exporter("alpha");
-    const thrown: string[] = [];
-    const listeners = process.listeners("uncaughtException");
-    process.removeAllListeners("uncaughtException");
-    const note = (error: Error): void => void thrown.push(error.message);
-    process.on("uncaughtException", note);
-    try {
-      const run = await starts(new JoiningHost(), {
-        asALineIsLogged: (message) => {
-          if (message.includes("The import from")) {
-            throw new Error(`the log is full: ${message}`);
-          }
-        },
-      });
-      run.host.joins(1, endpoint());
-      expect((await run.host.hears(1, Ended)).why).toBe(JoinWhy.NoEndpoint);
-      run.host.joins(2, from.endpoint, anotherSecret);
-      expect((await run.host.hears(2, Ended)).why).toBe(JoinWhy.NotTrusted);
-      await run.stops();
-      expect(thrown).toEqual([expect.stringContaining("could not connect"), expect.stringContaining("was refused")]);
-    } finally {
-      process.off("uncaughtException", note);
-      listeners.forEach((listener) => process.on("uncaughtException", listener));
-    }
-  });
-
   it("is a stop its own log line asks for, after which nothing is told", async () => {
     const stop = new AbortController();
     const run = await starts(new JoiningHost(), { signal: stop.signal, asALineIsLogged: (message) => message.includes("could not connect") && stop.abort() });
@@ -416,21 +480,99 @@ describe("what goes on beside a join", () => {
   });
 });
 
-describe("a contract the engine did not take", () => {
-  function losesContracts(answers: (capability: string) => number | undefined): string[] {
-    const handedIn: string[] = [];
-    opensTheRunsWireAs((opened) => {
-      const contract = opened.contract;
-      return Object.assign(opened, {
-        contract: (capability: string, description: bigint) => {
-          handedIn.push(capability);
-          return answers(capability) ?? contract(capability, description);
-        },
-      });
+/** Has the engine answer a contract as `answers` says, or as it would where that says nothing. */
+function losesContracts(answers: (capability: string) => number | undefined): string[] {
+  const handedIn: string[] = [];
+  opensTheRunsWireAs((opened) => {
+    const contract = opened.contract;
+    return Object.assign(opened, {
+      contract: (capability: string, description: bigint) => {
+        handedIn.push(capability);
+        return answers(capability) ?? contract(capability, description);
+      },
     });
-    return handedIn;
-  }
+  });
+  return handedIn;
+}
 
+describe("a log that throws, which is the caller's own", () => {
+  it("loses no end of a join", async () => {
+    const from = new Exporter("alpha");
+    const heard = await uncaughtDuring(async () => {
+      const run = await starts(new JoiningHost(), { asALineIsLogged: isFullAt("The import from") });
+      run.host.joins(1, endpoint());
+      expect((await run.host.hears(1, Ended)).why).toBe(JoinWhy.NoEndpoint);
+      run.host.joins(2, from.endpoint, anotherSecret);
+      expect((await run.host.hears(2, Ended)).why).toBe(JoinWhy.NotTrusted);
+      await run.stops();
+    });
+    expect(heard).toEqual([expect.stringMatching(/^uncaughtException: .*could not connect/), expect.stringMatching(/^uncaughtException: .*was refused/)]);
+  });
+
+  it("at a contract the engine did not take leaves the join told and the run serving", async () => {
+    const from = new Exporter("alpha");
+    let lost = 1;
+    losesContracts(() => (lost-- > 0 ? EngineOutcome.OutOfMemory : undefined));
+    const heard = await uncaughtDuring(async () => {
+      const run = await starts(new JoiningHost(), { asALineIsLogged: isFullAt("cannot cross") });
+      run.host.joins(1, from.endpoint);
+      expect((await run.host.hears(1, NotOpened)).why).toBe(JoinWhy.NoResources);
+      run.host.joins(2, from.endpoint);
+      await run.host.hears(2, Listed);
+      await run.stops();
+    });
+    expect(heard).toEqual([expect.stringMatching(/^uncaughtException: .*cannot cross/)]);
+  });
+
+  it("at a wire that cannot be opened leaves the join told and the run serving", async () => {
+    opensTheRunsWireAs(() => {
+      throw new Error("the invented wire is broken");
+    });
+    const heard = await uncaughtDuring(async () => {
+      const run = await starts(new JoiningHost(), { asALineIsLogged: isFullAt("could not be opened") });
+      run.host.joins(1, endpoint());
+      expect((await run.host.hears(1, NotOpened)).detail).toContain("the invented wire is broken");
+      const { ticks } = run.host;
+      await within("another tick", () => run.host.ticks > ticks);
+      await run.stops();
+    });
+    expect(heard).toEqual([expect.stringMatching(/^uncaughtException: .*could not be opened/)]);
+  });
+
+  it("at the failed release of a refused mirror is no unhandled rejection", async () => {
+    const from = new Exporter("alpha");
+    failsTheActivation("alpha");
+    failsTheRelease("alpha");
+    const heard = await uncaughtDuring(async () => {
+      const run = await starts(new JoiningHost(), { asALineIsLogged: isFullAt("Releasing the mirror") });
+      run.host.joins(1, from.endpoint);
+      expect((await run.host.hears(1, Listed)).capabilities).toEqual([]);
+      from.stops();
+      await run.host.hears(1, Ended);
+      await run.stops();
+    });
+    expect(heard).toEqual([expect.stringMatching(/^uncaughtException: .*the invented release failed/)]);
+  });
+
+  it("at what ends the run keeps `stop` from nothing, and surfaces only after it", async () => {
+    const held = gate();
+    holdsTheRelease("beta", held.passed);
+    const host = new JoiningHost();
+    let calledBefore: string | undefined;
+    const heard = await uncaughtDuring(async () => {
+      const run = await starts(host, { asALineIsLogged: isFullAt("The run ends") });
+      host.joins(0, endpoint());
+      await within("the end of the plan", () => run.says("The run ends"));
+      await sleep(50);
+      held.opens();
+      await run.ends();
+    }, () => (calledBefore = host.calls.at(-1)));
+    expect(heard).toEqual([expect.stringMatching(/^uncaughtException: .*which is no id/)]);
+    expect(calledBefore).toBe("stop");
+  });
+});
+
+describe("a contract the engine did not take", () => {
   it("for want of memory is handed in again at the next join", async () => {
     const from = new Exporter("alpha");
     let lost = 1;
@@ -518,6 +660,41 @@ describe("the end of a join", () => {
     expect((await host.hears(2, Listed)).capabilities).toEqual([relay]);
     await watches("+-+");
     await greets("alpha");
+    await run.stops();
+  });
+
+  it("waits for a refused mirror's release, which wakes the run by itself", async () => {
+    const from = new Exporter("alpha");
+    const held = gate();
+    failsTheActivation("alpha");
+    holdsTheRelease("alpha", held.passed);
+    const host = new JoiningHost();
+    host.tickEvery = 0;
+    host.joins(1, from.endpoint);
+    const run = await starts(host);
+    expect((await host.hears(1, Listed)).capabilities).toEqual([]);
+    from.stops();
+    await sleep(quietMilliseconds);
+    expect(host.was(1, Ended)).toBeUndefined();
+    held.opens();
+    await host.hears(1, Ended);
+    await run.stops();
+  });
+
+  it("says that it had been listed, though it was over before that could be told", async () => {
+    const from = new Exporter("alpha");
+    const held = gate();
+    const host = new JoiningHost();
+    host.asAStateIsTold = (told) => (told.state === Connecting ? held.passed : undefined);
+    const run = await starts(host);
+    host.joins(1, from.endpoint);
+    await watches("+");
+    await sleep(quietMilliseconds);
+    from.stops();
+    await watches("+-");
+    held.opens();
+    expect(await host.hears(1, Ended)).toMatchObject({ why: JoinWhy.Closed, was_listed: 1 });
+    expect(host.was(1, Listed)).toBeUndefined();
     await run.stops();
   });
 
@@ -646,6 +823,20 @@ describe("a stop between what is told", () => {
     const run = await starts(host, { signal: stop.signal });
     await run.ends();
     expect(host.told.map(({ id, state }) => [id, state])).toEqual([[1, Connecting], [2, Connecting], [1, Ended]]);
+  });
+});
+
+describe("a stop while a state is told", () => {
+  it.each([Listed, Ended])("is followed by no tick, the state being %i", async (state) => {
+    const from = new Exporter("alpha");
+    const stop = new AbortController();
+    const host = new JoiningHost();
+    host.tickEvery = 0;
+    host.asAStateIsTold = (told) => void (told.state === state && stop.abort());
+    host.joins(1, state === Listed ? from.endpoint : endpoint());
+    const run = await starts(host, { signal: stop.signal });
+    await run.ends();
+    expect(host.calls.slice(-2)).toEqual(["joined", "stop"]);
   });
 });
 

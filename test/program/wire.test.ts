@@ -30,13 +30,15 @@ const probeContract = {
 const mirrorContract = { capability: "described.mirroring", describe: () => describedDescription("described.mirroring") };
 type Contract = typeof probeContract;
 const opened: Wire[] = [];
-/** Engine tables a test copied, freed once the wires over them are closed. */
-const engineTables: object[] = [];
+/** Tables of the standard a test copied, freed once the wires over them are closed. */
+const copiedTables: object[] = [];
+const registered: koffi.IKoffiRegisteredCallback[] = [];
 const directories: string[] = [];
 
 afterEach(() => {
   opened.splice(0).forEach((wire) => wire.close());
-  engineTables.splice(0).forEach((table) => koffi.free(table));
+  copiedTables.splice(0).forEach((table) => koffi.free(table));
+  registered.splice(0).forEach((callback) => koffi.unregister(callback));
   directories.splice(0).forEach((directory) => rmSync(directory, { recursive: true, force: true }));
   freeListers();
   vi.restoreAllMocks();
@@ -338,17 +340,21 @@ describe("the wire between two JavaScript programs", () => {
   });
 });
 
+/** The standard serving a copy of its table `name` that `change` wrote to, the table beginning with its size. */
+function standardWithTable(name: "engine" | "pool", change: (table: object) => void): Standard {
+  const real = realStandard();
+  const tables = real.wireTables(engineVersionRead)!;
+  const size = koffi.decode(pointerAt(tables[name]), "uint32_t") as number;
+  const table = koffi.alloc("uint8_t", size) as object;
+  copiedTables.push(table);
+  new Uint8Array(koffi.view(table, size)).set(new Uint8Array(koffi.view(pointerAt(tables[name]), size)));
+  change(table);
+  return Object.create(real, { wireTables: { value: () => ({ ...tables, [name]: koffi.address(table) }) } }) as Standard;
+}
+
 describe("the engine's version", () => {
-  /** The standard serving the very engine table it has, its version said to be `version`. */
   function standardServing(version: number): Standard {
-    const real = realStandard();
-    const tables = real.wireTables(engineVersionRead)!;
-    const size = koffi.decode(pointerAt(tables.engine), "uint32_t") as number;
-    const table = koffi.alloc("uint8_t", size) as object;
-    engineTables.push(table);
-    new Uint8Array(koffi.view(table, size)).set(new Uint8Array(koffi.view(pointerAt(tables.engine), size)));
-    koffi.encode(table, koffi.sizeof("uint32_t"), "uint32_t", version);
-    return Object.create(real, { wireTables: { value: () => ({ ...tables, engine: koffi.address(table) }) } }) as Standard;
+    return standardWithTable("engine", (table) => koffi.encode(table, koffi.sizeof("uint32_t"), "uint32_t", version));
   }
 
   function opensOver(version: number): void {
@@ -367,6 +373,54 @@ describe("the engine's version", () => {
     const addon = Object.create(loadWireAddon(), { engineVersion: { value: version } }) as WireAddonModule;
     expect(() => new Wire(addon, realStandard(), {})).toThrow(`built for version ${version} of the wire engine, and this package reads version ${engineVersionRead}`);
   });
+});
+
+/** How much more memory the process holds than `before`, in MiB. */
+function megabytesSince(before: number): number {
+  return (process.memoryUsage().rss - before) / 2 ** 20;
+}
+
+describe("a connect the wire's pool has no thread for", () => {
+  it("is answered as not begun at once, by no promise", async () => {
+    const refuses = koffi.register(() => 0, koffi.pointer(koffi.proto("int", ["void *", "void *", "uint32_t"])));
+    registered.push(refuses);
+    const submitAt = 2 * koffi.sizeof("void *");
+    const importer = new Wire(loadWireAddon(), standardWithTable("pool", (table) => koffi.encode(table, submitAt, "void *", refuses)), {});
+    opened.push(importer);
+    expect(importer.connect(endpoint(), randomBytes(32))).toBeUndefined();
+  });
+});
+
+describe("what a connect copied", () => {
+  const megabytes = 16;
+  const connects = 24;
+  const kept = (megabytes * connects) / 2;
+  const unreachable = "u".repeat(megabytes * 2 ** 20);
+
+  it("is freed once it answered", async () => {
+    const importer = wire({}, probeContract);
+    expect((await importer.connect(unreachable, randomBytes(32)))!.outcome).not.toBe(EngineOutcome.Done);
+    const before = process.memoryUsage().rss;
+    for (let connect = 0; connect < connects; connect++) {
+      await importer.connect(unreachable, randomBytes(32));
+    }
+    expect(megabytesSince(before)).toBeLessThan(kept);
+  }, 60_000);
+
+  /** @implNote C reads the endpoint to its NUL, so each connect waits there and its copy is large all the same. */
+  it("is freed when the end of its worker gives it up, the answer told to nobody", async () => {
+    const at = endpoint();
+    const { stops } = await fillsAnEndpoint(at);
+    const workerData = { standardPath: standardLibraryPath, addonPath: defaultWireAddonPath(), probePath, waitingAt: `${at}\0${unreachable}`, connects };
+    const bundle = await bundlesTheWorker();
+    const before = process.memoryUsage().rss;
+    const worker = new Worker(bundle, { workerData });
+    await new Promise((resolve, reject) => worker.once("message", resolve).once("error", reject));
+    expect(megabytesSince(before)).toBeGreaterThan(kept);
+    await worker.terminate();
+    await stops();
+    await vi.waitFor(() => expect(megabytesSince(before)).toBeLessThan(kept), { timeout: 10_000, interval: 100 });
+  }, 60_000);
 });
 
 async function bundlesTheWorker(): Promise<string> {

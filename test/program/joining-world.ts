@@ -9,9 +9,10 @@ import type { PublishedContract } from "../../src/context/index.ts";
 import { EdgeSource, Status } from "../../src/core/index.ts";
 import { startHost, type RunningHost } from "../../src/program/index.ts";
 import { loadDeclaredLibrary } from "../../src/program/libraries.ts";
-import type { HostOutcome, PlannedImport } from "../../src/program/model.ts";
+import type { HostOutcome, PlannedExport, PlannedImport } from "../../src/program/model.ts";
 import { loadWireAddon, type WireAddon, type WireAddonModule } from "../../src/program/wire/addon.ts";
 import { HostProvider } from "../../src/program/provider.ts";
+import { EngineOutcome } from "../../src/program/wire/records.ts";
 import { Wire } from "../../src/program/wire/wire.ts";
 import { HostMode } from "../../src/standard/index.ts";
 import { recordingLogger, type RecordingLogger } from "../context/world.ts";
@@ -31,7 +32,7 @@ export const stillMilliseconds = 1000;
 const boundMilliseconds = 20_000;
 
 const windows = process.platform === "win32";
-const secretText = "a-secret-of-the-tests-of-thirty-two-bytes-or-more";
+export const secretText = "a-secret-of-the-tests-of-thirty-two-bytes-or-more";
 export const anotherSecret = "another-secret-that-is-thirty-two-bytes-long";
 
 export function sleep(milliseconds: number): Promise<void> {
@@ -74,6 +75,7 @@ export interface Told {
 export class JoiningHost {
   readonly told: Told[] = [];
   readonly calls: string[] = [];
+  readonly exports: PlannedExport[] = [];
   readonly imports: PlannedImport[] = [];
   /** How long after one tick the next is, 0 for none. */
   tickEvery = 10;
@@ -115,6 +117,7 @@ export class JoiningHost {
         mode: HostMode.Serve,
         libraries: [{ binary: stubHostLibraryPath, declaration: join(stubHostDirectory, planned.declaration) }],
         plugins: this.#plugin === undefined ? [] : [this.#plugin],
+        exports: this.exports,
         imports: this.imports,
       }),
       started: ({ outcomes }: { outcomes: readonly HostOutcome[] }) => expect(outcomes[0]?.detail ?? "").toBe(""),
@@ -380,6 +383,39 @@ export class Exporter {
   /** The program ends, and its connections with it. */
   stops(): void {
     this.#wire.close();
+  }
+}
+
+/** Another program that imports what is served at `at`, connected once this settles. */
+export async function connectsTo(at: string): Promise<void> {
+  const wire = new Wire(addon, realStandard(), {});
+  closings.push(() => wire.close());
+  expect(await wire.connect(at, new Uint8Array(Buffer.from(secretText)))).toMatchObject({ outcome: EngineOutcome.Done });
+}
+
+/** What the process hears uncaught while `body` runs, each named by its kind. */
+export async function uncaughtDuring(body: () => Promise<void>, asItIsHeard: () => void = () => {}): Promise<string[]> {
+  const heard: string[] = [];
+  const kinds = ["uncaughtException", "unhandledRejection"] as const;
+  const restores = kinds.map((kind) => {
+    const listeners = process.rawListeners(kind) as NodeJS.UncaughtExceptionListener[];
+    const note = (error: Error): void => {
+      heard.push(`${kind}: ${error.message}`);
+      asItIsHeard();
+    };
+    process.removeAllListeners(kind);
+    process.on(kind as "uncaughtException", note);
+    return () => {
+      process.off(kind, note);
+      listeners.forEach((listener) => process.on(kind as "uncaughtException", listener));
+    };
+  });
+  try {
+    await body();
+    await sleep(50);
+    return heard;
+  } finally {
+    restores.forEach((restore) => restore());
   }
 }
 

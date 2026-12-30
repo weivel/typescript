@@ -8,7 +8,8 @@ import { loadDeclaredLibrary, loadHostLibrary } from "./libraries.js";
 import { failedRunExit, isSet, type ActionEnding, type HostOutcome, type HostPlan, type RunHostOptions, type RunningHost } from "./model.js";
 import { Crossing, crosses } from "./crossing.js";
 import type { RunProgress } from "./ending.js";
-import { Joins, type JoinedCrossing } from "./joins.js";
+import { Joins } from "./joins.js";
+import { RunLog } from "./run-log.js";
 import { standardBlockingCalls, type PooledCalls } from "./wire/blocking.js";
 import { PluginRun } from "./plugins.js";
 import { HostProvider } from "./provider.js";
@@ -54,7 +55,7 @@ class Run {
   readonly #provider: HostProvider;
   readonly #plan: HostPlan;
   readonly #stop: StopRequest;
-  readonly #log: Logger;
+  readonly #log: RunLog;
   readonly #plugins: PluginRun;
   readonly #libraries: LoadedLibrary[];
   readonly #starting: Starting;
@@ -68,29 +69,19 @@ class Run {
   /** The run's calls between programs, when its plan exports or imports or once a tick answered a join, to its end. */
   #crossing: Crossing | undefined;
 
-  constructor(host: Host, standard: Standard, hostLibrary: LoadedLibrary, provider: HostProvider, plan: HostPlan, stop: StopRequest, options: RunHostOptions, starting: Starting, progress: RunProgress) {
+  constructor(host: Host, standard: Standard, hostLibrary: LoadedLibrary, provider: HostProvider, plan: HostPlan, stop: StopRequest, options: RunHostOptions, log: RunLog, starting: Starting, progress: RunProgress) {
     this.#host = host;
     this.#standard = standard;
     this.#provider = provider;
     this.#plan = plan;
     this.#stop = stop;
-    this.#log = options.log ?? consoleLogger;
+    this.#log = log;
     this.#plugins = new PluginRun(host, standard, options.entryExport ?? "default", this.#log, progress);
     this.#libraries = [hostLibrary];
     this.#starting = starting;
     this.#wireAddonPath = options.wireAddonPath;
     this.#progress = progress;
-    this.#joins = new Joins(provider, this.#joinedCrossing(), stop, this.#log);
-  }
-
-  #joinedCrossing(): JoinedCrossing {
-    const opened = (): Crossing | undefined => this.#crossing;
-    return {
-      get opened() {
-        return opened();
-      },
-      open: () => this.#openedCrossing(),
-    };
+    this.#joins = new Joins(provider, () => this.#crossing, () => this.#openedCrossing(), stop, this.#log);
   }
 
   #openedCrossing(): Crossing {
@@ -105,10 +96,10 @@ class Run {
 
   /** Carries the plan out, releases every plugin, then calls `stop` last and answers its code. */
   async carryOut(): Promise<number> {
-    try {
-      await this.#carryOutThePlan();
-    } catch (error) {
-      logEnding(this.#log, "carrying out the plan", error);
+    const failure = await this.#failureOfThePlan();
+    this.#log.holdsFailures();
+    if (failure !== undefined) {
+      logEnding(this.#log, "carrying out the plan", failure.error);
     }
     this.#progress.leaves();
     await this.#whileWaitingOn(callsClose, async () => {
@@ -125,6 +116,15 @@ class Run {
     this.#events = undefined;
     this.#progress.waitsOn("its plugins left, but the run did not end");
     return this.#stopTheRun();
+  }
+
+  async #failureOfThePlan(): Promise<{ readonly error: unknown } | undefined> {
+    try {
+      await this.#carryOutThePlan();
+      return undefined;
+    } catch (error) {
+      return { error };
+    }
   }
 
   /**
@@ -161,11 +161,10 @@ class Run {
   }
 
   async #connectThePlan(crossing: Crossing): Promise<void> {
-    const stopped = (): boolean => this.#stop.requested;
     crossing.contracts.handIn();
     crossing.openExports();
-    await this.#whileWaitingOn("the imports from other programs have not been connected", () => crossing.connectImports(stopped));
-    await this.#whileWaitingOn("the imports from other programs have not settled", () => crossing.awaitImports(stopped));
+    crossing.connectImports();
+    await this.#whileWaitingOn("the imports from other programs have not settled", () => crossing.awaitImports(() => this.#stop.requested));
   }
 
   /** Names what the run waits on until `wait` settled. */
@@ -295,7 +294,7 @@ class Starting {
 
 /** One run of the program to its end, answering the code it exits with; it never rejects. */
 async function runToTheEnd(options: RunHostOptions, stopSignal: AbortSignal, starting: Starting, progress: RunProgress): Promise<number> {
-  const log = options.log ?? consoleLogger;
+  const log = new RunLog(options.log ?? consoleLogger);
   const stop = new StopRequest(stopSignal);
   let host: Host | undefined;
   let blockingCalls: PooledCalls | undefined;
@@ -319,7 +318,7 @@ async function runToTheEnd(options: RunHostOptions, stopSignal: AbortSignal, sta
       logEnding(log, "start", error);
       return exit;
     }
-    exit = await new Run(host, standard, hostLibrary, provider, plan, stop, options, starting, progress).carryOut();
+    exit = await new Run(host, standard, hostLibrary, provider, plan, stop, options, log, starting, progress).carryOut();
     return exit;
   } catch (error) {
     log.error(`The host program could not run: ${messageOf(error)}`, error);
@@ -329,6 +328,7 @@ async function runToTheEnd(options: RunHostOptions, stopSignal: AbortSignal, sta
     stop.dispose();
     await destroyQuietly(host, log);
     blockingCalls?.close();
+    log.surfacesHeld();
   }
 }
 

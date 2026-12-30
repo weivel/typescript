@@ -100,7 +100,7 @@ describe("startHost", () => {
 
 describe("a watched run", () => {
   it(
-    "names the connecting of its imports before it waits for what they list",
+    "names its imports while they connect",
     async () => {
       const directory = temporaryDirectory();
       const imports = [{ endpoint: "nowhere/at/all", secret: "a-secret-of-at-least-thirty-two-bytes" }];
@@ -112,7 +112,7 @@ describe("a watched run", () => {
 
       await runWatchedHost({ hostLibraryPath: stubHostLibraryPath, arguments: [directory], coreLibraryPath, standardLibraryPath, log }, progress);
 
-      expect(seen).toEqual(["the imports from other programs have not been connected"]);
+      expect(seen).toEqual(["the imports from other programs have not settled"]);
     },
     hostTestTimeout,
   );

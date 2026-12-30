@@ -13,13 +13,6 @@ const longestSecret = 256;
 
 const noResources = "this program had no memory or no thread for it";
 
-/** The run's calls between programs, opened by its first join when its plan opened none. */
-export interface JoinedCrossing {
-  readonly opened: Crossing | undefined;
-  /** @throws Error when they cannot be opened. */
-  open(): Crossing;
-}
-
 /** What makes a join malformed, said after its name, or undefined. */
 function faultOf(join: HostJoin, isTaken: boolean): string | undefined {
   if (BigInt(join.id) === 0n) {
@@ -41,13 +34,16 @@ function faultOf(join: HostJoin, isTaken: boolean): string | undefined {
  */
 export class Joins {
   readonly #provider: HostProvider;
-  readonly #crossing: JoinedCrossing;
+  readonly #opened: () => Crossing | undefined;
+  readonly #open: () => Crossing;
   readonly #stop: StopRequest;
   readonly #log: Logger;
 
-  constructor(provider: HostProvider, crossing: JoinedCrossing, stop: StopRequest, log: Logger) {
+  /** `opened` answers the run's calls between programs, and `open` as well, opening them first or throwing why not. */
+  constructor(provider: HostProvider, opened: () => Crossing | undefined, open: () => Crossing, stop: StopRequest, log: Logger) {
     this.#provider = provider;
-    this.#crossing = crossing;
+    this.#opened = opened;
+    this.#open = open;
     this.#stop = stop;
     this.#log = log;
   }
@@ -77,7 +73,7 @@ export class Joins {
     if (joins.length > 0 && !this.#provider.hearsJoins) {
       throw new Error("tick answered joins, but the provider has no `joined` to be told of them");
     }
-    const taken = new Set((this.#crossing.opened?.imports.all ?? []).flatMap(({ id }) => (id === undefined ? [] : [BigInt(id)])));
+    const taken = new Set((this.#opened()?.imports.all ?? []).flatMap(({ id }) => (id === undefined ? [] : [BigInt(id)])));
     for (const join of joins) {
       const fault = faultOf(join, taken.has(BigInt(join.id)));
       if (fault !== undefined) {
@@ -100,7 +96,7 @@ export class Joins {
   #failureOfOpening(join: HostJoin): string | undefined {
     let crossing: Crossing;
     try {
-      crossing = this.#crossing.open();
+      crossing = this.#open();
     } catch (error) {
       this.#log.error(`The calls between programs could not be opened for a join: ${messageOf(error)}`, error);
       return messageOf(error);
@@ -117,8 +113,9 @@ export class Joins {
   /** Tells every state that waits to be told, and answers whether there was one. @throws what `joined` refuses with. */
   async tell(): Promise<boolean> {
     let told = false;
-    for (const made of this.#crossing.opened?.imports.all ?? []) {
-      const change = this.#untoldChangeOf(made);
+    const crossing = this.#opened();
+    for (const made of crossing?.imports.all ?? []) {
+      const change = this.#untoldChangeOf(made, crossing!);
       if (change !== undefined) {
         await this.#tell(change);
         told = true;
@@ -128,8 +125,7 @@ export class Joins {
   }
 
   /** The state a join reached and was not told, noted as told. */
-  #untoldChangeOf(made: CrossingImport): HostJoined | undefined {
-    const { imports, mirrors } = this.#crossing.opened!;
+  #untoldChangeOf(made: CrossingImport, { imports, mirrors }: Crossing): HostJoined | undefined {
     if (made.id === undefined) {
       return undefined;
     }
