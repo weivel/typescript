@@ -22,8 +22,8 @@ not offer. The code is in [src/host/description/](../source/src/host/description
   is handed, so a scalar costs no call into koffi. All else C answers is copied before it is read, and nothing here
   makes an `ArrayBuffer` over C's memory, as `koffi.view` does: V8 frees one on a thread of its own, and Node on Windows
   aborts the process, on an assertion of libuv's `async.c`, when that falls into the end of a worker or of the program
-  ([nodejs/node#67417](https://github.com/nodejs/node/pull/67417)). The one hand layout is `description.h`'s, beside the
-  standard module's layout of `value.h`, and both are checked against the standard's `layouts` program.
+  (nodejs/node#67417). The one hand layout is `description.h`'s, beside the standard module's layout of `value.h`, and
+  both are checked against the standard's `layouts` program.
 - A `BoundDefinition` is a frozen object with no prototype holding one async method per operation that answers a
   status, named as the operation; the releases are not methods, since the binding calls them. `boundDefinitionOf`
   answers the `{ library, pointer }` it stands for. A method takes one object keyed by its input parameters' names,
