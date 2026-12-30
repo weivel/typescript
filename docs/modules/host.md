@@ -20,7 +20,7 @@ settles, since its state cannot be read sooner, so an `async` activate is verifi
 ## In a worker
 
 - On Windows, a `koffi.view` a caller makes over C's memory in a worker can end the whole process as the worker ends,
-  until Node mends it ([nodejs/node#67417](https://github.com/nodejs/node/pull/67417)); copy the bytes with
+  until Node mends it (nodejs/node#67417); copy the bytes with
   `koffi.decode` instead, as this package does.
 - A worker must not be terminated while it calls or reads through koffi, as every use of this package does: koffi then
   aborts the process. Let it finish and end by itself, or terminate it once it waits.
