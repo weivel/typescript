@@ -32,6 +32,11 @@ export function crosses(plan: HostPlan): boolean {
   return (plan.exports?.length ?? 0) > 0 || (plan.imports?.length ?? 0) > 0;
 }
 
+/** Overwrites every secret the plan carries. */
+export function wipeSecretsOf({ exports = [], imports = [] }: HostPlan): void {
+  [...exports, ...imports].forEach(({ secret }) => secret?.fill(0));
+}
+
 /**
  * The run's calls between programs from its opening to its end, as the C host program carries them: the engine made
  * once the libraries are loaded, or by the first join of a plan that crosses nothing, the exports listened at and the
@@ -93,7 +98,6 @@ export class Crossing {
   openExports(): void {
     for (const planned of this.#plan.exports ?? []) {
       this.#exportIds.push(this.#listen(planned));
-      planned.secret.fill(0);
     }
   }
 

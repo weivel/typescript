@@ -321,7 +321,7 @@ describe("the wire between two JavaScript programs", () => {
     expect(seen).toEqual([]);
   });
 
-  it("dispatches every record after one whose listener throws, and surfaces the throw", async () => {
+  it("dispatches every record after one whose listener throws, and surfaces the first throw of a batch", async () => {
     const surfaced: unknown[] = [];
     const realSetImmediate = globalThis.setImmediate;
     vi.spyOn(globalThis, "setImmediate").mockImplementation(((callback: () => void) => {
@@ -333,10 +333,20 @@ describe("the wire between two JavaScript programs", () => {
       return realSetImmediate(() => {});
     }) as typeof setImmediate);
     let listed = false;
-    const { probe: mirror } = pair({ scalars }, { mirror: () => { throw new Error("listener threw"); }, listed: () => (listed = true) });
+    const listener: WireListener = {
+      mirror: () => {
+        throw new Error("the first threw");
+      },
+      listed: () => {
+        listed = true;
+        throw new Error("the second threw");
+      },
+    };
+    const { probe: mirror } = pair({ scalars }, listener);
+    holdTheLoop(200);
     await mirror;
     await vi.waitFor(() => expect(listed).toBe(true));
-    expect(surfaced.map((error) => (error as Error).message)).toEqual(["listener threw"]);
+    expect(surfaced.map((error) => (error as Error).message)).toEqual(["the first threw"]);
   });
 });
 

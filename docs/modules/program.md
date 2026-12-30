@@ -145,12 +145,13 @@ opens no wire before a join asks for one (below). The addon takes an engine of t
 other, and the package takes only an addon of the version whose records it reads. Once the plan's libraries are loaded
 the program opens one wire: it hands the engine each contract a loaded library publishes, registers and listens at each
 export, and connects the imports beside one another, logging an export, an import or a contract the engine refuses and
-going on; imports that cannot connect are logged in the plan's order, whichever answered first. A connect waits on a thread of the wire's pool, so one at a busy endpoint never holds the event loop. The
-program activates the plan's plugins only once each import's list
-was read whole and every mirror it named settled, the import ended, or a stop was requested. An import that ended, also
-by the five seconds of its handshake on a loaded computer, is not connected again in that run: what it provided stays
-missing until the importing program is started again or its host library answers a join for it. The log names a deadline that passed, and says nothing when the
-other program closed the connection or died.
+going on. Imports that cannot connect are logged in the plan's order, so a failure is said only once every import before
+it answered, up to five seconds later behind a busy endpoint. A connect waits on a thread of the wire's pool, so one at a
+busy endpoint never holds the event loop. The program activates the plan's plugins only once each import's list was read
+whole and every mirror it named settled, the import ended, or a stop was requested. An import that ended, also by the
+five seconds of its handshake on a loaded computer, is not connected again in that run: what it provided stays missing
+until the importing program is started again or its host library answers a join for it. The log names a deadline that
+passed, and says nothing when the other program closed the connection or died.
 
 Each provider another program lists is stood as one mirror plugin of its import name and identity, providing each
 capability the list names for it: an object holding one method per status operation of the contract, each a call that
@@ -197,9 +198,12 @@ connects to while it serves. The rules are `weivel/host.h`'s; what this program 
 - A join's end is the provider's to judge, so the log tells it as information, and says nothing of one whose other
   program closed or died.
 - Each secret the program is handed, a join's, an import's and an export's, is overwritten with zeros once the wire has
-  its own copy, however the taking ends, and so is the addon's copy once the connect returned.
+  its own copy, however the taking ends, also when the run ends before it reached the plan's or the answer carrying them
+  cannot be read to its end, and so is the addon's copy once the connect returned.
 - What a caller's log throws surfaces as an uncaught exception of the process, and neither ends the run nor loses a
-  state. Once the run leaves, it surfaces only after `stop` was called, since the exception may end the process.
+  state, nor does it reach a plugin that logs. Once the run leaves, it surfaces only when `stop` answered, since the
+  exception may end the process, so a plugin whose release never ends keeps it unsaid. A log is called without waiting,
+  so what one answers as a promise, and its rejection, is the caller's own.
 
 A process may start and end one host after another, as an application's plugin entry does. A wire closed lets go of its
 callback and buffers with its engine, so nothing of the run stays reachable through it, and the pool of the `@blocking`

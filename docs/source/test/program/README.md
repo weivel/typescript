@@ -15,12 +15,13 @@ Tests of the host program, in process and as a child process, and the helpers th
 - [held-handles.test.ts](../../../../test/program/held-handles.test.ts) - a process ending while blocking calls hold handles: at its bound, and by itself once they returned
 - [held-reels.ts](../../../../test/program/held-reels.ts) - the program of that test, which destroys its host under the calls and prints what the library counted
 - [imports.test.ts](../../../../test/program/imports.test.ts) - each reason of the wire told as the join's own, and a dropped import leaving nothing of itself
-- [in-process.test.ts](../../../../test/program/in-process.test.ts) - `startHost`: the running host, its services and its stop
+- [in-process.test.ts](../../../../test/program/in-process.test.ts) - `startHost`: the running host, its services and its stop; what it names while it waits, and the log a plugin is given
 - [joining-world.ts](../../../../test/program/joining-world.ts) - the joining tests' provider, watching plugin, exporting programs and endpoints
 - [joining.test.ts](../../../../test/program/joining.test.ts) - joins of a serving run: taken, told, refused and ended, beside events, ticks, a throwing log and a stop at each point
 - [process-tree.ts](../../../../test/program/process-tree.ts) - a process and every process descended from it
 - [program.test.ts](../../../../test/program/program.test.ts) - the host program's start, serve run and command line
 - [provider.test.ts](../../../../test/program/provider.test.ts) - the provider's tick, its joins read from a C struct with one copy of each secret, and `joined` as the kit's `stub-host` records it
+- [run-log.test.ts](../../../../test/program/run-log.test.ts) - the run's log: each line handed on, its methods taken off it, and what the caller's throws surfaced or held
 - [scopes.test.ts](../../../../test/program/scopes.test.ts) - a plugin's scope that cannot be offered in full, and one answering further services
 - [staged-vectors.test.ts](../../../../test/program/staged-vectors.test.ts) - the staged form's writer and reader held to the kit's staged vectors on the probe contracts
 - [stop-request.test.ts](../../../../test/program/stop-request.test.ts) - a run's wait for its next tick, its stop request or a wake

@@ -82,6 +82,7 @@ export class JoiningHost {
   ticks = 0;
   longestTickGap = 0;
   servesJoined = true;
+  refusesToStop = false;
   /** The state at whose `joined` the provider refuses. */
   refusesAt: number | undefined;
   asJoinsAreAnswered: () => void = () => {};
@@ -122,7 +123,7 @@ export class JoiningHost {
       }),
       started: ({ outcomes }: { outcomes: readonly HostOutcome[] }) => expect(outcomes[0]?.detail ?? "").toBe(""),
       tick: () => this.#tick(),
-      stop: () => 0,
+      stop: () => this.#stop(),
       ...(this.servesJoined ? { joined: ({ change }: { change: Omit<Told, "at" | "ticksBefore"> }) => this.#joined(change) } : {}),
     };
     return Object.fromEntries(Object.entries(operations).map(([name, operation]) => [name, (input: never) => this.#alone(name, operation, input)]));
@@ -137,6 +138,13 @@ export class JoiningHost {
     } finally {
       this.#running--;
     }
+  }
+
+  #stop(): number {
+    if (this.refusesToStop) {
+      throw new DescribedCallError("stop", Status.Refused, "the test's provider will not stop", null);
+    }
+    return 0;
   }
 
   #tick(): object {

@@ -22,6 +22,20 @@ afterEach(() => {
   freeWrittenHosts();
 });
 
+/** Every copy of native bytes the bindings make from now on. */
+function copiesMade(): Uint8Array[] {
+  const copies: Uint8Array[] = [];
+  const { decode } = koffi;
+  vi.spyOn(koffi, "decode").mockImplementation(((...given: Parameters<typeof decode>) => {
+    const decoded: unknown = decode(...given);
+    if (decoded instanceof Uint8Array) {
+      copies.push(decoded);
+    }
+    return decoded;
+  }) as typeof decode);
+  return copies;
+}
+
 describe("the host provider's tick", () => {
   it("answers the next time for has_next 1 and none for 0", async () => {
     expect(await HostProvider.of(tickingLibrary(1), hostId).tick(0)).toEqual({ at: 5, joins: [] });
@@ -39,15 +53,7 @@ describe("the host provider's tick", () => {
   });
 
   it("answers the joins a C provider wrote, the only copy of each secret in the program's hands", async () => {
-    const copies: Uint8Array[] = [];
-    const { decode } = koffi;
-    vi.spyOn(koffi, "decode").mockImplementation(((...given: Parameters<typeof decode>) => {
-      const decoded: unknown = decode(...given);
-      if (decoded instanceof Uint8Array) {
-        copies.push(decoded);
-      }
-      return decoded;
-    }) as typeof decode);
+    const copies = copiesMade();
     const joins = [
       { id: 1n, endpoint: "first", secret: new Uint8Array(32).fill(3) },
       { id: 2n ** 63n + 1n, endpoint: "second", secret: new Uint8Array(40).fill(4) },
@@ -59,6 +65,15 @@ describe("the host provider's tick", () => {
     answered.joins.forEach(({ secret }) => secret!.fill(0));
     expect(copies).toHaveLength(2);
     expect(copies.every((copy) => copy.every((byte) => byte === 0))).toBe(true);
+  });
+
+  it("leaves no secret behind of an answer that cannot be read to its end", async () => {
+    const copies = copiesMade();
+    const joins = [{ id: 1n, endpoint: "first", secret: new Uint8Array(32).fill(3) }, { id: 2n, endpoint: "second", secret: null }];
+
+    await expect(HostProvider.of(libraryAnswering({ joins }), hostId).tick(0)).rejects.toThrow("secret as NULL beside a count of 32");
+
+    expect(copies.map((copy) => [...copy])).toEqual([Array(32).fill(0)]);
   });
 
   it("refuses joins given as NULL beside a count", async () => {

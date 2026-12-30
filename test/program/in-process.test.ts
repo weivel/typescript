@@ -1,12 +1,14 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { HostProgramRun } from "../../src/conformance/index.ts";
 import { failedRunExit, startHost, type RunningHost } from "../../src/program/index.ts";
 import { runWatchedHost } from "../../src/program/run.ts";
+import type { Logger } from "../../src/context/index.ts";
 import { recordingLogger } from "../context/world.ts";
 import { coreLibraryPath } from "../real-core.ts";
 import { standardLibraryPath } from "../real-standard.ts";
+import { uncaughtDuring } from "./joining-world.ts";
 import { hostTestTimeout, hostVector, stubHostLibraryPath, temporaryDirectory, witness } from "./world.ts";
 
 interface Greeter {
@@ -96,6 +98,51 @@ describe("startHost", () => {
     expect(witnessed.exit).toBe(failedRunExit);
     expect(answered.service).toBeUndefined();
   });
+});
+
+describe("a plugin's log", () => {
+  /** Runs a program with one plugin whose `activate` is `body`, and answers what its host library was told of it. */
+  async function activates(body: string, log: Logger): Promise<string[]> {
+    const directory = temporaryDirectory();
+    mkdirSync(join(directory, "alpha"));
+    writeFileSync(join(directory, "alpha", "manifest.json"), JSON.stringify({ contracts: { "weivel.typescript": 1 }, importName: "alpha", language: "typescript", entry: "entry.mjs" }));
+    writeFileSync(join(directory, "alpha", "entry.mjs"), `export default { async activate(context) { ${body} } };`);
+    const plugins = [{ name: "alpha", directory: "alpha", manifest: "alpha/manifest.json", entry: "alpha/entry.mjs" }];
+    writeFileSync(join(directory, "stub-host.json"), JSON.stringify({ mode: "serve", plugins, refuse: { tick: 1 }, recordsDetails: true }));
+    const running = await startHost({ hostLibraryPath: stubHostLibraryPath, arguments: [directory], coreLibraryPath, standardLibraryPath, log });
+    await running.ended;
+    return recordOf(directory).filter((line) => line.startsWith("outcome"));
+  }
+
+  it(
+    "is written through methods the plugin took off it",
+    async () => {
+      const { entries, logger } = recordingLogger();
+      const told = await activates(`const { info } = context.log; info("alpha is here"); await Promise.reject(new Error("late")).catch(context.log.error);`, logger);
+      expect(told).toEqual(["outcome alpha activated no-detail"]);
+      expect(entries.map(({ message }) => String(message))).toEqual(expect.arrayContaining(["alpha is here", "Error: late"]));
+    },
+    hostTestTimeout,
+  );
+
+  it(
+    "costs the plugin nothing when the program's own throws",
+    async () => {
+      const log: Logger = {
+        ...recordingLogger().logger,
+        info: (message) => {
+          throw new Error(`the log is full: ${message}`);
+        },
+      };
+      let told: string[] = [];
+      const heard = await uncaughtDuring(async () => {
+        told = await activates(`context.log.info("alpha is here");`, log);
+      });
+      expect(told).toEqual(["outcome alpha activated no-detail"]);
+      expect(heard).toEqual(["uncaughtException: the log is full: alpha is here"]);
+    },
+    hostTestTimeout,
+  );
 });
 
 describe("a watched run", () => {

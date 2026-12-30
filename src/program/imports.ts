@@ -104,7 +104,6 @@ export class Imports {
     } else if (!this.#connect(endpoint, secret ?? new Uint8Array(0), undefined, tell)) {
       tell(`The import from ${endpoint} could not connect: this program had no memory or no thread for it`);
     }
-    secret?.fill(0);
   }
 
   /** Begins to connect a join; false, nothing of it kept, when there was no memory or no thread for it. */

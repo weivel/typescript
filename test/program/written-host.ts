@@ -16,7 +16,8 @@ export function freeWrittenHosts(): void {
 export interface WrittenJoin {
   readonly id: bigint;
   readonly endpoint: string;
-  readonly secret: Uint8Array;
+  /** Null for a NULL secret beside a length, which no reader takes. */
+  readonly secret: Uint8Array | null;
 }
 
 function blockOf(byteSize: number): object {
@@ -39,12 +40,15 @@ function writtenJoins(description: Description, joins: readonly WrittenJoin[]): 
     const start = size * index;
     const endpointBlock = blockOf(endpoint.length + 1);
     new Uint8Array(koffi.view(endpointBlock, endpoint.length)).set(Buffer.from(endpoint));
-    const secretBlock = blockOf(secret.length);
-    new Uint8Array(koffi.view(secretBlock, secret.length)).set(secret);
+    const { length } = secret ?? { length: 32 };
+    const secretBlock = secret === null ? null : blockOf(length);
+    if (secret !== null) {
+      new Uint8Array(koffi.view(secretBlock!, length)).set(secret);
+    }
     koffi.encode(block, start + at("id"), "uint64_t", id);
     koffi.encode(block, start + at("endpoint"), "void *", endpointBlock);
     koffi.encode(block, start + at("secret"), "void *", secretBlock);
-    koffi.encode(block, start + at("secret_length"), "size_t", secret.length);
+    koffi.encode(block, start + at("secret_length"), "size_t", length);
   });
   return block;
 }

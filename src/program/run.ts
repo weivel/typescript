@@ -6,7 +6,7 @@ import { HostMode, loadStandard, type Standard } from "../standard/index.js";
 import { letTheLoopTurn, RunEvents } from "./events.js";
 import { loadDeclaredLibrary, loadHostLibrary } from "./libraries.js";
 import { failedRunExit, isSet, type ActionEnding, type HostOutcome, type HostPlan, type RunHostOptions, type RunningHost } from "./model.js";
-import { Crossing, crosses } from "./crossing.js";
+import { Crossing, crosses, wipeSecretsOf } from "./crossing.js";
 import type { RunProgress } from "./ending.js";
 import { Joins } from "./joins.js";
 import { RunLog } from "./run-log.js";
@@ -98,9 +98,18 @@ class Run {
   async carryOut(): Promise<number> {
     const failure = await this.#failureOfThePlan();
     this.#log.holdsFailures();
-    if (failure !== undefined) {
-      logEnding(this.#log, "carrying out the plan", failure.error);
+    try {
+      if (failure !== undefined) {
+        logEnding(this.#log, "carrying out the plan", failure.error);
+      }
+      await this.#leaveThePlan();
+      return await this.#stopTheRun();
+    } finally {
+      this.#log.surfacesHeld();
     }
+  }
+
+  async #leaveThePlan(): Promise<void> {
     this.#progress.leaves();
     await this.#whileWaitingOn(callsClose, async () => {
       await this.#crossing?.imports.stopConnecting();
@@ -115,7 +124,6 @@ class Run {
     this.#events?.destroy();
     this.#events = undefined;
     this.#progress.waitsOn("its plugins left, but the run did not end");
-    return this.#stopTheRun();
   }
 
   async #failureOfThePlan(): Promise<{ readonly error: unknown } | undefined> {
@@ -132,16 +140,9 @@ class Run {
    * has been told every plugin's outcome, so it is read only after that call.
    */
   async #carryOutThePlan(): Promise<void> {
-    const mode = this.#plan.mode;
-    if (mode !== HostMode.Serve && mode !== HostMode.Action) {
-      throw new Error(`start answered the mode ${mode}, which this program does not run`);
-    }
-    if (mode === HostMode.Action && namesItsMethodMalformedly(this.#plan)) {
-      throw new Error("start answered an action service without its method, a method without its service, or either empty");
-    }
-    this.#loadEveryLibrary();
-    if (crosses(this.#plan)) {
-      await this.#connectThePlan(this.#openedCrossing());
+    this.#beginThePlan();
+    if (this.#crossing !== undefined) {
+      await this.#whileWaitingOn("the imports from other programs have not settled", () => this.#crossing?.awaitImports(() => this.#stop.requested));
     }
     const events = new RunEvents(this.#standard, this.#host, this.#plan.event_queue_capacity ?? 0, this.#log, this.#wake);
     this.#events = events;
@@ -153,18 +154,37 @@ class Run {
     if (this.#stop.requested) {
       return;
     }
-    if (mode === HostMode.Serve) {
+    if (this.#plan.mode === HostMode.Serve) {
       await this.#serve(events);
     } else {
       await this.#provider.finished(await this.#runTheAction(events));
     }
   }
 
-  async #connectThePlan(crossing: Crossing): Promise<void> {
-    crossing.contracts.handIn();
-    crossing.openExports();
-    crossing.connectImports();
-    await this.#whileWaitingOn("the imports from other programs have not settled", () => crossing.awaitImports(() => this.#stop.requested));
+  /** Loads the plan's libraries, listens and begins to connect. Each secret of the plan is wiped however this ends. */
+  #beginThePlan(): void {
+    try {
+      this.#refuseAMalformedPlan();
+      this.#loadEveryLibrary();
+      if (crosses(this.#plan)) {
+        const crossing = this.#openedCrossing();
+        crossing.contracts.handIn();
+        crossing.openExports();
+        crossing.connectImports();
+      }
+    } finally {
+      wipeSecretsOf(this.#plan);
+    }
+  }
+
+  #refuseAMalformedPlan(): void {
+    const { mode } = this.#plan;
+    if (mode !== HostMode.Serve && mode !== HostMode.Action) {
+      throw new Error(`start answered the mode ${mode}, which this program does not run`);
+    }
+    if (mode === HostMode.Action && namesItsMethodMalformedly(this.#plan)) {
+      throw new Error("start answered an action service without its method, a method without its service, or either empty");
+    }
   }
 
   /** Names what the run waits on until `wait` settled. */
@@ -328,7 +348,6 @@ async function runToTheEnd(options: RunHostOptions, stopSignal: AbortSignal, sta
     stop.dispose();
     await destroyQuietly(host, log);
     blockingCalls?.close();
-    log.surfacesHeld();
   }
 }
 

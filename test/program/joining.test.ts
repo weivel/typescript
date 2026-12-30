@@ -28,6 +28,7 @@ import {
   watching,
   within,
 } from "./joining-world.ts";
+import { failedRunExit } from "../../src/program/index.ts";
 import { hostTestTimeout } from "./world.ts";
 
 const { Connecting, Listed, NotOpened, Ended } = JoinState;
@@ -314,6 +315,52 @@ describe("what a plan names and the program cannot use", () => {
     await run.stops();
   });
 
+  it("is logged behind an import that connected", async () => {
+    const from = new Exporter("alpha");
+    const nowhere = endpoint();
+    const host = new JoiningHost();
+    [from.endpoint, nowhere].forEach((at) => host.imports.push({ endpoint: at, secret: new Uint8Array(Buffer.from(secretText)) }));
+    const run = await starts(host);
+    await within("the failure's line", () => run.says(`The import from ${nowhere} could not connect`));
+    await run.stops();
+  });
+
+  it("is logged behind an import given up at the stop", async () => {
+    const nowhere = endpoint();
+    const host = new JoiningHost();
+    [await busyEndpoint(), nowhere].forEach((at) => host.imports.push({ endpoint: at, secret: new Uint8Array(32).fill(7) }));
+    const stop = new AbortController();
+    const starting = starts(host, { signal: stop.signal });
+    await sleep(quietMilliseconds);
+    stop.abort();
+    const run = await starting;
+    await run.ends();
+    expect(run.entries.filter((entry) => entry.message.includes("could not connect")).map((entry) => entry.message)).toEqual([expect.stringContaining(nowhere)]);
+  });
+
+  it("leaves no secret of an export behind, whether that listens or could not", async () => {
+    const at = endpoint();
+    const host = new JoiningHost();
+    const secrets = [7, 8].map((byte) => new Uint8Array(32).fill(byte));
+    secrets.forEach((secret) => host.exports.push({ capabilities: [relay], endpoint: at, secret }));
+    const run = await starts(host);
+    expect(run.entries.filter((entry) => entry.message.includes("could not listen"))).toHaveLength(1);
+    expect(secrets.every((secret) => secret.every((byte) => byte === 0))).toBe(true);
+    await run.stops();
+  });
+
+  it("leaves no secret behind when the run ends before it reached them", async () => {
+    declared.declaration = "library-that-is-missing.json";
+    const host = new JoiningHost();
+    const secrets = [7, 8].map((byte) => new Uint8Array(32).fill(byte));
+    host.exports.push({ capabilities: [relay], endpoint: endpoint(), secret: secrets[0]! });
+    host.imports.push({ endpoint: endpoint(), secret: secrets[1]! });
+    const run = await starts(host);
+    await run.ends();
+    expect(run.says("The run ends: carrying out the plan failed")).toBe(true);
+    expect(secrets.map((secret) => secret.every((byte) => byte === 0))).toEqual([true, true]);
+  });
+
   it("is an export without an endpoint, whose secret is wiped all the same", async () => {
     const host = new JoiningHost();
     const secret = new Uint8Array(32).fill(7);
@@ -569,6 +616,33 @@ describe("a log that throws, which is the caller's own", () => {
     }, () => (calledBefore = host.calls.at(-1)));
     expect(heard).toEqual([expect.stringMatching(/^uncaughtException: .*which is no id/)]);
     expect(calledBefore).toBe("stop");
+  });
+
+  it("at the failure of `stop` itself surfaces it as well", async () => {
+    const host = new JoiningHost();
+    host.refusesToStop = true;
+    const heard = await uncaughtDuring(async () => {
+      const run = await starts(host, { asALineIsLogged: isFullAt("The run ends") });
+      expect(await run.running.stop()).toBe(failedRunExit);
+    });
+    expect(heard).toEqual([expect.stringMatching(/^uncaughtException: .*the test's provider will not stop/)]);
+  });
+
+  it("surfaces once `stop` answered, though the host's own end hangs", async () => {
+    const held = gate();
+    const { destroy } = Host.prototype;
+    vi.spyOn(Host.prototype, "destroy").mockImplementation(async function (this: Host) {
+      await held.passed;
+      return destroy.call(this);
+    });
+    const host = new JoiningHost();
+    host.joins(0, endpoint());
+    const heard = await uncaughtDuring(async () => {
+      await starts(host, { asALineIsLogged: isFullAt("The run ends") });
+      await within("stop", () => host.calls.includes("stop"));
+    });
+    held.opens();
+    expect(heard).toEqual([expect.stringMatching(/^uncaughtException: .*which is no id/)]);
   });
 });
 
