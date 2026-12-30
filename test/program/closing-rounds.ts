@@ -237,12 +237,15 @@ function threadCount(): number {
   return Number(/Threads:\s+(\d+)/.exec(readFileSync("/proc/self/status", "utf8"))![1]);
 }
 
+const wiresLeft = (): number => opened.filter((wire) => wire.deref() !== undefined).length;
+
+/** @implNote Bun's collector takes what is on the stack for references, so it lets go of the last wires only some turns later. */
 async function settled(): Promise<{ wires: number; threads: number; megabytes: number }> {
-  for (let turn = 0; turn < 10; turn++) {
+  for (let turn = 0; turn < 10 || (turn < 200 && wiresLeft() > 2); turn++) {
     collect();
     await after(50);
   }
-  return { wires: opened.filter((wire) => wire.deref() !== undefined).length, threads: threadCount(), megabytes: Math.round(process.memoryUsage().rss / 1_048_576) };
+  return { wires: wiresLeft(), threads: threadCount(), megabytes: Math.round(process.memoryUsage().rss / 1_048_576) };
 }
 
 async function runRounds(count: number): Promise<void> {
