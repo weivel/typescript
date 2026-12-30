@@ -39,19 +39,19 @@ describe("the host provider's tick", () => {
   });
 
   it("answers the joins a C provider wrote, the only copy of each secret in the program's hands", async () => {
-    const copies: Uint8Array[] = [];
-    const { decode } = koffi;
-    vi.spyOn(koffi, "decode").mockImplementation(((...given: Parameters<typeof decode>) => {
-      const decoded: unknown = decode(...given);
-      if (decoded instanceof Uint8Array) {
-        copies.push(decoded);
-      }
-      return decoded;
-    }) as typeof decode);
     const joins = [
       { id: 1n, endpoint: "first", secret: new Uint8Array(32).fill(3) },
       { id: 2n ** 63n + 1n, endpoint: "second", secret: new Uint8Array(40).fill(4) },
     ];
+    const copies: Uint8Array[] = [];
+    const { decode } = koffi;
+    vi.spyOn(koffi, "decode").mockImplementation(((...given: Parameters<typeof decode>) => {
+      const decoded: unknown = decode(...given);
+      if (decoded instanceof Uint8Array && joins.some(({ secret }) => Buffer.from(decoded).includes(Buffer.from(secret)))) {
+        copies.push(decoded);
+      }
+      return decoded;
+    }) as typeof decode);
 
     const answered = await HostProvider.of(libraryAnswering({ joins }), hostId).tick(0);
 
